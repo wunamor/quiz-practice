@@ -1,0 +1,2 @@
+# Git 钩子必须保持 LF，避免 Windows 换行导致 sh 无法执行。
+.githooks/* text eol=lf

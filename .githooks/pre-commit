@@ -1,0 +1,24 @@
+#!/bin/sh
+# 提交前自动重建静态刷题页并同步文档/脚本到本仓库，避免忘记先运行 发布.ps1。
+set -e
+
+# 发布.ps1 手动提交时已自己完成同步，设置该变量避免重复执行。
+if [ "$QUIZ_PUBLISH_RUNNING" = "1" ]; then
+  exit 0
+fi
+
+# 优先使用本地 git 配置的发布脚本路径；换机器 clone 后可按 _部署仓库 与 _工具 的相对位置查找。
+SOURCE_SCRIPT="$(git config --get quiz.sourceScript || true)"
+if [ -z "$SOURCE_SCRIPT" ]; then
+  SOURCE_SCRIPT="$(cd .. && pwd)/_工具/发布.ps1"
+  if command -v cygpath >/dev/null 2>&1; then
+    SOURCE_SCRIPT="$(cygpath -w "$SOURCE_SCRIPT")"
+  fi
+fi
+if [ ! -f "$SOURCE_SCRIPT" ]; then
+  echo "pre-commit: 未找到发布脚本 $SOURCE_SCRIPT，跳过自动同步。" >&2
+  exit 0
+fi
+
+# 钩子只做重建、同步和 git add，不负责 commit/push（-SyncOnly）。
+QUIZ_PUBLISH_RUNNING=1 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$SOURCE_SCRIPT" -SyncOnly
