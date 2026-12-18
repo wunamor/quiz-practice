@@ -1,0 +1,642 @@
+// 无浏览器环境下的 UI 逻辑回归测试：把刷题 HTML 里的 <script> 抠出来，用假 DOM 跑一遍。
+// 覆盖：题型多选过滤、错题/高频集合、错题次数与错误率排序、背题只看不判、模考按集合抽题。
+// 用法：node _ui_test.js [html路径]（默认 _模板\刷题模板案例.html）
+const fs = require('fs');
+const path = require('path');
+const htmlPath = process.argv[2] || path.resolve(__dirname, '..', '..', '_模板', '刷题模板案例.html');
+const html = fs.readFileSync(htmlPath, 'utf8');
+const src = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+
+const mkEl = (o) => {
+  const e = Object.assign({
+    textContent: '', value: '', dataset: {}, style: {}, hidden: false, checked: false,
+    querySelectorAll: () => [], selectedOptions: [], focus: () => {}, select: () => {},
+    scrollIntoView: () => {}, onclick: null, onchange: null, oninput: null,
+    attributes: {},
+    setAttribute(k, v) { this.attributes[k] = String(v); },
+    getAttribute(k) { return k in this.attributes ? this.attributes[k] : null; },
+  }, o);
+  // classList 供设置抽屉开关状态、body 滚动锁定等逻辑使用。
+  const classes = new Set(String(e.className || '').split(/\s+/).filter(Boolean));
+  Object.defineProperty(e, 'className', {
+    get: () => Array.from(classes).join(' '),
+    set: (v) => { classes.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach((c) => classes.add(c)); },
+    enumerable: true, configurable: true,
+  });
+  e.classList = {
+    add: (...cs) => cs.forEach((c) => classes.add(c)),
+    remove: (...cs) => cs.forEach((c) => classes.delete(c)),
+    contains: (c) => classes.has(c),
+    toggle: (c, force) => {
+      const on = force === undefined ? !classes.has(c) : !!force;
+      if (on) classes.add(c); else classes.delete(c);
+      return on;
+    },
+  };
+  let _h = '';
+  Object.defineProperty(e, 'innerHTML', {
+    get: () => _h,
+    set: (v) => { _h = String(v); },
+    enumerable: true,
+  });
+  e.insertAdjacentHTML = (pos, s) => { _h += String(s); };
+  return e;
+};
+
+// 用独立假 DOM 启动一份页面脚本；传入同一个 store 可模拟刷新后复用 localStorage。
+// opts 可替换脚本源码（测静态模式）并注入 fetch/location/window.matchMedia 等。
+function createEnv(sharedStore, opts) {
+  opts = opts || {};
+  const store = sharedStore || {};
+  const localStorage = {
+    getItem: (k) => (k in store ? store[k] : null),
+    setItem: (k, v) => { store[k] = String(v); },
+  };
+  const handlers = {};
+  const els = {
+    '#subjectWrap': mkEl({ hidden: true }), '#subject': mkEl({ value: '' }),
+    '#kw': mkEl({ value: '' }), '#kwClear': mkEl({ hidden: true }),
+    '#saveState': mkEl({}), '#types': mkEl({}), '#collection': mkEl({ value: 'all' }),
+    '#mode': mkEl({ value: 'quiz' }), '#order': mkEl({ value: 'seq' }),
+    '#sortWrap': mkEl({ hidden: true }), '#sort': mkEl({ value: 'wrong' }),
+    '#shuffle': mkEl({}), '#wrongBar': mkEl({ hidden: true }), '#hint': mkEl({}),
+    '#prog': mkEl({ style: { width: '' } }), '#context': mkEl({}), '#box': mkEl({}),
+    '#stat': mkEl({}),
+    '#modeModal': mkEl({ hidden: true }), '#modeModalText': mkEl({}),
+    '#modeTipNo': mkEl({ checked: false }), '#modeCancel': mkEl({}), '#modeConfirm': mkEl({}),
+    '#shortcutBtn': mkEl({}), '#helpModal': mkEl({ hidden: true }), '#helpClose': mkEl({}),
+    '#recordBtn': mkEl({}), '#recordModal': mkEl({ hidden: true }), '#recordText': mkEl({ value: '' }),
+    '#recordMsg': mkEl({}), '#recordClose': mkEl({}), '#recordExport': mkEl({}), '#recordCopy': mkEl({}),
+    '#recordDownload': mkEl({}), '#recordImport': mkEl({}),
+    '#filterFold': mkEl({ open: true }), '#foldSummary': mkEl({}),
+    '#settingsPanel': mkEl({}), '#panelToggle': mkEl({}), '#panelMask': mkEl({ hidden: true }),
+    '#panelClose': mkEl({}),
+  };
+  const document = {
+    body: mkEl({}),
+    addEventListener: (t, f) => { (handlers[t] = handlers[t] || []).push(f); },
+    querySelector: (s) => (s in els ? els[s] : null),
+    createElement: () => mkEl({ click() {}, setAttribute() {} }),
+  };
+  const win = opts.window || {};
+  const navigator = {};
+  new Function('document', 'localStorage', 'window', 'navigator', 'confirm', 'Blob', 'URL', 'setTimeout', 'fetch', 'location',
+    (opts.source || src) + '\n;'
+  )(document, localStorage, win, navigator, opts.confirm || (() => true), function () {},
+    { createObjectURL: () => 'blob:x' }, setTimeout, opts.fetch, opts.location);
+  const fire = (type, ev) => (handlers[type] || []).forEach((f) => f(Object.assign({
+    target: { tagName: 'BODY', closest: () => null }, preventDefault() {}, ctrlKey: false, metaKey: false, altKey: false,
+  }, ev)));
+  return { api: win.__api, els, fire, store, window: win, document };
+}
+
+const env = createEnv();
+const { api, els, fire, window: win } = env;
+const getSt = () => api.st();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let fails = 0;
+const ok = (cond, msg) => { console.log((cond ? '  ✔ ' : '  ✘ ') + msg); if (!cond) fails++; };
+const reset = () => {
+  if (!els['#modeModal'].hidden) api.modeModalAction('cancel');
+  api.setKw('');
+  win.__v = null;
+  api.setState({ mode: 'quiz', kw: '', types: [], collection: 'all', order: 'seq', wrongSort: 'wrong' });
+  api.syncControls();
+  render();
+};
+const render = () => api.render();
+const poolIds = () => api.pool().map((q) => q.id);
+const correctDisp = (q) => api.canonicalToDisplay(q, q.answerLetters);
+const wrongDisp = (q) => api.displayOptions(q).map((o) => o.key).find((k) => !correctDisp(q).includes(k));
+
+(async () => {
+  console.log(`题库 ${api.BANK.length} 题（测试页面：${path.basename(htmlPath)}）`);
+
+  console.log('\n[1] 旧版错题存档迁移 + 题型多选 / 题目集合过滤');
+  const old = api.normalizeState({ wrong: { 1: { n: 2, pick: 'B', at: 123 } } });
+  ok(old.attempts['1'].total === 2 && old.attempts['1'].wrong === 2, '旧 wrong.n=2 迁移为总次数 2 / 错误 2');
+  ok(!!old.wrong['1'], '旧错题仍保留在错题集合');
+  const fresh = api.normalizeState({});
+  ok(fresh.mode === 'mem' && fresh.kw === '' && fresh.modeTipDismissed === false, '新存档默认背题模式/空搜索/未屏蔽切换提示');
+  api.setState({ types: ['single'] }); api.syncControls();
+  ok(api.basePool().length > 0 && api.basePool().every((q) => q.type === 'single'), '只勾单选 → 只剩单选题');
+  api.setState({ types: ['judge', 'short'] }); api.syncControls();
+  ok(api.basePool().every((q) => q.type === 'judge' || !['single', 'multi', 'judge'].includes(q.type)), '勾判断+简答 → 只剩这两类');
+  api.setState({ types: [] }); api.syncControls();
+  ok(api.basePool().length === api.BANK.length, '一个题型都不选 → 默认全部题目');
+  reset();
+  const hotQ = api.BANK.find((q) => q.count > 1);
+  api.setState({ collection: 'hot' }); api.syncControls();
+  ok(poolIds().length > 0 && poolIds().every((id) => api.BANK.find((q) => q.id === id).count > 1), `高频集合只含出现 ≥2 次的题（${poolIds().length} 题）`);
+
+  console.log('\n[2] 题干搜索（居中搜索框）');
+  reset();
+  const kw = api.BANK[0].stem.slice(0, 4);
+  api.setKw(kw); api.render();
+  ok(api.basePool().length > 0 && api.basePool().every((q) => q.stem.includes(kw)), `搜索「${kw}」只按题干过滤`);
+  api.setKw('不存在的关键词zzz');
+  ok(api.basePool().length === 0, '无匹配时返回空列表');
+  api.setKw('');
+
+  console.log('\n[3] 选项乱序与显示编号映射');
+  const single = api.BANK.find((q) => q.type === 'single' && q.answerLetters && q.options.length > 1);
+  const judgeQ = api.BANK.find((q) => q.type === 'judge' && q.options.length > 1);
+  ok(api.optionOrder(single).join('') !== single.options.map((o) => o.key).join(''), '单选/多选选项顺序已打乱');
+  ok(api.displayOptions(single).map((o) => o.key).join('') === 'ABCD'.slice(0, single.options.length), '乱序后重新编号 A/B/C…');
+  ok(api.optionOrder(judgeQ).join('') === judgeQ.options.map((o) => o.key).join(''), '判断题保持正确/错误原顺序');
+  ok(api.displayToCanonical(single, correctDisp(single)) === single.answerLetters, '正确显示字母能映射回原始答案键');
+
+  console.log('\n[4] 刷题判对/判错 + 错误次数/总次数累计');
+  reset();
+  const correctKey = correctDisp(single);
+  const wrongKey = wrongDisp(single);
+  const wrongCanon = api.displayToCanonical(single, wrongKey);
+  getSt().idx = api.pool().findIndex((q) => q.id === single.id);
+  api.render();
+  fire('keydown', { key: correctKey.toLowerCase() });
+  ok(els['#box'].innerHTML.includes('✔ 正确'), '按乱序后的正确答案键 → 显示正确横幅');
+  ok(getSt().attempts[single.id].total === 1 && getSt().attempts[single.id].wrong === 0, '答对 → 总次数 1，错误 0');
+  const i0 = getSt().idx;
+  await sleep(750);
+  ok(getSt().idx === i0 + 1, '答对后自动进入下一题');
+  getSt().idx = api.pool().findIndex((q) => q.id === single.id);
+  win.__v = null; api.render();
+  fire('keydown', { key: wrongKey.toLowerCase() });
+  ok(els['#box'].innerHTML.includes('✘ 答错了'), '按乱序后的错误答案键 → 显示答错横幅');
+  ok(getSt().attempts[single.id].total === 2 && getSt().attempts[single.id].wrong === 1, '答错 → 总次数 2，错误 1');
+  ok(getSt().wrong[single.id] && getSt().wrong[single.id].pick === wrongCanon, '错题记录保存原始选项键，不受乱序影响');
+  ok(els['#box'].innerHTML.includes(`你选：${wrongKey}`), '答题反馈显示的是当前乱序后的字母');
+  fire('keydown', { key: correctKey.toLowerCase() });
+  ok(getSt().attempts[single.id].total === 3 && getSt().attempts[single.id].wrong === 1, '再次答对 → 总次数 3，错误仍为 1');
+  ok(!getSt().wrong[single.id], '答对后从错题集合移出，但历史统计保留');
+  await sleep(750);
+
+  reset();
+  const multiQ = api.BANK.find((q) => q.type === 'multi' && q.answerLetters && q.answerLetters.length >= 2);
+  ok(!!multiQ, '题库里有可测试的多选题');
+  getSt().idx = api.pool().findIndex((q) => q.id === multiQ.id);
+  api.render();
+  correctDisp(multiQ).split('').forEach((k) => fire('keydown', { key: k.toLowerCase() }));
+  fire('keydown', { key: 'Enter' });
+  ok(getSt().attempts[multiQ.id].total === 1 && getSt().attempts[multiQ.id].wrong === 0, '多选按乱序后的显示字母选 → 仍判对');
+  ok(getSt().picks[multiQ.id].join('') === multiQ.answerLetters.split('').sort().join(''), '多选内部仍保存原始答案键');
+  await sleep(750);
+
+  console.log('\n[5] 错题集合排序：错误次数 / 错误率');
+  const qs = api.BANK.filter((q) => q.answerLetters).slice(0, 3).map((q) => q.id);
+  api.setState({
+    collection: 'wrong', wrongSort: 'wrong',
+    attempts: {
+      [qs[0]]: { total: 4, wrong: 1, lastWrongAt: 100, lastPick: 'A' },
+      [qs[1]]: { total: 2, wrong: 2, lastWrongAt: 300, lastPick: 'A' },
+      [qs[2]]: { total: 5, wrong: 3, lastWrongAt: 200, lastPick: 'A' },
+    },
+    wrong: { [qs[0]]: { pick: 'A', at: 100 }, [qs[1]]: { pick: 'A', at: 300 }, [qs[2]]: { pick: 'A', at: 200 } },
+  });
+  api.syncControls(); els['#order'].value = 'seq';
+  ok(poolIds().join(',') === [qs[2], qs[1], qs[0]].join(','), `按错误次数↓：${poolIds().join(',')}`);
+  api.setState(Object.assign({}, getSt(), { wrongSort: 'rate' }));
+  api.syncControls(); els['#order'].value = 'seq';
+  ok(poolIds().join(',') === [qs[1], qs[2], qs[0]].join(','), `按错误率↓：${poolIds().join(',')}`);
+  const s1 = api.wrongStat(api.BANK.find((q) => q.id === qs[1]));
+  ok(s1.total === 2 && s1.wrong === 2 && Math.round(s1.rate * 100) === 100, '错误率 = 错误次数 / 总次数 = 100%');
+  api.render();
+  ok(els['#box'].innerHTML.includes(`错 2 / 共 2`), '题目上显示错误次数/总次数');
+  const wrongBefore = Object.keys(getSt().wrong).length;
+  api.wrongAction('clear');
+  ok(Object.keys(getSt().wrong).length === 0 && Object.keys(getSt().attempts).length >= 3, '清空错题记录后统计仍保留');
+
+  console.log('\n[6] 背题模式只看不判');
+  reset();
+  const mq = api.BANK.find((q) => q.type === 'single' && q.options.length > 1);
+  getSt().idx = api.pool().findIndex((q) => q.id === mq.id);
+  els['#mode'].value = 'mem'; api.render();
+  ok(els['#box'].innerHTML.includes('答案：'), '背题模式直接显示答案');
+  const beforeAttempts = JSON.stringify(getSt().attempts);
+  fire('click', { target: { tagName: 'DIV', closest: (s) => (s === '.opt' ? { dataset: { k: mq.options[0].key } } : null) } });
+  fire('keydown', { key: mq.answerLetters.charAt(0).toLowerCase() });
+  ok(JSON.stringify(getSt().attempts) === beforeAttempts, '背题模式点击/按键都不计入答题统计');
+  const idxBefore = getSt().idx;
+  fire('keydown', { key: 'ArrowRight' });
+  ok(getSt().idx === idxBefore + 1, '背题模式仍可用方向键翻题');
+
+  console.log('\n[7] 模考只在当前集合内抽题');
+  reset();
+  api.setState({ types: ['judge'], collection: 'all' }); api.syncControls(); els['#mode'].value = 'exam';
+  api.render();
+  const exam = getSt().exam;
+  const examQs = (exam ? exam.ids : []).map((id) => api.BANK.find((q) => q.id === id));
+  const judgeCount = api.BANK.filter((q) => q.type === 'judge').length;
+  ok(exam && exam.ids.length === Math.min(10, judgeCount), `多选勾判断 → 模考只抽判断，实际 ${examQs.length} 题`);
+  ok(examQs.every((q) => q.type === 'judge'), '模考题全部来自当前题型筛选');
+  ok(els['#context'].innerHTML.includes('全部题目') && els['#context'].innerHTML.includes('全真模考'), '模考标题提示当前集合与模式');
+  reset();
+  els['#mode'].value = 'quiz'; api.render();
+  ok(els['#context'].innerHTML.includes('全部题目') && els['#context'].innerHTML.includes('刷题模式'), '刷题标题提示当前集合与模式');
+  ok(els['#subjectWrap'].hidden === true, '只有一个科目时不显示科目下拉框');
+
+  console.log('\n[8] 切换模式：确认框 / 取消 / 清空进度 / 不再提示');
+  reset();
+  api.setState({
+    mode: 'quiz', types: [], collection: 'all', order: 'seq', kw: '', idx: 2,
+    picks: { 1: ['B'] }, revealed: { 1: 1 }, done: { 1: 0 },
+    attempts: { 1: { total: 3, wrong: 2, lastWrongAt: 100, lastPick: 'B' } },
+    wrong: { 1: { pick: 'B', at: 100 } },
+  });
+  api.syncControls(); render();
+  ok(api.hasModeProgress(), '有题号/选择/显示状态时判定为存在进度');
+  const attemptsBefore = JSON.stringify(getSt().attempts);
+  const wrongStatsBefore = JSON.stringify(getSt().wrong);
+  els['#mode'].value = 'mem'; els['#mode'].onchange();
+  ok(els['#modeModal'].hidden === false, '切换模式且存在进度 → 弹出确认框');
+  ok(getSt().mode === 'quiz' && els['#mode'].value === 'quiz', '弹框时保持原模式');
+  const idxBeforeSwitch = getSt().idx;
+  fire('keydown', { key: 'ArrowRight' });
+  ok(getSt().idx === idxBeforeSwitch, '确认框打开时屏蔽翻题快捷键');
+  fire('keydown', { key: 'Escape' });
+  ok(els['#modeModal'].hidden === true && getSt().mode === 'quiz' && getSt().idx === idxBeforeSwitch, '按 Esc 取消并保留进度');
+  els['#mode'].value = 'mem'; els['#mode'].onchange();
+  api.modeModalAction('confirm');
+  const stAfter = getSt();
+  ok(els['#modeModal'].hidden && stAfter.mode === 'mem' && els['#mode'].value === 'mem', '确认后切到背题模式');
+  ok(stAfter.idx === 0 && els['#prog'].style.width === (100 / api.pool().length) + '%', '确认后清空题号并回到进度条起点');
+  ok(Object.keys(stAfter.picks).length === 0 && Object.keys(stAfter.revealed).length === 0
+    && Object.keys(stAfter.done).length === 0 && stAfter.exam === null && win.__v == null,
+    '确认后清空选择/判题/答案显示/模考现场');
+  ok(JSON.stringify(stAfter.attempts) === attemptsBefore && JSON.stringify(stAfter.wrong) === wrongStatsBefore,
+    '切换模式保留错题记录与历史统计');
+
+  reset();
+  els['#mode'].value = 'mem'; els['#mode'].onchange();
+  ok(els['#modeModal'].hidden === true && getSt().mode === 'mem' && getSt().idx === 0, '没有进度时直接切换不弹框');
+
+  reset();
+  api.setState({ mode: 'quiz', idx: 1, revealed: { 1: 1 } });
+  api.syncControls(); render();
+  els['#mode'].value = 'mem'; els['#mode'].onchange();
+  ok(!els['#modeModal'].hidden, '重新构造进度后再切模式 → 再次弹框');
+  els['#modeTipNo'].checked = true;
+  api.modeModalAction('confirm');
+  ok(getSt().mode === 'mem' && getSt().modeTipDismissed === true, '勾选“以后不再提示”并确认 → 记录设置');
+  getSt().idx = 2; api.render();
+  els['#mode'].value = 'quiz'; els['#mode'].onchange();
+  ok(els['#modeModal'].hidden === true && getSt().mode === 'quiz' && getSt().idx === 0,
+    '勾过“不再提示”后切换直接清空进度、不再弹框');
+
+  console.log('\n[9] 模考结果按钮走同一套切换逻辑');
+  reset();
+  api.setState({ mode: 'exam', types: [], collection: 'all', idx: 0 });
+  api.syncControls(); render();
+  ok(!!getSt().exam, '进入模考生成现场');
+  const wrongBtnTarget = { tagName: 'BUTTON', closest: (s) => (s === '[data-e]' ? { dataset: { e: 'wrong' } } : null) };
+  fire('click', { target: wrongBtnTarget, preventDefault() {} });
+  ok(!els['#modeModal'].hidden && getSt().mode === 'exam' && getSt().collection === 'all',
+    '模考结果点“看错题”先弹确认框，取消前不改状态');
+  api.modeModalAction('cancel');
+  ok(getSt().mode === 'exam' && getSt().collection === 'all' && !!getSt().exam, '取消后模考现场保留');
+  fire('click', { target: wrongBtnTarget, preventDefault() {} });
+  api.modeModalAction('confirm');
+  ok(getSt().mode === 'quiz' && getSt().collection === 'wrong'
+    && els['#mode'].value === 'quiz' && els['#collection'].value === 'wrong',
+    '确认后切到刷题模式并定位错题集合');
+  ok(getSt().exam === null && getSt().idx === 0 && Object.keys(getSt().picks).length === 0,
+    '确认后清空模考现场与题号');
+
+  console.log('\n[10] 配置记忆：刷新后恢复模式/题型/集合/顺序/错题排序/搜索/题号');
+  reset();
+  const seedAttempts = {}, seedWrong = {};
+  [1, 2, 5, 8].forEach((id, i) => {
+    seedAttempts[id] = { total: 2 + i, wrong: 1, lastWrongAt: 100 + i, lastPick: 'A' };
+    seedWrong[id] = { pick: 'A', at: 100 + i };
+  });
+  api.setState({
+    mode: 'quiz', types: ['single', 'judge'], collection: 'all', order: 'seq',
+    wrongSort: 'wrong', kw: '', idx: 0, attempts: seedAttempts, wrong: seedWrong,
+    modeTipDismissed: true,
+  });
+  api.syncControls(); api.setKw(''); render();
+  els['#collection'].value = 'wrong'; els['#collection'].onchange();
+  els['#order'].value = 'rand'; els['#order'].onchange();
+  els['#sort'].value = 'rate'; els['#sort'].onchange();
+  els['#kw'].value = 'Python'; els['#kw'].oninput();
+  ok(api.pool().length >= 2, `筛选后的题池有 ${api.pool().length} 题，可测试题号记忆`);
+  api.next();
+  const saved = getSt();
+  ok(saved.mode === 'quiz' && saved.collection === 'wrong' && saved.order === 'rand'
+    && saved.wrongSort === 'rate' && saved.kw === 'Python'
+    && saved.types.slice().sort().join(',') === 'judge,single' && saved.idx === 1,
+    '配置与当前题号已写入状态');
+  const savedIdx = saved.idx, savedPoolLen = api.pool().length;
+  const env2 = createEnv(env.store);
+  ok(env2.api.st().mode === 'quiz' && env2.els['#mode'].value === 'quiz', '刷新后恢复上次模式');
+  ok(env2.api.st().types.slice().sort().join(',') === 'judge,single'
+    && env2.els['#types'].innerHTML.includes('value="single" checked')
+    && env2.els['#types'].innerHTML.includes('value="judge" checked'), '刷新后恢复题型多选');
+  ok(env2.els['#collection'].value === 'wrong' && env2.els['#order'].value === 'rand'
+    && env2.els['#sort'].value === 'rate' && env2.els['#sortWrap'].hidden === false,
+    '刷新后恢复题目集合、顺序、错题排序');
+  ok(env2.els['#kw'].value === 'Python' && env2.els['#kwClear'].hidden === false
+    && env2.api.basePool().every((q) => q.stem.toLowerCase().includes('python')),
+    '刷新后恢复搜索关键词并应用筛选');
+  ok(env2.api.st().idx === savedIdx && env2.api.pool().length === savedPoolLen, '刷新后回到上次题号（题池长度一致）');
+  ok(env2.api.st().modeTipDismissed === true, '刷新后仍记住“不再提示”');
+  env2.els['#mode'].value = 'mem'; env2.els['#mode'].onchange();
+  ok(env2.els['#modeModal'].hidden === true && env2.api.st().mode === 'mem' && env2.api.st().idx === 0,
+    '刷新后不再提示并直接切换模式');
+
+  console.log('\n[11] 剩余题：未掌握题目集合 + 答对后保留反馈再移出');
+  reset();
+  const remWrongQ = api.BANK[0], remUnseenQ = api.BANK[api.BANK.length - 1], remMasteredQ = api.BANK[2];
+  api.setState({
+    mode: 'quiz', collection: 'remain', types: [], kw: '', order: 'seq', wrongSort: 'wrong', idx: 0,
+    right: { [remMasteredQ.id]: 1 },
+    wrong: { [remWrongQ.id]: { pick: 'A', at: 100 } },
+    attempts: {
+      [remWrongQ.id]: { total: 1, wrong: 1, lastWrongAt: 100, lastPick: 'A' },
+      [remMasteredQ.id]: { total: 1, wrong: 0, lastWrongAt: 0, lastPick: '' },
+    },
+  });
+  api.syncControls(); render();
+  const remPool = api.basePool();
+  ok(remPool.length === api.BANK.length - 1 && remPool.every((q) => !getSt().right[q.id]),
+    '剩余题只排除已掌握题，未作答和错题都包含');
+  ok(remPool.some((q) => q.id === remWrongQ.id) && remPool.some((q) => q.id === remUnseenQ.id),
+    '错题和从未作答的题都在剩余题中');
+  ok(!remPool.some((q) => q.id === remMasteredQ.id), '已标记已掌握的题不在剩余题中');
+  ok(api.normalizeState({ collection: 'remain' }).collection === 'remain'
+    && api.normalizeState({ collection: 'wrongRemain' }).collection === 'wrongRemain',
+    '新集合值纳入存档校验，可正常持久化');
+  api.setState(Object.assign({}, getSt(), { types: ['single'] })); api.syncControls();
+  ok(api.basePool().length > 0 && api.basePool().every((q) => q.type === 'single' && !getSt().right[q.id]),
+    '剩余题同时受题型多选过滤');
+  const remFirst = api.basePool()[0];
+  const remKw = remFirst.stem.slice(0, 4);
+  api.setKw(remKw);
+  ok(api.basePool().length > 0 && api.basePool().every((q) => q.stem.includes(remKw) && !getSt().right[q.id]),
+    '剩余题同时受题干搜索过滤');
+  api.setKw('');
+  api.setState(Object.assign({}, getSt(), { types: [] })); api.syncControls(); render();
+  const remAnswerQ = api.BANK.find((q) => q.type === 'single' && !getSt().right[q.id]);
+  const remBeforeIds = poolIds();
+  const remPos = remBeforeIds.indexOf(remAnswerQ.id);
+  const remNextExpected = remBeforeIds[remPos + 1] || remBeforeIds[remPos - 1];
+  getSt().idx = remPos; api.render();
+  fire('keydown', { key: correctDisp(remAnswerQ).toLowerCase() });
+  ok(els['#box'].innerHTML.includes('✔ 正确'), '剩余题答对后先显示正确反馈');
+  ok(api.pool().some((q) => q.id === remAnswerQ.id) && !!getSt().right[remAnswerQ.id],
+    '反馈期间当前题临时保留且已标记掌握');
+  await sleep(750);
+  const remAfterIds = poolIds();
+  ok(!remAfterIds.includes(remAnswerQ.id), '自动进入下一题后已掌握题从剩余题移出');
+  const remNow = api.pool()[getSt().idx];
+  ok(!!remNow && remNow.id === remNextExpected, '答对剩余题后紧接下一道剩余题，不跳题');
+  const remReload = createEnv(env.store);
+  ok(remReload.els['#collection'].value === 'remain' && remReload.api.st().collection === 'remain',
+    '刷新后恢复剩余题集合');
+  ok(!remReload.api.basePool().some((q) => q.id === remAnswerQ.id), '刷新后已掌握题不再出现在剩余题');
+
+  console.log('\n[12] 剩余错题：错题中的未掌握题 + 错题排序与工具栏');
+  reset();
+  const wrA = api.BANK[0].id, wrB = api.BANK[1].id, wrC = api.BANK[4].id, wrMastered = api.BANK[2].id;
+  api.setState({
+    mode: 'quiz', collection: 'wrongRemain', types: [], kw: '', order: 'seq', wrongSort: 'id', idx: 0,
+    wrong: {
+      [wrA]: { pick: 'A', at: 100 }, [wrB]: { pick: 'B', at: 200 },
+      [wrC]: { pick: 'C', at: 300 }, [wrMastered]: { pick: 'D', at: 400 },
+    },
+    right: { [wrMastered]: 1 },
+    attempts: {
+      [wrA]: { total: 2, wrong: 1, lastWrongAt: 100, lastPick: 'A' },
+      [wrB]: { total: 4, wrong: 3, lastWrongAt: 200, lastPick: 'B' },
+      [wrC]: { total: 1, wrong: 1, lastWrongAt: 300, lastPick: 'C' },
+    },
+  });
+  api.syncControls(); render();
+  ok(poolIds().join(',') === [wrA, wrB, wrC].join(','), '剩余错题只含错题中还没掌握的题');
+  ok(!poolIds().includes(wrMastered), '已掌握的错题不进入剩余错题');
+  ok(els['#sortWrap'].hidden === false && els['#wrongBar'].hidden === false, '剩余错题显示错题排序和工具栏');
+  ok(els['#context'].innerHTML.includes('剩余错题') && els['#context'].innerHTML.includes('按题号顺序'),
+    '标题显示剩余错题与当前排序');
+  els['#sort'].value = 'rate'; els['#sort'].onchange();
+  ok(poolIds().join(',') === [wrC, wrB, wrA].join(','), '剩余错题按错误率排序生效');
+  api.setState(Object.assign({}, getSt(), { types: ['single'] })); api.syncControls();
+  ok(poolIds().join(',') === String(wrC), '剩余错题同时受题型过滤');
+  api.setState(Object.assign({}, getSt(), { types: [] })); api.syncControls(); render();
+  const wrFirst = api.pool()[0];
+  api.markMastered(wrFirst);
+  ok(!getSt().wrong[wrFirst.id] && !!getSt().right[wrFirst.id], '剩余错题标记已掌握 → 移出错题集');
+  ok(!poolIds().includes(wrFirst.id) && poolIds().length === 2, '剩余错题列表随即缩短');
+  ok(!!getSt().attempts[wrFirst.id], '移出剩余错题后历史答题统计保留');
+  const wrReload = createEnv(env.store);
+  ok(wrReload.els['#collection'].value === 'wrongRemain' && wrReload.api.st().collection === 'wrongRemain'
+    && wrReload.els['#sortWrap'].hidden === false, '刷新后恢复剩余错题集合与排序控件');
+
+  console.log('\n[13] 快捷键说明大全：打开 / 关闭 / 屏蔽背后快捷键');
+  reset();
+  api.setState({ mode: 'quiz', types: [], collection: 'all', order: 'seq', kw: '', idx: 1 });
+  api.syncControls(); render();
+  const helpSnap = JSON.stringify(getSt());
+  fire('keydown', { key: '?' });
+  ok(els['#helpModal'].hidden === false, '按 ? 打开快捷键大全');
+  fire('keydown', { key: 'ArrowRight' });
+  fire('keydown', { key: 'a' });
+  ok(JSON.stringify(getSt()) === helpSnap, '快捷键大全打开时答题/翻题快捷键暂停');
+  fire('keydown', { key: 'Escape' });
+  ok(els['#helpModal'].hidden === true, '按 Esc 关闭快捷键大全');
+  fire('keydown', { key: '?' });
+  ok(!els['#helpModal'].hidden && JSON.stringify(getSt()) === helpSnap, '再次打开并保持当前进度不变');
+  const helpCloseTarget = { tagName: 'BUTTON', closest: (s) => (s === '[data-h]' ? { dataset: { h: 'close' } } : null) };
+  fire('click', { target: helpCloseTarget, preventDefault() {} });
+  ok(els['#helpModal'].hidden === true, '点击关闭按钮关闭快捷键大全');
+  const helpOpenTarget = { tagName: 'BUTTON', closest: (s) => (s === '[data-h]' ? { dataset: { h: 'open' } } : null) };
+  fire('click', { target: helpOpenTarget, preventDefault() {} });
+  ok(els['#helpModal'].hidden === false, '点击“快捷键大全”按钮打开');
+  fire('keydown', { key: '?' });
+  ok(els['#helpModal'].hidden === true, '再按 ? 关闭快捷键大全');
+  fire('keydown', { key: '?', target: { tagName: 'INPUT', closest: () => null } });
+  ok(els['#helpModal'].hidden === true, '搜索框等输入框里按 ? 不弹出大全');
+  api.setState({ mode: 'quiz', collection: 'all', types: [], kw: '', order: 'seq', idx: 1, revealed: { 1: 1 } });
+  api.syncControls(); win.__v = null; render();
+  els['#mode'].value = 'mem'; els['#mode'].onchange();
+  ok(!els['#modeModal'].hidden, '模式切换确认框打开');
+  fire('keydown', { key: '?' });
+  ok(els['#helpModal'].hidden === true, '模式确认框打开时按 ? 不叠加弹出快捷键大全');
+  api.modeModalAction('cancel');
+  ok(els['#modeModal'].hidden && els['#helpModal'].hidden, '取消模式确认框后两个弹窗都关闭');
+
+  console.log('\n[14] 手机触控：多选提交按钮 / 简答自评按钮');
+  reset();
+  const mq2 = api.BANK.find((q) => q.type === 'multi');
+  ok(!!mq2, '题库里有可测试的多选题');
+  getSt().idx = api.pool().findIndex((q) => q.id === mq2.id); api.render();
+  ok(!els['#box'].innerHTML.includes('data-a="submit"'), '多选未勾选时不显示提交按钮');
+  api.chooseKey(mq2, api.displayOptions(mq2)[0].key); api.render();
+  ok(els['#box'].innerHTML.includes('data-a="submit"') && els['#box'].innerHTML.includes('提交判定'),
+    '多选勾选后显示触控“提交判定”按钮');
+  getSt().picks[mq2.id] = [];
+  correctDisp(mq2).split('').forEach((k) => api.chooseKey(mq2, k));
+  const submitTarget = { tagName: 'BUTTON', closest: (s) => (s === '[data-a]' ? { dataset: { a: 'submit' } } : null) };
+  fire('click', { target: submitTarget, preventDefault() {} });
+  ok(getSt().attempts[mq2.id].total === 1 && getSt().attempts[mq2.id].wrong === 0
+    && els['#box'].innerHTML.includes('✔ 正确'), '点“提交判定”完成多选判题并显示反馈');
+  await sleep(750);
+  reset();
+  const shortQ = api.BANK.find((q) => !['single', 'multi', 'judge'].includes(q.type));
+  ok(!!shortQ, '题库里有可测试的简答题');
+  getSt().idx = api.pool().findIndex((q) => q.id === shortQ.id); api.render();
+  const revealTarget = { tagName: 'BUTTON', closest: (s) => (s === '[data-a]' ? { dataset: { a: 'reveal' } } : null) };
+  fire('click', { target: revealTarget, preventDefault() {} });
+  ok(els['#box'].innerHTML.includes('data-a="self-ok"') && els['#box'].innerHTML.includes('data-a="self-no"'),
+    '简答显示答案后提供触控“我答对了 / 我答错了”按钮');
+  const selfOkTarget = { tagName: 'BUTTON', closest: (s) => (s === '[data-a]' ? { dataset: { a: 'self-ok' } } : null) };
+  fire('click', { target: selfOkTarget, preventDefault() {} });
+  ok(getSt().attempts[shortQ.id].total === 1 && getSt().attempts[shortQ.id].wrong === 0 && !!getSt().right[shortQ.id],
+    '点“我答对了”记录答对并标记已掌握');
+
+  console.log('\n[15] 学习记录导出 / 导入备份');
+  reset();
+  const bkId = api.BANK[0].id, bkRight = api.BANK[1].id;
+  api.setState({
+    mode: 'quiz', collection: 'all', types: ['single'], kw: '', order: 'seq', wrongSort: 'rate', idx: 2,
+    attempts: { [bkId]: { total: 3, wrong: 2, lastWrongAt: 123, lastPick: 'B' } },
+    wrong: { [bkId]: { pick: 'B', at: 123 } },
+    right: { [bkRight]: 1 }, done: { [bkRight]: 1 }, revealed: { [bkRight]: 1 },
+    picks: { [bkRight]: ['A'] }, modeTipDismissed: true,
+  });
+  api.syncControls(); render();
+  const backupText = api.buildRecordText();
+  const parsedBackup = JSON.parse(backupText);
+  ok(parsedBackup.app === 'xxtquiz-record' && typeof parsedBackup.subject === 'string'
+    && parsedBackup.state.wrong[bkId] && parsedBackup.state.right[bkRight] === 1
+    && parsedBackup.state.attempts[bkId].total === 3, '导出备份包含应用/科目与完整学习记录');
+  const recOpenTarget = { tagName: 'BUTTON', closest: (s) => (s === '[data-rec]' ? { dataset: { rec: 'open' } } : null) };
+  fire('click', { target: recOpenTarget, preventDefault() {} });
+  const openedBackup = JSON.parse(els['#recordText'].value);
+  ok(els['#recordModal'].hidden === false && openedBackup.app === 'xxtquiz-record'
+    && openedBackup.state.attempts[bkId].total === 3 && openedBackup.state.wrongSort === 'rate',
+    '点“记录备份”打开弹窗并预填当前记录');
+  api.setState({ mode: 'mem', collection: 'all', types: [], kw: '', idx: 0 });
+  api.syncControls(); render();
+  ok(Object.keys(getSt().attempts).length === 0 && getSt().mode === 'mem', '清空后模拟另一台设备/误操作状态');
+  els['#recordText'].value = backupText;
+  const importTarget = { tagName: 'BUTTON', closest: (s) => (s === '[data-r]' ? { dataset: { r: 'import' } } : null) };
+  fire('click', { target: importTarget, preventDefault() {} });
+  const restored = getSt();
+  ok(els['#recordModal'].hidden === true && restored.mode === 'quiz' && restored.collection === 'all'
+    && restored.types.join(',') === 'single' && restored.wrongSort === 'rate' && restored.idx === 2
+    && restored.attempts[bkId].total === 3 && !!restored.wrong[bkId]
+    && restored.right[bkRight] === 1 && restored.modeTipDismissed === true,
+    '导入备份恢复学习记录、配置与当前题号');
+  ok(els['#collection'].value === 'all' && els['#mode'].value === 'quiz'
+    && els['#types'].innerHTML.includes('value="single" checked'), '导入后筛选控件与题型勾选同步恢复');
+  const beforeBad = JSON.stringify(getSt());
+  api.openRecordModal();
+  els['#recordText'].value = '{not json';
+  api.recordAction('import');
+  ok(JSON.stringify(getSt()) === beforeBad && els['#recordModal'].hidden === false
+    && els['#recordMsg'].textContent.includes('JSON'), '无效 JSON 导入失败且不覆盖当前记录');
+  els['#recordText'].value = JSON.stringify({ app: 'xxtquiz-record', subject: '别的科目', state: JSON.parse(backupText).state });
+  api.recordAction('import');
+  ok(JSON.stringify(getSt()) === beforeBad && els['#recordMsg'].textContent.includes('别的科目'),
+    '其他科目的备份拒绝导入');
+  fire('keydown', { key: 'Escape' });
+  ok(els['#recordModal'].hidden === true, '按 Esc 关闭学习记录备份弹窗');
+  const rawParsed = api.parseRecordText(JSON.stringify({ wrongSort: 'id', collection: 'remain', attempts: { 1: { total: 2, wrong: 1 } } }));
+  ok(!rawParsed.error && rawParsed.state.wrongSort === 'id' && rawParsed.state.collection === 'remain'
+    && rawParsed.state.attempts['1'].total === 2, '也支持导入无包装的旧记录 JSON');
+
+  console.log('\n[16] 纯静态部署模式：不请求本地服务，只写浏览器存储');
+  ok(!src.includes('@@STATIC_JSON@@') && /const STATIC_MODE = false;/.test(src), '模板占位符已注入 STATIC_MODE=false');
+  const staticSrc = src.replace(/const STATIC_MODE = (?:true|false);/, 'const STATIC_MODE = true;');
+  ok(staticSrc !== src, '可构造 STATIC_MODE=true 的静态页面脚本');
+  const fetchCalls = [];
+  const staticStore = {};
+  const staticOpts = {
+    source: staticSrc,
+    location: { protocol: 'https:' },
+    fetch: (...args) => { fetchCalls.push(args); return Promise.reject(new Error('static should not fetch')); },
+    window: { matchMedia: (q) => ({ matches: /max-width:\s*760px/.test(q), media: q }) },
+  };
+  const envS = createEnv(staticStore, staticOpts);
+  ok(envS.els['#saveState'].textContent.includes('本机浏览器') && fetchCalls.length === 0,
+    '静态模式不请求 /api/state，并提示记录保存在本机浏览器');
+  ok(envS.els['#filterFold'].open === true && !envS.els['#settingsPanel'].classList.contains('open')
+    && envS.els['#panelMask'].hidden === true && envS.els['#panelToggle'].getAttribute('aria-expanded') === 'false',
+    '手机窄屏初始化时设置抽屉默认关闭、遮罩隐藏且筛选区保持展开');
+  envS.api.setState({
+    mode: 'quiz', collection: 'all', types: [], kw: '', order: 'seq', idx: 2,
+    attempts: { 1: { total: 1, wrong: 1, lastWrongAt: 100, lastPick: 'A' } },
+  });
+  envS.api.syncControls(); envS.api.render();
+  envS.els['#mode'].value = 'quiz';
+  envS.api.next();
+  ok(Object.keys(staticStore).length === 1 && fetchCalls.length === 0
+    && envS.els['#saveState'].textContent.includes('本机浏览器'), '静态模式只写 localStorage，保存后不发起接口请求');
+  const envS2 = createEnv(staticStore, staticOpts);
+  ok(envS2.api.st().idx === 3 && envS2.api.st().attempts['1'].total === 1 && fetchCalls.length === 0,
+    '静态模式刷新后从 localStorage 恢复学习记录与题号');
+
+  console.log('\n[17] 手机设置抽屉：右侧面板开关、遮罩、快捷键拦截与备份衔接');
+  const resizeListeners = [];
+  let narrow = true;
+  const mobileWin = {
+    matchMedia: (q) => ({ matches: narrow && /max-width:\s*760px/.test(q), media: q }),
+    addEventListener: (t, f) => { if (t === 'resize') resizeListeners.push(f); },
+  };
+  const envM = createEnv({}, { window: mobileWin });
+  const panelOpen = () => envM.api.panelIsOpen();
+  const clickPanelBtn = (p) => envM.fire('click', {
+    target: { tagName: 'BUTTON', closest: (s) => (s === '[data-p]' ? { dataset: { p } } : null) },
+    preventDefault() {},
+  });
+  ok(!panelOpen() && envM.els['#panelMask'].hidden === true
+    && envM.els['#panelToggle'].getAttribute('aria-expanded') === 'false',
+    '窄屏默认关闭设置抽屉，遮罩隐藏');
+  clickPanelBtn('toggle');
+  ok(panelOpen() && envM.els['#panelMask'].hidden === false
+    && envM.els['#panelToggle'].getAttribute('aria-expanded') === 'true'
+    && envM.document.body.classList.contains('panel-open'),
+    '点右上角齿轮打开抽屉，显示遮罩并锁定背景滚动');
+  const mSingle = envM.api.BANK.find((q) => q.type === 'single' && q.options && q.options.length > 1);
+  envM.api.setState(Object.assign({}, envM.api.st(), {
+    mode: 'quiz', kw: '', types: [], collection: 'all', order: 'seq',
+    idx: envM.api.pool().findIndex((q) => q.id === mSingle.id),
+  }));
+  envM.api.syncControls(); envM.api.render();
+  const beforeKeys = JSON.stringify(envM.api.st().attempts);
+  envM.fire('keydown', { key: envM.api.displayOptions(mSingle)[0].key.toLowerCase() });
+  ok(JSON.stringify(envM.api.st().attempts) === beforeKeys && panelOpen(),
+    '抽屉打开时快捷键暂停，不会误触背后题目');
+  envM.api.openPanel();
+  const maskTarget = Object.assign(envM.els['#panelMask'], { closest: () => null });
+  envM.fire('click', { target: maskTarget, preventDefault() {} });
+  ok(!panelOpen() && envM.els['#panelMask'].hidden === true, '点遮罩关闭抽屉');
+  clickPanelBtn('toggle');
+  envM.fire('keydown', { key: 'Escape' });
+  ok(!panelOpen() && envM.els['#panelMask'].hidden === true
+    && !envM.document.body.classList.contains('panel-open'), '按 Esc 关闭抽屉并恢复背景滚动');
+  envM.api.openPanel();
+  clickPanelBtn('close');
+  ok(!panelOpen(), '点抽屉内 × 关闭抽屉');
+  envM.api.openPanel();
+  const recTarget = {
+    tagName: 'BUTTON',
+    closest: (s) => (s === '[data-rec]' ? { dataset: { rec: 'open' } }
+      : (s === '#settingsPanel' ? envM.els['#settingsPanel'] : null)),
+  };
+  envM.fire('click', { target: recTarget, preventDefault() {} });
+  ok(!panelOpen() && envM.els['#panelMask'].hidden === true && envM.els['#recordModal'].hidden === false,
+    '抽屉里点“记录备份”先关抽屉，再打开备份弹窗');
+  envM.api.closeRecordModal();
+  envM.api.openPanel();
+  narrow = false;
+  resizeListeners.forEach((fn) => fn());
+  ok(!panelOpen() && envM.els['#panelMask'].hidden === true, '从窄屏切回桌面时自动收起抽屉');
+  const desktopWin = { matchMedia: (q) => ({ matches: false, media: q }) };
+  const envD = createEnv({}, { window: desktopWin });
+  envD.api.openPanel();
+  ok(!envD.api.panelIsOpen() && envD.els['#panelMask'].hidden === true, '桌面宽屏不启用设置抽屉');
+
+  console.log(fails ? `\n${fails} 项失败` : '\n全部通过');
+  process.exit(fails ? 1 : 0);
+})();

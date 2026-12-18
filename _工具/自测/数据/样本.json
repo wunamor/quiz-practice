@@ -1,0 +1,28 @@
+{
+ "version": "1.0.0",
+ "course": { "title": "大数据分析（自测样本）" },
+ "pages": {
+  "作业列表": { "url": "https://mooc1.chaoxing.com/mooc2/work/list?courseId=1", "kind": "list", "title": "作业", "text": "作业列表\n第一次日常作业 已完成\n第二次日常作业 已完成", "html": "" },
+  "作业-01-1001": {
+   "url": "https://mooc1.chaoxing.com/mooc2/work/view?workId=1001",
+   "kind": "review",
+   "title": "第一次日常作业",
+   "text": "第一次日常作业\n总分 100.0\n一、单选题（共50题）\n1、【单选题】在Python中，下列哪个函数用于读取用户输入？\nA、print()\nB、input()\nC、len()\nD、type()\n我的答案：B\n正确答案：B\n得分： 2分\n2、【单选题】下列关于pandas的DataFrame说法错误的是？\nA、DataFrame是二维表格结构\nB、DataFrame的每一列类型必须相同\nC、可以用df.columns查看列名\nD、df.shape返回行列数\n我的答案：B\n正确答案：B\n3、(多选题)下列属于Python序列类型的有？\nA、list\nB、tuple\nC、str\nD、dict\n我的答案：ABC\n正确答案：ABC\n4、【判断题】Python是解释型语言，无需编译即可运行。\nA、正确\nB、错误\n我的答案：对\n正确答案：对\n5、【简答题】简述groupby的执行三步骤（split-apply-combine）。\n我的答案：拆分、应用、合并\n二、单选题续\n6、【单选题】matplotlib中用于绘制柱状图的函数是？\nA、plot\nB、bar\nC、hist\nD、pie\n我的答案：B\n正确答案：B\n7、【单选题】已知s=\"hello\"，则s[::-1]的值是？\nA、hello B、olleh C、h D、报错\n我的答案：B\n正确答案：B\n8、【单选题】re.findall(r'\\d+','a12b345')的返回是？\nA、['12','345'] B、'12345' C、('12','345') D、12345\n我的答案：A\n正确答案：A",
+   "html": ""
+  },
+  "作业-02-1002": {
+   "url": "https://mooc1.chaoxing.com/mooc2/work/view?workId=1002",
+   "kind": "review",
+   "title": "第二次日常作业",
+   "text": "第二次日常作业\n1、【单选题】在Python中，下列哪个函数用于读取用户输入？\nA、print()\nB、input()\nC、len()\nD、type()\n我的答案：B\n正确答案：B\n2、【单选题】np.where的条件赋值等价于下列哪个Python写法？\nA、if x: y\nB、y if x else n\nC、for i in x\nD、x and y\n我的答案：B\n正确答案：B\n3、【判断题】df.replace()默认会直接修改原DataFrame，无需赋值。 A、正确 B、错误\n我的答案：B\n正确答案：B\n4、【单选题】groupby后取每组最大值所在整行，应使用？\nA、max()\nB、idxmax()\nC、nlargest()\nD、argmax()\n我的答案：B  正确答案：B",
+   "html": ""
+  },
+  "章节任务点": {
+   "url": "https://mooc2-ans.chaoxing.com/mooc2-ans/mycourse/studentcourse?courseid=1",
+   "kind": "manual",
+   "title": "章节",
+   "text": "已完成任务点: 45/60\n第1章 Python数据分析入门\n1.1 课程导学 [已完成]\n1.2 环境安装 3个待完成\n第2章 pandas数据处理\n2.1 DataFrame基础 [已完成]\n2.2 分组聚合 2个待完成",
+   "html": ""
+  }
+ }
+}
