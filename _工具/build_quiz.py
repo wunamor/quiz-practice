@@ -455,8 +455,24 @@ def write_md(out_dir, qs):
 
 # ---------------------------------------------------------------- 刷题 HTML
 # 模板单独放在 quiz_template.html，方便只改页面不动解析逻辑。
+# 前端模块源码放在 前端\ 目录，模板里的 /*@@INCLUDE:xxx.js@@*/ 会在生成时内联成单文件。
+FRONTEND_DIR = os.path.join(HERE, '前端')
+INCLUDE_RE = re.compile(r'/\*@@INCLUDE:([A-Za-z0-9_.\-]+)@@\*/')
+
 with open(os.path.join(HERE, 'quiz_template.html'), encoding='utf-8') as _tf:
     HTML_TEMPLATE = _tf.read()
+
+
+def inline_frontend_modules(template):
+    """把模板里的 /*@@INCLUDE:xxx.js@@*/ 替换成 前端\\xxx.js 源码；缺文件直接报错。"""
+    def replace_one(match):
+        name = match.group(1)
+        path = os.path.join(FRONTEND_DIR, name)
+        if not os.path.isfile(path):
+            raise FileNotFoundError(f'模板引用了不存在的前端模块：{path}')
+        with open(path, encoding='utf-8') as f:
+            return f.read()
+    return INCLUDE_RE.sub(replace_one, template)
 
 
 def discover_subjects(current_subject=None, root=None):
@@ -490,7 +506,8 @@ def write_html(path, qs, out_dir, subject=None, subjects=None, preview=False, de
     if subjects is None:
         subjects = discover_subjects(subject)
     ls_key = 'xxtquiz::' + title
-    h = (HTML_TEMPLATE
+    # 先内联前端模块（bank.js 里也有 @@DATA@@），再注入题库与页面配置。
+    h = (inline_frontend_modules(HTML_TEMPLATE)
          .replace('@@DATA@@', data)
          .replace('@@TITLE@@', html_mod.escape(title))
          .replace('@@SUBJECT_JSON@@', json.dumps(subject, ensure_ascii=False))

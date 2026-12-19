@@ -1,0 +1,432 @@
+// 业务层：账号、邀请码、会话、配额与学习记录同步的全部校验规则。
+// 只依赖注入的 repository / config / now，方便用内存仓库做接口自测。
+import { AppError, badRequest, conflict, forbidden, notFound, quotaExceeded, unauthorized } from './errors.js';
+import {
+  createSessionToken, generateInviteCode, hashInviteCode, hashPassword, hashToken,
+  normalizeInviteCode, safeEqualText, verifyPassword,
+} from './auth.js';
+
+// 单条学习记录上限：MEDIUMTEXT 最大 16MB，留 1 字节余量。
+export const MAX_STATE_BYTES = 16 * 1024 * 1024 - 1;
+const MAX_QUOTA_BYTES = 100 * 1024 * 1024 * 1024;
+const USERNAME_RE = /^[a-z0-9_]{3,32}$/;
+const DAY_MS = 86400000;
+
+// 读取环境变量配置，非法或缺失时使用默认值。
+export function loadConfig(env = process.env) {
+  const positive = (key, fallback) => {
+    const n = Number(env[key]);
+    return Number.isFinite(n) && n > 0 ? n : fallback;
+  };
+  const sessionTtlDays = positive('SESSION_TTL_DAYS', 30);
+  return {
+    defaultQuotaBytes: Math.round(positive('DEFAULT_QUOTA_BYTES', 5 * 1024 * 1024)),
+    sessionTtlMs: Math.round(sessionTtlDays * DAY_MS),
+    lockMs: Math.round(positive('LOGIN_LOCK_MINUTES', 10) * 60000),
+    maxFailedLogins: 5,
+    setupToken: String(env.SETUP_TOKEN || ''),
+    allowedOrigins: String(env.ALLOWED_ORIGINS || '').split(',')
+      .map(s => s.trim().replace(/\/+$/, '').toLowerCase())
+      .filter(Boolean),
+    cookieInsecure: env.COOKIE_INSECURE === '1' || String(env.COOKIE_INSECURE || '').toLowerCase() === 'true',
+    maxBodyBytes: Math.round(positive('MAX_BODY_BYTES', MAX_STATE_BYTES + 4096)),
+  };
+}
+
+// 用户名统一转小写并限制为 3–32 位字母数字下划线。
+function normalizeUsername(value) {
+  const name = String(value == null ? '' : value).trim().toLowerCase();
+  if (!USERNAME_RE.test(name)) throw badRequest('用户名需为 3–32 位字母、数字或下划线', 'invalid_username');
+  return name;
+}
+
+// 密码长度 8–72 位；只接收字符串，避免数字/对象绕过。
+function validatePassword(value) {
+  const pwd = typeof value === 'string' ? value : '';
+  if (pwd.length < 8 || pwd.length > 72) throw badRequest('密码长度需为 8–72 位', 'invalid_password');
+  return pwd;
+}
+
+// 配额字节数：正整数，最大 100GB。
+function normalizeQuota(value, fallback) {
+  if (value === undefined || value === null || value === '') return fallback;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n <= 0 || n > MAX_QUOTA_BYTES) {
+    throw badRequest('容量需为大于 0 的整数（字节）', 'invalid_quota');
+  }
+  return n;
+}
+
+// 科目键：1–100 个字符，不允许控制字符；保留中文原文用于展示与匹配。
+function validateSubject(subject) {
+  const s = typeof subject === 'string' ? subject : '';
+  if (!s || s.length > 100 || /[\u0000-\u001f\u007f]/.test(s)) {
+    throw badRequest('科目名称不合法', 'invalid_subject');
+  }
+  return s;
+}
+
+// 序列化学习记录并校验大小上限；state 必须是普通对象。
+function serializeState(state) {
+  if (!state || typeof state !== 'object' || Array.isArray(state)) {
+    throw badRequest('state 需为 JSON 对象', 'invalid_state');
+  }
+  let json;
+  try { json = JSON.stringify(state); } catch (e) { throw badRequest('state 无法序列化', 'invalid_state'); }
+  if (!json) throw badRequest('state 需为 JSON 对象', 'invalid_state');
+  const size = Buffer.byteLength(json, 'utf8');
+  if (size > MAX_STATE_BYTES) {
+    throw new AppError(413, 'payload_too_large', '单条学习记录过大');
+  }
+  return {json, size};
+}
+
+// 对外返回的记录结构：不暴露 user_id / subject_key 等内部列。
+function publicRecord(row) {
+  if (!row) return null;
+  let state = null;
+  try { state = JSON.parse(row.state_json); } catch (e) { state = null; }
+  return {
+    version: row.version,
+    state,
+    size_bytes: row.size_bytes,
+    updated_at_ms: row.updated_at_ms,
+  };
+}
+
+// 对外返回的用户结构：永远不包含 password_hash / failed_login_count / locked_until_ms。
+function publicUser(user, usedBytes) {
+  return {
+    id: user.id,
+    username: user.username,
+    role: user.role,
+    quota_bytes: user.quota_bytes,
+    status: user.status,
+    created_at_ms: user.created_at_ms,
+    used_bytes: usedBytes || 0,
+  };
+}
+
+// 对外返回的邀请码结构：不返回 code_hash，明文 code 只在创建时附加一次。
+function publicInvite(invite) {
+  return {
+    id: invite.id,
+    code_hint: invite.code_hint,
+    max_uses: invite.max_uses,
+    used_count: invite.used_count,
+    expires_at_ms: invite.expires_at_ms,
+    revoked_at_ms: invite.revoked_at_ms,
+    created_by: invite.created_by,
+    created_at_ms: invite.created_at_ms,
+  };
+}
+
+// 管理员权限断言：未登录 401，非管理员 403。
+function assertAdmin(user) {
+  if (!user) throw unauthorized();
+  if (user.role !== 'admin') throw forbidden('需要管理员权限');
+}
+
+// 创建业务服务实例。
+export function createService(opts) {
+  const repository = opts.repository;
+  const config = Object.assign(loadConfig({}), opts.config || {});
+  const now = opts.now || (() => Date.now());
+  const nowMs = () => Math.max(0, Math.round(Number(now()) || 0));
+
+  // 创建会话并返回明文 token（仅此一次返回给客户端写 Cookie）。
+  async function issueSession(userId) {
+    const token = createSessionToken();
+    const t = nowMs();
+    const expiresAtMs = t + config.sessionTtlMs;
+    await repository.createSession({
+      tokenHash: hashToken(token), userId, createdAtMs: t, expiresAtMs,
+    });
+    return {token, expiresAtMs, maxAgeSec: Math.max(1, Math.floor(config.sessionTtlMs / 1000))};
+  }
+
+  // 首次初始化管理员：要求 SETUP_TOKEN 正确且系统里还没有任何用户。
+  async function setup(input = {}) {
+    if (!config.setupToken) throw forbidden('未配置 SETUP_TOKEN，初始化接口已关闭', 'setup_disabled');
+    if (!safeEqualText(String(input.setupToken || ''), config.setupToken)) {
+      throw forbidden('初始化令牌不正确', 'bad_setup_token');
+    }
+    const username = normalizeUsername(input.username);
+    const passwordHash = await hashPassword(validatePassword(input.password));
+    const user = await repository.withTransaction(async tx => {
+      if (await tx.countUsers() > 0) {
+        throw new AppError(409, 'already_initialized', '系统已完成初始化');
+      }
+      try {
+        return await tx.createUser({
+          username, passwordHash, role: 'admin',
+          quotaBytes: config.defaultQuotaBytes, status: 'active', nowMs: nowMs(),
+        });
+      } catch (err) {
+        if (err && err.code === 'ER_DUP_ENTRY') throw new AppError(409, 'username_taken', '用户名已存在');
+        throw err;
+      }
+    });
+    return {user: publicUser(user, 0)};
+  }
+
+  // 邀请码自助注册：事务里锁邀请码行、校验并占用一次，再建用户，最后签发会话。
+  async function register(input = {}) {
+    const username = normalizeUsername(input.username);
+    const passwordHash = await hashPassword(validatePassword(input.password));
+    const rawInvite = String(input.invite_code == null ? '' : input.invite_code).trim();
+    if (!rawInvite) throw badRequest('注册需要填写邀请码', 'invalid_invite');
+    const codeHash = hashInviteCode(rawInvite);
+    const user = await repository.withTransaction(async tx => {
+      const invite = await tx.findInviteByHash(codeHash, true);
+      const t = nowMs();
+      const invalid = !invite || invite.revoked_at_ms > 0 || invite.used_count >= invite.max_uses
+        || (invite.expires_at_ms > 0 && invite.expires_at_ms <= t);
+      if (invalid) throw badRequest('邀请码无效、已过期或次数已用完', 'invalid_invite');
+      let created;
+      try {
+        created = await tx.createUser({
+          username, passwordHash, role: 'user',
+          quotaBytes: config.defaultQuotaBytes, status: 'active', nowMs: t,
+        });
+      } catch (err) {
+        if (err && err.code === 'ER_DUP_ENTRY') throw new AppError(409, 'username_taken', '用户名已存在');
+        throw err;
+      }
+      await tx.incrementInviteUse(invite.id);
+      return created;
+    });
+    const session = await issueSession(user.id);
+    return {user: publicUser(user, 0), ...session};
+  }
+
+  // 登录：连续失败 5 次锁定 10 分钟；禁用账号返回 403 account_disabled。
+  async function login(input = {}) {
+    const username = String(input.username == null ? '' : input.username).trim().toLowerCase();
+    const password = typeof input.password === 'string' ? input.password : '';
+    if (!username || !password) throw unauthorized('用户名或密码错误', 'invalid_credentials');
+    const user = await repository.findUserByUsername(username);
+    if (!user) throw unauthorized('用户名或密码错误', 'invalid_credentials');
+    if (user.status !== 'active') throw forbidden('账号已被禁用，请联系管理员', 'account_disabled');
+    const t = nowMs();
+    if (user.locked_until_ms > t) {
+      throw new AppError(423, 'login_locked', '密码错误次数过多，请稍后再试');
+    }
+    const ok = await verifyPassword(password, user.password_hash);
+    if (!ok) {
+      const failed = user.failed_login_count + 1;
+      const locked = failed >= config.maxFailedLogins;
+      await repository.updateLoginState(user.id, locked ? 0 : failed, locked ? t + config.lockMs : 0, t);
+      if (locked) throw new AppError(423, 'login_locked', '密码错误次数过多，请稍后再试');
+      throw unauthorized('用户名或密码错误', 'invalid_credentials');
+    }
+    if (user.failed_login_count || user.locked_until_ms) {
+      await repository.updateLoginState(user.id, 0, 0, t);
+    }
+    const session = await issueSession(user.id);
+    const used = await repository.getUsedBytes(user.id);
+    return {user: publicUser(user, used), ...session};
+  }
+
+  // 校验会话 token：过期会话顺手删除；账号被禁用时也视为未登录。
+  async function authenticate(token) {
+    if (!token) return null;
+    const tokenHash = hashToken(token);
+    const session = await repository.findSession(tokenHash);
+    if (!session) return null;
+    if (session.expires_at_ms <= nowMs()) {
+      try { await repository.deleteSession(tokenHash); } catch (e) {}
+      return null;
+    }
+    const user = await repository.findUserById(session.user_id);
+    if (!user || user.status !== 'active') return null;
+    return user;
+  }
+
+  // 退出登录：删除服务端会话记录。
+  async function logout(token) {
+    if (token) await repository.deleteSession(hashToken(token));
+  }
+
+  // 当前用户信息，附带已用容量。
+  async function me(user) {
+    if (!user) throw unauthorized();
+    const used = await repository.getUsedBytes(user.id);
+    return {user: publicUser(user, used)};
+  }
+
+  // 读取当前用户的某个科目学习记录；没有时 record 为 null。
+  async function getRecord(user, subject) {
+    if (!user) throw unauthorized();
+    const subjectKey = validateSubject(subject);
+    const row = await repository.getRecord(user.id, subjectKey);
+    return {record: publicRecord(row)};
+  }
+
+  // 写入学习记录：事务内锁用户行做乐观锁版本检查与容量校验，再写入新版本。
+  async function putRecord(user, subject, input = {}) {
+    if (!user) throw unauthorized();
+    const subjectKey = validateSubject(subject);
+    const baseVersion = Number(input.base_version);
+    if (!Number.isInteger(baseVersion) || baseVersion < 0) {
+      throw badRequest('base_version 需为非负整数', 'invalid_base_version');
+    }
+    const {json, size} = serializeState(input.state);
+    const saved = await repository.withTransaction(async tx => {
+      await tx.lockUser(user.id);
+      const fresh = await tx.findUserById(user.id);
+      if (!fresh || fresh.status !== 'active') throw unauthorized('账号不可用');
+      const existing = await tx.getRecord(user.id, subjectKey);
+      const currentVersion = existing ? existing.version : 0;
+      if (baseVersion !== currentVersion) {
+        throw conflict('云端记录已被其他设备更新', publicRecord(existing));
+      }
+      const projected = (await tx.getUsedBytes(user.id)) - (existing ? existing.size_bytes : 0) + size;
+      if (projected > fresh.quota_bytes) throw quotaExceeded(projected, fresh.quota_bytes);
+      const updatedAtMs = nowMs();
+      const row = {
+        userId: fresh.id, subjectKey, stateJson: json, sizeBytes: size,
+        version: currentVersion + 1, updatedAtMs,
+      };
+      await tx.putRecord(row);
+      return {
+        user_id: fresh.id, subject_key: subjectKey, state_json: json, size_bytes: size,
+        version: currentVersion + 1, updated_at_ms: updatedAtMs,
+      };
+    });
+    return {record: publicRecord(saved)};
+  }
+
+  // 管理员：用户列表（含已用容量）。
+  async function listUsers(admin) {
+    assertAdmin(admin);
+    return {users: await repository.listUsers()};
+  }
+
+  // 管理员：创建普通用户并分配容量。
+  async function adminCreateUser(admin, input = {}) {
+    assertAdmin(admin);
+    const username = normalizeUsername(input.username);
+    const passwordHash = await hashPassword(validatePassword(input.password));
+    const quotaBytes = normalizeQuota(input.quota_bytes, config.defaultQuotaBytes);
+    let user;
+    try {
+      user = await repository.createUser({
+        username, passwordHash, role: 'user', quotaBytes,
+        status: 'active', nowMs: nowMs(),
+      });
+    } catch (err) {
+      if (err && err.code === 'ER_DUP_ENTRY') throw new AppError(409, 'username_taken', '用户名已存在');
+      throw err;
+    }
+    return {user: publicUser(user, 0)};
+  }
+
+  // 管理员：修改用户密码 / 容量 / 状态 / 角色，并保护自己与最后一个启用管理员。
+  async function adminUpdateUser(admin, id, input = {}, currentToken = '') {
+    assertAdmin(admin);
+    const targetId = Number(id);
+    if (!Number.isInteger(targetId) || targetId <= 0) throw badRequest('用户 ID 不合法', 'invalid_user_id');
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw badRequest('请求体需为 JSON 对象', 'invalid_patch');
+    }
+    const target = await repository.findUserById(targetId);
+    if (!target) throw notFound('用户不存在', 'user_not_found');
+    const t = nowMs();
+    const fields = {};
+    let passwordChanged = false;
+    if (input.password !== undefined) {
+      fields.password_hash = await hashPassword(validatePassword(input.password));
+      passwordChanged = true;
+    }
+    if (input.quota_bytes !== undefined) fields.quota_bytes = normalizeQuota(input.quota_bytes);
+    if (input.status !== undefined) {
+      if (!['active', 'disabled'].includes(input.status)) {
+        throw badRequest('status 只能为 active 或 disabled', 'invalid_status');
+      }
+      if (input.status === 'disabled' && target.id === admin.id) {
+        throw badRequest('不能禁用当前登录的管理员账号', 'cannot_disable_self');
+      }
+      fields.status = input.status;
+    }
+    if (input.role !== undefined) {
+      if (!['user', 'admin'].includes(input.role)) {
+        throw badRequest('role 只能为 user 或 admin', 'invalid_role');
+      }
+      fields.role = input.role;
+    }
+    const nextStatus = fields.status || target.status;
+    const nextRole = fields.role || target.role;
+    const losesActiveAdmin = target.role === 'admin' && target.status === 'active'
+      && (nextRole !== 'admin' || nextStatus !== 'active');
+    if (losesActiveAdmin && (await repository.countActiveAdmins()) <= 1) {
+      throw badRequest('不能禁用或降级最后一个启用的管理员', 'last_admin');
+    }
+    const hasChanges = Object.keys(fields).length > 0;
+    if (hasChanges) fields.updated_at_ms = t;
+    const updated = hasChanges ? await repository.updateUser(target.id, fields) : target;
+    const disabling = fields.status === 'disabled' && target.status !== 'disabled';
+    if (passwordChanged || disabling) {
+      // 改密或禁用后踢掉目标用户的旧会话；管理员改自己密码时保留当前会话。
+      const keep = target.id === admin.id && passwordChanged && !disabling && currentToken
+        ? hashToken(currentToken) : null;
+      await repository.deleteSessionsByUser(target.id, keep);
+    }
+    const used = await repository.getUsedBytes(target.id);
+    return {user: publicUser(updated || target, used)};
+  }
+
+  // 管理员：邀请码列表（只含尾号提示）。
+  async function listInvites(admin) {
+    assertAdmin(admin);
+    const rows = await repository.listInvites();
+    return {invites: rows.map(publicInvite)};
+  }
+
+  // 管理员：生成邀请码；明文只在本响应里返回一次，数据库只存哈希。
+  async function createInvite(admin, input = {}) {
+    assertAdmin(admin);
+    const rawMax = input.max_uses;
+    const maxUses = (rawMax === undefined || rawMax === null || rawMax === '') ? 1 : Number(rawMax);
+    if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 100) {
+      throw badRequest('可用次数需为 1–100 的整数', 'invalid_max_uses');
+    }
+    let expiresAtMs = 0;
+    const rawDays = input.expires_days;
+    if (rawDays !== undefined && rawDays !== null && rawDays !== '' && Number(rawDays) !== 0) {
+      const days = Number(rawDays);
+      if (!Number.isInteger(days) || days < 1 || days > 3650) {
+        throw badRequest('有效天数需为 1–3650 的整数', 'invalid_expires_days');
+      }
+      expiresAtMs = nowMs() + days * DAY_MS;
+    }
+    const code = generateInviteCode();
+    const normalized = normalizeInviteCode(code);
+    const created = await repository.createInvite({
+      codeHash: hashInviteCode(normalized), codeHint: normalized.slice(-4),
+      maxUses, expiresAtMs, createdBy: admin.id, nowMs: nowMs(),
+    });
+    return {invite: Object.assign({code}, publicInvite(created))};
+  }
+
+  // 管理员：吊销邀请码（幂等）。
+  async function revokeInvite(admin, id) {
+    assertAdmin(admin);
+    const inviteId = Number(id);
+    if (!Number.isInteger(inviteId) || inviteId <= 0) {
+      throw badRequest('邀请码 ID 不合法', 'invalid_invite_id');
+    }
+    const invite = await repository.findInviteById(inviteId);
+    if (!invite) throw notFound('邀请码不存在', 'invite_not_found');
+    if (!invite.revoked_at_ms) await repository.revokeInvite(inviteId, nowMs());
+    const latest = (await repository.findInviteById(inviteId)) || invite;
+    return {ok: true, invite: publicInvite(latest)};
+  }
+
+  return {
+    setup, register, login, authenticate, logout, me,
+    getRecord, putRecord,
+    listUsers, adminCreateUser, adminUpdateUser,
+    listInvites, createInvite, revokeInvite,
+  };
+}

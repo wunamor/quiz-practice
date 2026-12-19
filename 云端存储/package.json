@@ -1,0 +1,18 @@
+{
+  "name": "quiz-cloud-storage",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "刷题页云同步后端：阿里云 ESA 云函数 + MySQL",
+  "main": "index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "test": "node 自测/api_test.js"
+  },
+  "dependencies": {
+    "mysql2": "^3.11.0"
+  }
+}

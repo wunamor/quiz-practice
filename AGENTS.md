@@ -29,12 +29,24 @@
 │   ├── loader-章节并导出.js     旧版章节抓取器（保留备查）
 │   ├── _inject_cards.js         浏览器 Console 用：抓章节任务点里的视频清单
 │   ├── fetch_xxt.py             备用：带 Cookie 的命令行抓取器（没在真账号上验证过）
-│   ├── build_quiz.py            ★核心：JSON → 题库 md + 刷题.html（内含 HTML_TEMPLATE）
+│   ├── build_quiz.py            ★核心：JSON → 题库 md + 刷题.html（模板在 quiz_template.html）
+│   ├── quiz_template.html       单文件刷题页模板（含 /*@@INCLUDE:xxx.js@@*/ 前端模块占位符）
+│   ├── 前端\                    题库 / 存储核心 / 本地存储 / 云端适配 / 混合同步 / 云面板 6 个模块
 │   ├── build_videos.py          JSON → 05-视频清单.md
 │   ├── 生成科目计划.py          批量生成各科目 00-复习计划.md
+│   ├── 发布.ps1                 重建静态页 `_部署\index.html` 并同步白名单文件到 `_部署仓库\`
 │   └── 自测\                    回归用；里面的 md/html/json 都是 `--dir 自测` 的输出，可随便删
 │       ├── 数据\样本.json       12 道题的假导出数据，锁住解析规则
-│       └── _ui_test.js          假 DOM 跑 刷题.html 的交互逻辑（21 条断言）
+│       ├── _ui_test.js          假 DOM 跑 刷题.html 的交互逻辑
+│       └── _cloud_test.js       前端存储模块单元测试（不启动浏览器）
+├── 云端存储\                    ★云同步后端（ESA 云函数 + MySQL，用法见 云端存储\说明.md）
+│   ├── index.js                 ESA 默认导出 (req,res)；直接 `node index.js` 可本地起 HTTP 服务
+│   ├── lib\                     errors / auth / db / repository / service / app
+│   ├── sql\init.sql             四张表建表脚本（幂等）
+│   ├── .env.example             函数变量名示例（不含真实值）
+│   └── 自测\                    memory-repository.js + api_test.js（不连 MySQL）
+├── _部署\index.html             ◇ 由 `build_quiz.py --static` 生成的纯静态部署页
+├── _部署仓库\                   发布脚本同步的目标 git 仓库（实际部署从这里 push）
 └── 大数据分析\
     ├── 数据\                    学习通导出的原始 JSON + 中间产物
     │   ├── 大数据分析-作业.json      4.5MB，**唯一原始题源，别删**
@@ -63,17 +75,21 @@
   $py = "C:\Users\Study\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe"
   ```
   系统里另有 python 也可以，行为一致。
-- **Node**：`node`（v24）在 PATH 里，只用于跑 `_ui_test.js`。
+- **Node**：`node`（v24）在 PATH 里，用于跑 `_ui_test.js` / `_cloud_test.js` / 云端后端 `api_test.js`。
 - 控制台中文乱码是 PowerShell 代码页问题，**文件本身是 UTF-8，没问题**；脚本内部已 `sys.stdout.reconfigure(encoding='utf-8')`。
 
 常用命令（在 `_工具\` 下执行）：
 
 ```powershell
 & $py build_quiz.py   --dir ..\大数据分析      # 重新生成 4 个题库 md + 刷题.html + 数据\questions.json
+& $py build_quiz.py   --dir ..\大数据分析 --static   # 只重建 _部署\index.html（发布脚本会调用）
 & $py build_videos.py --dir ..\大数据分析      # 重新生成 05-视频清单.md
 & $py build_quiz.py   --dir ..\大数据分析 --dump-sample 作业-04   # 打印某页原始可见文本，调正则用
 & $py build_quiz.py   --dir 自测               # 解析器回归：必须得到 单选7 / 判断2 / 多选1 / 简答1
+& $py build_quiz.py   --preview                # 重新生成 _模板\刷题模板案例.html
 node 自测\_ui_test.js                          # 交互逻辑回归：必须「全部通过」
+node 自测\_cloud_test.js                       # 前端存储模块回归：必须「ALL PASSED」
+cd ..\云端存储; node 自测\api_test.js          # 云端后端接口回归（内存仓库，不连 MySQL）
 ```
 
 ---
@@ -116,8 +132,8 @@ node 自测\_ui_test.js                          # 交互逻辑回归：必须�
 
 ## 五、`刷题.html` 的模板约定（`build_quiz.py: HTML_TEMPLATE`）
 
-- 它是 Python **原始字符串** `r'''…'''` 里的整份 HTML+JS，占位符 `@@DATA@@` / `@@TITLE@@` / `@@KEY@@` 用 `str.replace` 注入（**不能用 f-string/`%`**，CSS 里全是 `%`）。
-- 题库以 `const BANK = [...]` 内嵌，字段固定为：
+- 模板单独放在 `_工具\quiz_template.html`；前端模块源码在 `_工具\前端\`（`bank.js` / `storage-core.js` / `storage-local.js` / `storage-cloud.js` / `storage-hybrid.js` / `cloud-ui.js`），生成时按 `/*@@INCLUDE:xxx.js@@*/` 内联成单文件。占位符 `@@DATA@@` / `@@TITLE@@` / `@@KEY@@` 等用 `str.replace` 注入（**不能用 f-string/`%`**，CSS 里全是 `%`）。
+- 题库以 `const BANK = [...]` 内嵌（模板里解构 `window.QuizBank`），字段固定为：
   `id,type,stem,options[{key,text}],answerLetters,answer,answerSource,count,sources,explain`（见 `write_html`）。
 - 进度全在 `localStorage['xxtquiz::' + 标题]`，结构：
   `{done:{id:1|0|'reveal'}, wrong:{id:{n,pick,at}}, right:{}, revealed:{}, tab, idx, picks, exam}`。
@@ -125,7 +141,8 @@ node 自测\_ui_test.js                          # 交互逻辑回归：必须�
 - 判题后的即时反馈挂在 `window.__v = {id, ok, picked, ans}`（**不持久化**）：`ok===false` 才显示红色横幅并停下，`ok===true` 650ms 后 `next()`。
 - 快捷键表在 `KEYMAP`（`a`~`f` / `1`~`6` → 选项下标），`keydown` 里先判断 `e.target.tagName` 是 INPUT/TEXTAREA/SELECT 就返回，保证写字的时候不误触。
 - 模式：`mem 背题 / quiz 刷题 / exam 全真模考 / book 错题集 / wrong 只刷错题 / hot 只刷高频 / search 搜索`。
-- **改完模板一定要跑 `node 自测\_ui_test.js`**：它在假 DOM 里 eval 内嵌脚本，验证「答对自动跳题、答错进错题集、错题集渲染、方向键、模考键盘选完跳题」。假 DOM 的 `innerHTML` 用 setter 强制 `String(v)`（真实 DOM 会隐式转字符串，模板里 `$('#box').innerHTML=[card(...)]` 传的是数组）。
+- **改完模板一定要跑 `node 自测\_ui_test.js` 和 `node 自测\_cloud_test.js`**：前者在假 DOM 里 eval 内嵌脚本，验证判分 / 自动跳题 / 错题集 / 快捷键 / 模考等交互；后者用 vm 沙箱测存储与合并规则。假 DOM 的 `innerHTML` 用 setter 强制 `String(v)`（真实 DOM 会隐式转字符串，模板里 `$('#box').innerHTML=[card(...)]` 传的是数组）。
+- **云同步**：本地存储始终写 `localStorage`（`<LS>::cloud` 单独存同步元数据）；静态部署页也探测同源 `/api/cloud/health`，成功才显示「云同步（可选）」面板，未登录/探测失败静默保持纯本地。登录支持用户名密码 + 邀请码注册；同步用「同步」按钮，冲突三选一（云端覆盖本地 / 本地覆盖云端 / 按题合并）。后端在 `云端存储\`，数据库凭据只放 ESA 云函数变量（`DB_PASSWORD` / `SETUP_TOKEN` 加密），不写进前端、不提交 `.env`。后端改了跑 `cd ..\云端存储; node 自测\api_test.js`。
 
 ---
 

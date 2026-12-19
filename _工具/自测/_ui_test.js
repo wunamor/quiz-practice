@@ -558,7 +558,9 @@ const wrongDisp = (q) => api.displayOptions(q).map((o) => o.key).find((k) => !co
     window: { matchMedia: (q) => ({ matches: /max-width:\s*760px/.test(q), media: q }) },
   };
   const envS = createEnv(staticStore, staticOpts);
-  ok(envS.els['#saveState'].textContent.includes('本机浏览器') && fetchCalls.length === 0,
+  // 静态部署页也会探测同源 /api/cloud/health，但绝不能请求本地服务的 /api/state。
+  const stateCalls = () => fetchCalls.filter((args) => String(args[0]).includes('/api/state')).length;
+  ok(envS.els['#saveState'].textContent.includes('本机浏览器') && stateCalls() === 0,
     '静态模式不请求 /api/state，并提示记录保存在本机浏览器');
   ok(envS.els['#filterFold'].open === true && !envS.els['#settingsPanel'].classList.contains('open')
     && envS.els['#panelMask'].hidden === true && envS.els['#panelToggle'].getAttribute('aria-expanded') === 'false',
@@ -570,10 +572,10 @@ const wrongDisp = (q) => api.displayOptions(q).map((o) => o.key).find((k) => !co
   envS.api.syncControls(); envS.api.render();
   envS.els['#mode'].value = 'quiz';
   envS.api.next();
-  ok(Object.keys(staticStore).length === 1 && fetchCalls.length === 0
+  ok(Object.keys(staticStore).length === 1 && stateCalls() === 0
     && envS.els['#saveState'].textContent.includes('本机浏览器'), '静态模式只写 localStorage，保存后不发起接口请求');
   const envS2 = createEnv(staticStore, staticOpts);
-  ok(envS2.api.st().idx === 3 && envS2.api.st().attempts['1'].total === 1 && fetchCalls.length === 0,
+  ok(envS2.api.st().idx === 3 && envS2.api.st().attempts['1'].total === 1 && stateCalls() === 0,
     '静态模式刷新后从 localStorage 恢复学习记录与题号');
 
   console.log('\n[17] 手机设置抽屉：右侧面板开关、遮罩、快捷键拦截与备份衔接');

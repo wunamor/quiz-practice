@@ -110,6 +110,30 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
 @keyframes panelIn{from{transform:translateX(100%)}to{transform:translateX(0)}}
 .hint-btn{background:none;border:0;border-radius:0;color:var(--ac);padding:0 2px;font:inherit;text-decoration:underline;cursor:pointer}
 .hint-btn:hover{color:#8fc0ff;border-color:transparent}
+/* 云同步折叠区：桌面端占满顶栏整行；未探测到后端时由 hidden 隐藏。 */
+.cloud-fold{grid-column:1/-1;border:1px solid var(--bd);border-radius:10px;background:var(--card);padding:8px 12px;margin-top:6px}
+.cloud-fold>summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--fg);outline:none}
+.cloud-body{margin-top:8px;display:flex;flex-direction:column;gap:8px}
+.cloud-box{display:flex;flex-direction:column;gap:8px}
+.cloud-tabs{display:flex;gap:6px}
+.cloud-tabs button.on{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:600}
+.cloud-field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--mut)}
+.cloud-body input{background:#111820;color:var(--fg);border:1px solid var(--bd);border-radius:8px;padding:6px 9px;font-size:13px;min-width:0}
+.cloud-body input:focus{border-color:var(--ac);outline:none}
+.cloud-msg{min-height:16px;margin:0;font-size:12px;color:var(--mut)}
+.cloud-msg.ok{color:var(--ok)}
+.cloud-msg.warn{color:var(--warn)}
+.cloud-who{font-size:13px}
+.cloud-admin{border-top:1px dashed var(--bd);padding-top:8px}
+.cloud-admin>summary{cursor:pointer;font-size:13px;color:var(--ac)}
+.cloud-sec{font-size:12px;color:var(--mut);margin:8px 0 4px}
+.cloud-grid{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.cloud-grid input{flex:1 1 120px}
+.cloud-list{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+.cloud-item{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;border:1px solid var(--bd);border-radius:8px;font-size:12px}
+.cloud-item-main{flex:1 1 180px;min-width:0;word-break:break-word}
+.cloud-code{font:12px/1.5 Consolas,"Courier New",monospace;color:var(--warn);word-break:break-all;min-height:18px}
+.cloud-conflict-bar{flex-wrap:wrap}
 @media(max-width:760px){
   body.panel-open{overflow:hidden}
   /* 去掉 backdrop-filter：它会成为 fixed 子元素的包含块，把抽屉高度压成标题栏高度并困进 header 的层叠上下文。 */
@@ -144,6 +168,12 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
   #stat{order:4;font-size:12px;line-height:1.6;padding-top:10px;border-top:1px solid var(--bd)}
   .save-wrap{order:5;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;width:100%;text-align:left;padding-top:10px;border-top:1px solid var(--bd)}
   .save-wrap button{min-height:42px;font-size:14px;padding:6px 10px}
+  /* 云同步折叠区排在记录备份之后，窄屏下铺满抽屉宽度。 */
+  .cloud-fold{order:6;margin-top:0}
+  .cloud-fold>summary{min-height:42px;display:flex;align-items:center;font-size:14px}
+  .cloud-body input{font-size:16px;min-height:42px}
+  .cloud-body button{min-height:42px;font-size:14px}
+  .cloud-grid input{flex:1 1 100%}
   .hint{display:none}
   main{padding:10px 10px calc(22px + env(safe-area-inset-bottom,0px))}
   .context{gap:0;margin:0 2px 8px;min-height:0;font-size:12px}
@@ -228,6 +258,60 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
             <button id="shuffle" type="button" title="重新随机排列">重排</button>
           </div>
           </div>
+        </div>
+      </details>
+      <details id="cloudFold" class="cloud-fold" hidden>
+        <summary>云同步（可选）</summary>
+        <div class="cloud-body">
+          <div id="cloudAuthBox" class="cloud-box">
+            <div class="cloud-tabs">
+              <button type="button" id="cloudTabLogin" class="on" data-c="tab" data-tab="login">登录</button>
+              <button type="button" id="cloudTabRegister" data-c="tab" data-tab="register">注册</button>
+            </div>
+            <label class="cloud-field">用户名
+              <input id="cloudUser" type="text" autocomplete="username" spellcheck="false" maxlength="32" placeholder="3–32 位字母数字下划线">
+            </label>
+            <label class="cloud-field">密码
+              <input id="cloudPass" type="password" autocomplete="current-password" maxlength="72" placeholder="8–72 位">
+            </label>
+            <label class="cloud-field" id="cloudInviteWrap" hidden>邀请码
+              <input id="cloudInvite" type="text" autocomplete="off" spellcheck="false" maxlength="64" placeholder="管理员提供的邀请码">
+            </label>
+            <div class="bar"><button type="button" id="cloudAuthBtn" class="primary" data-c="auth">登录</button></div>
+            <p id="cloudAuthMsg" class="cloud-msg" role="status"></p>
+          </div>
+          <div id="cloudUserBox" class="cloud-box" hidden>
+            <div class="cloud-who">已登录：<b id="cloudWho"></b></div>
+            <div id="cloudQuota" class="stat"></div>
+            <div id="cloudStatus" class="stat"></div>
+            <div class="bar">
+              <button type="button" class="primary" data-c="sync">同步</button>
+              <button type="button" data-c="upload">上传覆盖云端</button>
+              <button type="button" data-c="download">下载覆盖本地</button>
+              <button type="button" data-c="logout">退出登录</button>
+            </div>
+            <details id="cloudAdminFold" class="cloud-admin" hidden>
+              <summary>管理员：用户与邀请码</summary>
+              <div class="cloud-sec">新建用户</div>
+              <div class="cloud-grid">
+                <input id="caNewUser" type="text" placeholder="用户名" autocomplete="off" spellcheck="false">
+                <input id="caNewPass" type="password" placeholder="初始密码（8–72 位）" autocomplete="new-password">
+                <input id="caNewQuota" type="number" min="1" step="1" value="5" placeholder="容量 MB">
+                <button type="button" data-c="admin-create-user">创建用户</button>
+              </div>
+              <div id="cloudUserList" class="cloud-list"></div>
+              <div class="cloud-sec">生成邀请码</div>
+              <div class="cloud-grid">
+                <input id="ciMaxUses" type="number" min="1" max="100" step="1" value="1" placeholder="可用次数">
+                <input id="ciDays" type="number" min="1" max="365" step="1" value="7" placeholder="有效天数">
+                <button type="button" data-c="invite-create">生成邀请码</button>
+              </div>
+              <div id="cloudInviteResult" class="cloud-code"></div>
+              <div class="bar"><button type="button" data-c="invite-copy">复制邀请码</button></div>
+              <div id="cloudInviteList" class="cloud-list"></div>
+            </details>
+          </div>
+          <p id="cloudMsg" class="cloud-msg" role="status"></p>
         </div>
       </details>
       <div id="wrongBar" class="row" hidden style="margin-top:6px">
@@ -321,9 +405,30 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
     </div>
   </div>
 </div>
+<div id="cloudConflictModal" class="modal-mask" role="dialog" aria-modal="true" aria-labelledby="cloudConflictTitle" hidden>
+  <div class="modal">
+    <h2 id="cloudConflictTitle">同步冲突</h2>
+    <p id="cloudConflictText">云端记录与本机记录不一致。</p>
+    <p class="help-note">「云端覆盖本地」会丢弃本机未上传改动；「本地覆盖云端」会覆盖云端记录；「按题合并」保留两边答题进度后上传。</p>
+    <div class="modal-bar cloud-conflict-bar">
+      <button type="button" data-cf="cancel">取消</button>
+      <button type="button" data-cf="cloud">云端覆盖本地</button>
+      <button type="button" data-cf="local">本地覆盖云端</button>
+      <button type="button" class="primary" data-cf="merge">按题合并</button>
+    </div>
+  </div>
+</div>
 <script>
-// 题库、科目与本地记录配置：由 build_quiz.py 在生成页面时注入。
-const BANK = @@DATA@@;
+// 前端模块（题库 / 存储核心 / 本地存储 / 云端存储 / 混合存储 / 云同步面板）源码在 _工具\前端\，
+// build_quiz.py 生成时会把下面这些模块占位符内联成单文件 HTML。
+/*@@INCLUDE:bank.js@@*/
+/*@@INCLUDE:storage-core.js@@*/
+/*@@INCLUDE:storage-local.js@@*/
+/*@@INCLUDE:storage-cloud.js@@*/
+/*@@INCLUDE:storage-hybrid.js@@*/
+/*@@INCLUDE:cloud-ui.js@@*/
+
+// 科目与本地记录配置：由 build_quiz.py 在生成页面时注入；题库在 bank.js 中。
 const SUBJECT = @@SUBJECT_JSON@@;
 const SUBJECTS = @@SUBJECTS_JSON@@;
 const PREVIEW = @@PREVIEW_JSON@@;
@@ -331,15 +436,16 @@ const STATIC_MODE = @@STATIC_JSON@@;
 const DEMO = @@DEMO_JSON@@;
 const LS = @@LS_JSON@@;
 
+// 从独立模块取公共实现，模板里只保留刷题交互逻辑。
+const {TYPE_DEFS, normalizeState, hasData, mergeStates} = window.QuizCore;
+const {list: BANK, isShort, typeGroup} = window.QuizBank;
+
 const COLL_NAME = {all:'全部题目', remain:'剩余题', wrong:'错题', wrongRemain:'剩余错题', hot:'高频题'};
 const MODE_NAME = {mem:'背题模式', quiz:'刷题模式', exam:'全真模考'};
-const TYPE_DEFS = [['single','单选'],['multi','多选'],['judge','判断'],['short','简答/其他']];
 const SORT_NAME = {wrong:'按错误次数', rate:'按错误率', recent:'按最近做错', id:'按题号顺序'};
 const $ = s => document.querySelector(s);
 const esc = s => (s || '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const shuf = a => {a = a.slice(); for (let i = a.length - 1; i > 0; i--) {const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]];} return a;};
-const isShort = q => !['single', 'multi', 'judge'].includes(q.type);
-const typeGroup = q => isShort(q) ? 'short' : q.type;
 
 // 选项乱序：每题在当前页面会话内固定一个随机顺序；判断题保持“正确/错误”原顺序。
 // 页面展示用重新编号后的 A/B/C…，但状态里统一存原始选项键，避免刷新后旧记录错位。
@@ -391,75 +497,27 @@ function displayToCanonical(q, display){
   return (display || '').split('').map(c => map.get(c)).filter(Boolean).sort().join('');
 }
 
-// 只保留需要的字段并做深拷贝，避免旧存档字段互相污染。
-function objCopy(v){
-  return (v && typeof v === 'object' && !Array.isArray(v)) ? JSON.parse(JSON.stringify(v)) : {};
-}
-
-// 兼容旧版 localStorage 的 wrong:{id:{n,pick,at}} / wrong:{id:n} 结构，统一迁移到新版状态。
-function normalizeState(raw){
-  const src = (raw && typeof raw === 'object') ? raw : {};
-  const s = {
-    version: 2,
-    attempts: objCopy(src.attempts),
-    wrong: {},
-    right: objCopy(src.right),
-    done: objCopy(src.done),
-    revealed: objCopy(src.revealed),
-    types: Array.isArray(src.types) ? src.types.filter(t => TYPE_DEFS.some(x => x[0] === t)) : [],
-    collection: ['all', 'remain', 'wrong', 'wrongRemain', 'hot'].includes(src.collection) ? src.collection : 'all',
-    mode: ['mem', 'quiz', 'exam'].includes(src.mode) ? src.mode : 'mem',
-    kw: typeof src.kw === 'string' ? src.kw : '',
-    modeTipDismissed: !!src.modeTipDismissed,
-    idx: Number.isFinite(+src.idx) ? Math.max(0, +src.idx) : 0,
-    picks: objCopy(src.picks),
-    order: src.order === 'rand' ? 'rand' : 'seq',
-    wrongSort: ['wrong', 'rate', 'recent', 'id'].includes(src.wrongSort) ? src.wrongSort : 'wrong',
-    exam: src.exam && typeof src.exam === 'object' ? src.exam : null,
-    shuffleNonce: Number.isFinite(+src.shuffleNonce) ? +src.shuffleNonce : 0,
-  };
-  const oldWrong = (src.wrong && typeof src.wrong === 'object') ? src.wrong : {};
-  Object.keys(oldWrong).forEach(id => {
-    const v = oldWrong[id];
-    const legacy = typeof v === 'number' || (v && typeof v === 'object' && 'n' in v);
-    const n = typeof v === 'number' ? v : (v && +v.n) || 0;
-    const at = (v && v.at) || 0;
-    const pick = (v && v.pick) || '';
-    s.wrong[id] = {pick, at};
-    if (legacy) {
-      const oldAttempt = s.attempts[id];
-      if (!oldAttempt || !oldAttempt.total) {
-        s.attempts[id] = {total: Math.max(n, 0), wrong: Math.max(n, 0), lastWrongAt: at, lastPick: pick};
-      }
-    }
-  });
-  Object.keys(s.attempts).forEach(id => {
-    const a = s.attempts[id] || {};
-    s.attempts[id] = {
-      total: Math.max(0, +a.total || 0),
-      wrong: Math.max(0, +a.wrong || 0),
-      lastWrongAt: +a.lastWrongAt || 0,
-      lastPick: a.lastPick || '',
-    };
-  });
-  return s;
-}
-
 // 本地浏览器缓存始终写入；是否再写本地文件由 loadRemoteState() 决定。
-let st = normalizeState(loadLocal() || (PREVIEW ? DEMO : null));
+const localAdapter = window.QuizLocal.createLocalAdapter(LS, localStorage);
+let st = normalizeState(localAdapter.load() || (PREVIEW ? DEMO : null));
 let kw = st.kw || '';
 let orderCache = {key: '', list: []};
 // 刚答对的动态集合题先临时留在当前列表里展示反馈，翻到下一题时再移除。
 let heldId = 0;
 const canFetch = !PREVIEW && !STATIC_MODE && typeof fetch === 'function' && typeof location !== 'undefined' && /^https?:$/.test(location.protocol);
+// 云端探测只要求同源 HTTPS 页面和 fetch；静态部署页同样会探测 /api/cloud/health，探测失败就不显示云面板。
+const canCloudProbe = !PREVIEW && typeof fetch === 'function' && typeof location !== 'undefined' && /^https?:$/.test(location.protocol);
+const fileAdapter = canFetch ? window.QuizLocal.createFileAdapter(SUBJECT, fetch) : null;
 let remoteOK = canFetch;
 let saveChain = Promise.resolve();
+// 云同步管理器：只有 /api/cloud/health 探测成功后才创建，否则保持 null，纯本地行为不变。
+let cloudMgr = null;
 
 function loadLocal(){
-  try { return JSON.parse(localStorage.getItem(LS) || 'null'); } catch (e) { return null; }
+  return localAdapter.load();
 }
 function saveLocalOnly(){
-  try { localStorage.setItem(LS, JSON.stringify(st)); } catch (e) {}
+  localAdapter.save(st);
 }
 function setSaveHint(text, cls){
   const el = $('#saveState'); if (!el) return;
@@ -475,11 +533,9 @@ async function loadRemoteState(){
     return;
   }
   try {
-    const r = await fetch('/api/state?subject=' + encodeURIComponent(SUBJECT), {cache: 'no-store'});
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const data = await r.json();
-    if (data && data.state) {
-      st = normalizeState(data.state);
+    const data = await fileAdapter.load();
+    if (data) {
+      st = normalizeState(data);
       kw = st.kw || '';
       heldId = 0;
       saveLocalOnly();
@@ -498,18 +554,9 @@ async function loadRemoteState(){
   }
 }
 
-function hasData(s){
-  return Object.keys(s.attempts || {}).length > 0 || Object.keys(s.wrong || {}).length > 0;
-}
-
 // 串行写入本地文件，避免连续点击时多个 POST 乱序覆盖。
 function postState(){
-  return fetch('/api/state?subject=' + encodeURIComponent(SUBJECT), {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify(st),
-  }).then(r => {
-    if (!r.ok) throw new Error('HTTP ' + r.status);
+  return fileAdapter.save(st).then(() => {
     setSaveHint('已保存到本地文件', 'ok');
   }).catch(() => {
     remoteOK = false;
@@ -518,12 +565,42 @@ function postState(){
 }
 function save(){
   saveLocalOnly();
+  // 已登录云同步时标记本地有未上传改动；未登录时 markDirty 自动忽略。
+  if (cloudMgr) cloudMgr.markDirty();
   if (canFetch && remoteOK) {
     setSaveHint('保存中…', '');
     saveChain = saveChain.then(postState);
   } else if (STATIC_MODE) {
     setSaveHint('已保存到本机浏览器', 'ok');
   }
+}
+
+// 云端记录覆盖本机：只替换学习记录并刷新界面，不再 markDirty，避免刚同步就被标成未上传。
+function applyCloudState(nextState){
+  st = normalizeState(nextState);
+  kw = st.kw || '';
+  heldId = 0;
+  orderCache = {key: '', list: []};
+  window.__v = null;
+  syncControls();
+  buildTypes();
+  localAdapter.save(st);
+  render();
+}
+
+// 探测云端服务是否可用：可用才创建同步管理器并显示云同步折叠区。
+async function initCloud(){
+  if (!canCloudProbe || !window.QuizCloud || !window.QuizHybrid || !window.QuizCloudUI) return;
+  const adapter = window.QuizCloud.createCloudAdapter({baseUrl: '/api/cloud', fetchImpl: fetch});
+  try {
+    const ok = await adapter.health();
+    if (!ok) return;
+  } catch (e) { return; }
+  cloudMgr = window.QuizHybrid.createSyncManager({
+    adapter, subject: SUBJECT, localKey: LS, getState: () => st,
+    applyState: applyCloudState, storage: localStorage, normalize: normalizeState,
+  });
+  window.QuizCloudUI.init({adapter, manager: cloudMgr, getState: () => st});
 }
 
 function wrongStat(q){
@@ -590,8 +667,7 @@ function pool(){
 }
 
 function buildTypes(){
-  const counts = {single: 0, multi: 0, judge: 0, short: 0};
-  BANK.forEach(q => { counts[typeGroup(q)] = (counts[typeGroup(q)] || 0) + 1; });
+  const counts = window.QuizBank.counts();
   $('#types').innerHTML = '<span class="ctl-label">题型（多选，不选=全部）</span>' + TYPE_DEFS.map(([v, t]) =>
     `<label class="chk"><input type="checkbox" class="type-cb" value="${v}" ${st.types.includes(v) ? 'checked' : ''}><span>${t} <em>${counts[v] || 0}</em></span></label>`
   ).join('');
@@ -1217,8 +1293,8 @@ function lockBodyScroll(locked){
 // 打开设置抽屉：宽屏或弹窗打开时不响应，并更新按钮可访问性状态。
 function openPanel(){
   if (!isNarrowViewport()) return;
-  const mm = $('#modeModal'), hm = $('#helpModal'), rm = $('#recordModal');
-  if ((mm && !mm.hidden) || (hm && !hm.hidden) || (rm && !rm.hidden)) return;
+  const mm = $('#modeModal'), hm = $('#helpModal'), rm = $('#recordModal'), cm = $('#cloudConflictModal');
+  if ((mm && !mm.hidden) || (hm && !hm.hidden) || (rm && !rm.hidden) || (cm && !cm.hidden)) return;
   const panel = $('#settingsPanel'), mask = $('#panelMask'), btn = $('#panelToggle');
   if (!panel || !panel.classList) return;
   panel.classList.add('open');
@@ -1253,6 +1329,9 @@ function initMobilePanel(){
 
 // ---- 事件绑定 ----
 document.addEventListener('click', e => {
+  // 云同步冲突弹窗打开时统一交给 cloud-ui 自己的监听处理，避免误触背后内容。
+  const cloudConflictModal = $('#cloudConflictModal');
+  if (cloudConflictModal && !cloudConflictModal.hidden) return;
   // 确认框打开时只处理框内按钮，避免误触背后的题目或工具栏。
   const modal = $('#modeModal');
   if (modal && !modal.hidden) {
@@ -1355,6 +1434,12 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Escape') { e.preventDefault(); closeRecordModal(); }
     return;
   }
+  // 云同步冲突弹窗打开时 Esc 取消，其余快捷键暂停。
+  const cloudConflictModal = $('#cloudConflictModal');
+  if (cloudConflictModal && !cloudConflictModal.hidden) {
+    if (e.key === 'Escape') { e.preventDefault(); if (window.QuizCloudUI) window.QuizCloudUI.conflictAction('cancel'); }
+    return;
+  }
   // 设置抽屉打开时，Esc 关闭；其余快捷键暂停，避免误触背后题目。
   if (panelIsOpen()) {
     if (e.key === 'Escape') { e.preventDefault(); closePanel(); }
@@ -1444,8 +1529,10 @@ buildTypes();
 bindControls();
 render();
 loadRemoteState();
+initCloud();
 window.__api = {
   BANK, pool, basePool, render, buildTypes, chooseKey, judge, wrongStat, wrongSortList, normalizeState,
+  mergeStates, applyCloudState, initCloud,
   recordAttempt, markMastered, markStar, markByKey, wrongAction, exportBook, examPick, card, card0,
   next, prev, reveal, syncControls, optionOrder, displayOptions, canonicalToDisplay, displayToCanonical,
   hasModeProgress, applyModeSwitch, requestModeSwitch, modeModalAction,
@@ -1454,6 +1541,7 @@ window.__api = {
   openPanel, closePanel, panelAction, panelIsOpen, initMobilePanel,
   st: () => st, setState: (s) => { st = normalizeState(s); },
   setKw: (v) => { kw = v; },
+  cloudManager: () => cloudMgr,
 };
 </script>
 </body>
