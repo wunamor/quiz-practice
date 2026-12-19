@@ -1,4 +1,5 @@
 // 云端存储模块：只负责通过 HTTPS 调 /api/cloud/*，不接触 MySQL，也不依赖题库数据。
+// 默认同源请求；跨源部署时由调用方传入完整 baseUrl 与 credentials: 'include'。
 (function (global) {
   'use strict';
 
@@ -14,7 +15,7 @@
     return err;
   }
 
-  // 创建云端适配器：所有接口都带 same-origin Cookie；body 用 JSON 传递。
+  // 创建云端适配器：默认同源携带 Cookie，跨源部署时传 credentials: 'include'；body 用 JSON 传递。
   function createCloudAdapter(opts) {
     opts = opts || {};
     const base = (opts.baseUrl || '/api/cloud').replace(/\/+$/, '');

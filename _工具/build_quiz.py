@@ -572,7 +572,7 @@ def write_static(out_dir):
     write_html(out_path, qs, deploy_dir, subject=subject,
                subjects=[{'name': subject, 'href': 'index.html'}], static_mode=True)
     print('\n纯静态部署页已生成（未改动正式刷题页与题库）：', out_path)
-    print('把 _部署 目录发布到 Cloudflare Pages / ESA 等静态托管即可；学习记录只保存在本机浏览器。')
+    print('把 _部署 目录发布到 ESA / GitHub Pages 等静态托管即可；记录默认保存在本机浏览器，可选手动云同步到云端 API。')
     return out_path
 
 
@@ -590,7 +590,7 @@ def main():
     ap.add_argument('--dir', default=None, help='课程目录（其下需有 数据\\*.json），默认 ../题目/大数据分析')
     ap.add_argument('--dump-sample', nargs='?', const='', default=None, metavar='LABEL关键词')
     ap.add_argument('--preview', action='store_true', help='只生成 _模板\\刷题模板案例.html，不改真实科目')
-    ap.add_argument('--static', action='store_true', help='从 数据\\questions.json 生成 _部署\\index.html 纯静态部署页（记录仅存浏览器）')
+    ap.add_argument('--static', action='store_true', help='从 数据\\questions.json 生成 _部署\\index.html 纯静态部署页（记录默认仅存浏览器，可选手动云同步）')
     a = ap.parse_args()
     if a.preview:
         write_preview()

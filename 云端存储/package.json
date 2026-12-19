@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "刷题页云同步后端：阿里云 ESA 云函数 + MySQL",
+  "description": "刷题页云同步后端：VPS Node.js + OpenResty + MySQL",
   "main": "index.js",
   "engines": {
     "node": ">=20"

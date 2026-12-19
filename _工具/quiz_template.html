@@ -518,12 +518,12 @@ let orderCache = {key: '', list: []};
 // 刚答对的动态集合题先临时留在当前列表里展示反馈，翻到下一题时再移除。
 let heldId = 0;
 const canFetch = !PREVIEW && !STATIC_MODE && typeof fetch === 'function' && typeof location !== 'undefined' && /^https?:$/.test(location.protocol);
-// 云端探测只要求同源 HTTPS 页面和 fetch；静态部署页同样会探测 /api/cloud/health，探测失败就不显示云面板。
+// 云端探测只要求 HTTPS 页面和 fetch；静态部署页同样会探测跨源云端 API health，探测失败就不显示云面板。
 const canCloudProbe = !PREVIEW && typeof fetch === 'function' && typeof location !== 'undefined' && /^https?:$/.test(location.protocol);
 const fileAdapter = canFetch ? window.QuizLocal.createFileAdapter(SUBJECT, fetch) : null;
 let remoteOK = canFetch;
 let saveChain = Promise.resolve();
-// 云同步管理器：只有 /api/cloud/health 探测成功后才创建，否则保持 null，纯本地行为不变。
+// 云同步管理器：只有云端 API health 探测成功后才创建，否则保持 null，纯本地行为不变。
 let cloudMgr = null;
 
 function loadLocal(){
@@ -604,7 +604,7 @@ function applyCloudState(nextState){
 // 探测云端服务是否可用：可用才创建同步管理器并显示云同步折叠区。
 async function initCloud(){
   if (!canCloudProbe || !window.QuizCloud || !window.QuizHybrid || !window.QuizCloudUI) return;
-  const adapter = window.QuizCloud.createCloudAdapter({baseUrl: '/api/cloud', fetchImpl: fetch});
+  const adapter = window.QuizCloud.createCloudAdapter({baseUrl: 'https://api.774822.xyz/api/cloud', credentials: 'include', fetchImpl: fetch});
   try {
     const ok = await adapter.health();
     if (!ok) return;

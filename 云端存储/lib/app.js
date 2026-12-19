@@ -1,4 +1,4 @@
-// HTTP 路由层：兼容阿里云 ESA 云函数签名 (req, res) 与 Express 风格响应对象。
+// HTTP 路由层：兼容 Node 原生 (req, res) 与 Express 风格响应对象。
 // 所有接口挂在 /api/cloud 前缀下；路由前缀被平台保留或剥离时都能匹配。
 import { AppError, badRequest, forbidden, notFound, toErrorResponse, unauthorized } from './errors.js';
 import { buildClearCookie, buildSessionCookie, parseCookies, SESSION_COOKIE_NAME } from './auth.js';
@@ -60,6 +60,18 @@ function checkOrigin(req, config) {
   }
   if (originHost && candidates.includes(originHost)) return;
   throw forbidden('请求来源不被允许', 'bad_origin');
+}
+
+// 跨源请求只对 ALLOWED_ORIGINS 白名单回显 Origin；带 Cookie 时不能用通配符 *。
+function buildCorsHeaders(req, config) {
+  const raw = getHeader(req, 'origin');
+  const origin = String(raw || '').trim().replace(/\/+$/, '').toLowerCase();
+  if (!origin || origin === 'null' || !(config.allowedOrigins || []).includes(origin)) return null;
+  return {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Credentials': 'true',
+    'Vary': 'Origin',
+  };
 }
 
 // 读取并解析 JSON 请求体：兼容平台已解析的 req.body 与原生可读流，超限抛 413。
@@ -135,8 +147,33 @@ export function createApp(opts = {}) {
     try {
       const method = String((req && req.method) || 'GET').toUpperCase();
       const pathname = normalizePath(req && req.url);
+      const corsHeaders = buildCorsHeaders(req, config);
+      if (corsHeaders && res && typeof res.setHeader === 'function') {
+        for (const key of Object.keys(corsHeaders)) res.setHeader(key, corsHeaders[key]);
+      }
 
-      // 健康检查完全不依赖数据库与函数变量，方便静态页与部署探活。
+      // 浏览器跨源预检：只放行白名单 Origin，并声明允许的方法与请求头。
+      if (method === 'OPTIONS') {
+        if (!corsHeaders) {
+          sendJson(res, 403, {error: 'bad_origin', message: '请求来源不被允许'});
+          return;
+        }
+        const preflight = {
+          'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type,Accept,Authorization,X-Setup-Token',
+          'Access-Control-Max-Age': '600',
+          'Content-Length': '0',
+        };
+        try { res.statusCode = 204; } catch (e) {}
+        if (typeof res.setHeader === 'function') {
+          for (const key of Object.keys(preflight)) res.setHeader(key, preflight[key]);
+        }
+        if (typeof res.end === 'function') res.end();
+        else if (typeof res.send === 'function') res.send('');
+        return;
+      }
+
+      // 健康检查完全不依赖数据库与环境配置，方便静态页与部署探活。
       if (method === 'GET' && pathname === '/health') {
         sendJson(res, 200, {ok: true, service: 'quiz-cloud', time: Date.now()});
         return;

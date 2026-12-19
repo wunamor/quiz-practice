@@ -434,12 +434,36 @@ try {
       'Content-Type': 'application/json', Origin: 'https://allowed.example',
     }, JSON.stringify({username: 'admin', password: 'admin-pass-1'}));
     ok(allowed.status === 200, 'write with whitelisted ALLOWED_ORIGINS passes');
+    ok(allowed.headers['access-control-allow-origin'] === 'https://allowed.example'
+      && allowed.headers['access-control-allow-credentials'] === 'true'
+      && allowed.headers.vary === 'Origin', 'whitelisted response carries exact CORS headers with credentials');
+    const pre = await rawHttp('OPTIONS', '/login', {
+      Origin: 'https://allowed.example',
+      'Access-Control-Request-Method': 'POST',
+      'Access-Control-Request-Headers': 'content-type,x-setup-token',
+    });
+    ok(pre.status === 204 && pre.headers['access-control-allow-origin'] === 'https://allowed.example'
+      && pre.headers['access-control-allow-credentials'] === 'true'
+      && /POST/.test(pre.headers['access-control-allow-methods'] || '')
+      && /Content-Type/i.test(pre.headers['access-control-allow-headers'] || '')
+      && /X-Setup-Token/i.test(pre.headers['access-control-allow-headers'] || ''),
+      'preflight from whitelisted origin returns CORS method/header allowlist');
+    const preEvil = await rawHttp('OPTIONS', '/login', {
+      Origin: 'https://evil.example', 'Access-Control-Request-Method': 'POST',
+    });
+    ok(preEvil.status === 403 && !preEvil.headers['access-control-allow-origin'],
+      'preflight from foreign origin rejected without CORS headers');
+    const getAllowed = await rawHttp('GET', '/health', {Origin: 'https://allowed.example'});
+    ok(getAllowed.status === 200 && getAllowed.headers['access-control-allow-origin'] === 'https://allowed.example'
+      && getAllowed.headers['access-control-allow-credentials'] === 'true',
+      'allowed cross-origin GET also receives CORS headers');
     const same = await rawHttp('POST', '/login', {
       'Content-Type': 'application/json', Origin: `http://127.0.0.1:${port}`,
     }, JSON.stringify({username: 'admin', password: 'admin-pass-1'}));
     ok(same.status === 200, 'write with same Origin passes');
     const getEvil = await rawHttp('GET', '/health', {Origin: 'https://evil.example'});
-    ok(getEvil.status === 200, 'GET with foreign Origin is not blocked');
+    ok(getEvil.status === 200 && !getEvil.headers['access-control-allow-origin'],
+      'GET with foreign Origin is not blocked and gets no CORS headers');
     const fwd = await rawHttp('POST', '/login', {
       'Content-Type': 'application/json', Origin: 'https://front.example',
       Host: 'internal.example', 'X-Forwarded-Host': 'front.example',

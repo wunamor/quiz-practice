@@ -24,7 +24,7 @@
 │   ├── build_videos.py            ← 把章节 JSON 变成 05-视频清单.md
 │   ├── 发布.ps1                   ← 重建 _部署\index.html 并同步白名单文件到 _部署仓库\
 │   └── 自测\数据\样本.json        ← 解析器的回归测试样本（改解析规则后跑它验证）
-├── 云端存储\                      ← 云同步后端（ESA 云函数 + MySQL，见 云端存储\说明.md）
+├── 云端存储\                      ← 云同步后端（VPS Node.js + OpenResty + MySQL，见 云端存储\说明.md）
 │   ├── index.js / lib\ / sql\init.sql / .env.example
 ├── _部署\index.html               ← 纯静态部署页（发布到 GitHub Pages / ESA，未登录纯本地刷题）
 ├── 题目\                          ← 各科题库统一放这里，一科一个目录
@@ -119,12 +119,12 @@ cd "D:\learn\school\school-zjpc\2026-第一学期-主线课程\期末考试\_工
 
 ### 云同步（可选，不登录不影响本地刷题）
 
-`_部署\index.html`（以及同源云函数就绪后的刷题页）会在设置里显示「云同步（可选）」：
+`_部署\index.html`（及线上 `https://quiz.774822.xyz/`）会在设置里探测 `https://api.774822.xyz/api/cloud/health`，成功才显示「云同步（可选）」：
 
 - **账号**：管理员用 `POST /api/cloud/setup`（带 `X-Setup-Token`）初始化；之后在页面管理员面板里建用户、生成/吊销邀请码，新用户用邀请码自助注册。
 - **存储**：本机仍始终写浏览器 `localStorage`；登录后点「同步」手动上传或下载。默认每用户 5MB 容量，管理员可在页面里调整。
 - **冲突**：本机和云端都有改动时弹窗三选一——云端覆盖本地 / 本地覆盖云端 / 按题合并（答题次数取大、错题取较新、掌握状态优先）。
-- **部署**：在已有 MySQL 执行 `云端存储\sql\init.sql`，按 [`云端存储\说明.md`](云端存储/说明.md) 在 ESA 控制台配置云函数与加密变量、路由 `/api/cloud/*`、初始化管理员并检查 `/api/cloud/health`。数据库密码只放 ESA 函数变量，不进入前端与仓库。
+- **部署**：在已有 MySQL 执行 `云端存储\sql\init.sql`；VPS 上以 systemd 运行 Node.js 后端（`127.0.0.1:18787`），由 OpenResty 只把 `api.774822.xyz` 的 `/api/cloud/` 反代到后端并设置 `client_max_body_size 8m`；`ALLOWED_ORIGINS` 填静态页 Origin（线上 `https://quiz.774822.xyz`）；初始化管理员并检查 `/api/cloud/health`。数据库密码、`SETUP_TOKEN` 只放 VPS `/opt/quiz-cloud/.env`，不进入前端与仓库，详细步骤见 [`云端存储\说明.md`](云端存储/说明.md)。
 
 改了刷题页模板或 `_工具\前端\` 之后跑回归：`node _工具\自测\_ui_test.js`（假 DOM 交互回归）、`node _工具\自测\_cloud_test.js`（前端存储模块）；改了 `云端存储\` 跑 `cd 云端存储; node 自测\api_test.js`；发布前用 `_工具\发布.ps1`（或 `& $py _工具\build_quiz.py --dir ..\题目\大数据分析 --static` 只重建 `_部署\index.html`）。
 

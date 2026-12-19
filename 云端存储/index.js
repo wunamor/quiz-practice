@@ -1,5 +1,5 @@
-// 阿里云 ESA 云函数入口：export default async (req, res) => {}
-// 也支持直接 `node index.js` 在本地起 HTTP 服务（默认端口 8787），方便联调。
+// 云同步后端入口（Node.js 单进程 HTTP 服务）：由 systemd 托管，OpenResty 只把 /api/cloud/ 反代到此进程。
+// 直接 `node index.js` 监听 HOST:PORT（默认 127.0.0.1:8787）便于本地联调；同时保留默认导出 (req, res) 供测试复用。
 // 数据库连接与 mysql2 只在首次真正访问业务接口时惰性加载，/api/cloud/health 不依赖数据库。
 import http from 'node:http';
 import path from 'node:path';
@@ -29,16 +29,17 @@ function getService() {
 
 const app = createApp({service: getService, config});
 
-// ESA 云函数默认导出。
+// 保留默认导出，方便测试或其它 Node HTTP 运行时复用同一应用。
 export default async function handler(req, res) {
   await app(req, res);
 }
 
-// 直接运行本文件时启动本地 HTTP 服务（仅用于本机联调，不用于线上）。
+// 直接运行本文件时启动 HTTP 服务（线上 systemd 与本地联调都走此入口）。
 const entryPath = process.argv[1] ? path.resolve(process.argv[1]).toLowerCase() : '';
 const selfPath = fileURLToPath(import.meta.url).toLowerCase();
 if (entryPath && entryPath === selfPath) {
   const port = Number(process.env.PORT) || 8787;
+  const host = process.env.HOST || '127.0.0.1';
   const server = http.createServer((req, res) => {
     app(req, res).catch(err => {
       try {
@@ -48,7 +49,7 @@ if (entryPath && entryPath === selfPath) {
       } catch (e) {}
     });
   });
-  server.listen(port, () => {
-    console.log(`quiz-cloud listening on http://127.0.0.1:${port}/api/cloud/health`);
+  server.listen(port, host, () => {
+    console.log(`quiz-cloud listening on http://${host}:${port}/api/cloud/health`);
   });
 }

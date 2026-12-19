@@ -197,6 +197,13 @@ const Core = env.QuizCore;
   const putReq = requests[requests.length - 1];
   ok(putReq.url === '/api/cloud/records/' + encodeURIComponent('数学') && putReq.init.method === 'PUT'
     && JSON.parse(putReq.init.body).base_version === 2, 'putRecord PUTs JSON body');
+  const crossCloud = env.QuizCloud.createCloudAdapter({
+    baseUrl: 'https://api.774822.xyz/api/cloud/', credentials: 'include', fetchImpl: cloudFetch,
+  });
+  await crossCloud.getRecord('数学');
+  const crossReq = requests[requests.length - 1];
+  ok(crossReq.url === 'https://api.774822.xyz/api/cloud/records/' + encodeURIComponent('数学')
+    && crossReq.init.credentials === 'include', 'cross-origin adapter keeps baseUrl and sends include credentials');
   await cloud.login({username: 'alice', password: 'secret'}); // 密码只进请求体，不进 URL
   const loginReq = requests[requests.length - 1];
   ok(loginReq.url === '/api/cloud/login' && !loginReq.url.includes('secret') && loginReq.init.method === 'POST',

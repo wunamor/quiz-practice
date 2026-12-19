@@ -547,6 +547,8 @@ const wrongDisp = (q) => api.displayOptions(q).map((o) => o.key).find((k) => !co
 
   console.log('\n[16] 纯静态部署模式：不请求本地服务，只写浏览器存储');
   ok(!src.includes('@@STATIC_JSON@@') && /const STATIC_MODE = false;/.test(src), '模板占位符已注入 STATIC_MODE=false');
+  ok(src.includes("baseUrl: 'https://api.774822.xyz/api/cloud', credentials: 'include'"),
+    '云同步适配器配置为跨源 API 并携带 Cookie');
   const staticSrc = src.replace(/const STATIC_MODE = (?:true|false);/, 'const STATIC_MODE = true;');
   ok(staticSrc !== src, '可构造 STATIC_MODE=true 的静态页面脚本');
   const fetchCalls = [];

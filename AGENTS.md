@@ -39,11 +39,11 @@
 │       ├── 数据\样本.json       12 道题的假导出数据，锁住解析规则
 │       ├── _ui_test.js          假 DOM 跑 刷题.html 的交互逻辑
 │       └── _cloud_test.js       前端存储模块单元测试（不启动浏览器）
-├── 云端存储\                    ★云同步后端（ESA 云函数 + MySQL，用法见 云端存储\说明.md）
-│   ├── index.js                 ESA 默认导出 (req,res)；直接 `node index.js` 可本地起 HTTP 服务
-│   ├── lib\                     errors / auth / db / repository / service / app
+├── 云端存储\                    ★云同步后端（VPS Node.js + OpenResty + MySQL，用法见 云端存储\说明.md）
+│   ├── index.js                 Node.js HTTP 服务入口；直接 `node index.js` 监听 HOST:PORT（默认 127.0.0.1:8787）
+│   ├── lib\                     errors / auth / db / repository / service / app（含 CORS 白名单与 OPTIONS 预检）
 │   ├── sql\init.sql             四张表建表脚本（幂等）
-│   ├── .env.example             函数变量名示例（不含真实值）
+│   ├── .env.example             环境变量名示例（不含真实值）
 │   └── 自测\                    memory-repository.js + api_test.js（不连 MySQL）
 ├── _部署\index.html             ◇ 由 `build_quiz.py --static` 生成的纯静态部署页
 ├── _部署仓库\                   发布脚本同步的目标 git 仓库（实际部署从这里 push）
@@ -143,7 +143,7 @@ cd ..\云端存储; node 自测\api_test.js          # 云端后端接口回归�
 - 快捷键表在 `KEYMAP`（`a`~`f` / `1`~`6` → 选项下标），`keydown` 里先判断 `e.target.tagName` 是 INPUT/TEXTAREA/SELECT 就返回，保证写字的时候不误触。
 - 模式：`mem 背题 / quiz 刷题 / exam 全真模考 / book 错题集 / wrong 只刷错题 / hot 只刷高频 / search 搜索`。
 - **改完模板一定要跑 `node 自测\_ui_test.js` 和 `node 自测\_cloud_test.js`**：前者在假 DOM 里 eval 内嵌脚本，验证判分 / 自动跳题 / 错题集 / 快捷键 / 模考等交互；后者用 vm 沙箱测存储与合并规则。假 DOM 的 `innerHTML` 用 setter 强制 `String(v)`（真实 DOM 会隐式转字符串，模板里 `$('#box').innerHTML=[card(...)]` 传的是数组）。
-- **云同步**：本地存储始终写 `localStorage`（`<LS>::cloud` 单独存同步元数据）；静态部署页也探测同源 `/api/cloud/health`，成功才显示「云同步（可选）」面板，未登录/探测失败静默保持纯本地。登录支持用户名密码 + 邀请码注册；同步用「同步」按钮，冲突三选一（云端覆盖本地 / 本地覆盖云端 / 按题合并）。后端在 `云端存储\`，数据库凭据只放 ESA 云函数变量（`DB_PASSWORD` / `SETUP_TOKEN` 加密），不写进前端、不提交 `.env`。后端改了跑 `cd ..\云端存储; node 自测\api_test.js`。
+- **云同步**：本地存储始终写 `localStorage`（`<LS>::cloud` 单独存同步元数据）；页面会探测 `https://api.774822.xyz/api/cloud/health`，成功才显示「云同步（可选）」面板，未登录/探测失败静默保持纯本地。登录支持用户名密码 + 邀请码注册；同步用「同步」按钮，冲突三选一（云端覆盖本地 / 本地覆盖云端 / 按题合并）。后端在 `云端存储\`（VPS 上 systemd 运行单个 Node 进程，OpenResty 只反代 `/api/cloud/`，跨源 CORS 白名单放行 `https://quiz.774822.xyz`），数据库凭据与 `SETUP_TOKEN` 只放 VPS `/opt/quiz-cloud/.env`，不写进前端、不提交 `.env`。后端改了跑 `cd ..\云端存储; node 自测\api_test.js`。
 
 ---
 
