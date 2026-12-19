@@ -28,12 +28,20 @@
       try { storage.setItem(metaKey, JSON.stringify(meta)); } catch (e) {}
     }
 
-    // 登录或恢复会话后调用：同一用户保留原版本/脏标记，换用户则重新开始（本地有数据视为未上传）。
-    function ensureMeta(username, hasLocalData) {
+    // 登录或恢复会话后调用：按用户 ID 识别同一账号（支持改名），旧存档没有 ID 时按用户名兼容；
+    // 同一用户保留原版本/脏标记并补写 user/userId，换用户则重新开始（本地有数据视为未上传）。
+    function ensureMeta(username, hasLocalData, userId) {
       const cur = readMeta();
-      const meta = (cur && cur.user === username)
-        ? cur
-        : {user: username, version: 0, dirty: !!hasLocalData, syncedAt: 0, sizeBytes: 0};
+      const uid = Number(userId) > 0 ? Number(userId) : 0;
+      const same = !!(cur && ((cur.userId && uid) ? cur.userId === uid : cur.user === username));
+      if (same) {
+        const next = Object.assign({}, cur, {user: username});
+        if (uid) next.userId = uid;
+        writeMeta(next);
+        return next;
+      }
+      const meta = {user: username, version: 0, dirty: !!hasLocalData, syncedAt: 0, sizeBytes: 0};
+      if (uid) meta.userId = uid;
       writeMeta(meta);
       return meta;
     }
@@ -51,15 +59,17 @@
       try { storage.removeItem(metaKey); } catch (e) {}
     }
 
-    // 同步成功后把元数据更新为云端版本号并清除脏标记。
+    // 同步成功后把元数据更新为云端版本号并清除脏标记；保留 userId 供改名后识别同一账号。
     function setSynced(meta, record) {
-      writeMeta({
+      const out = {
         user: meta.user,
         version: record.version,
         dirty: false,
         syncedAt: now(),
         sizeBytes: record.size_bytes || 0,
-      });
+      };
+      if (meta.userId) out.userId = meta.userId;
+      writeMeta(out);
     }
 
     // 构造带云端记录附件的 409 冲突错误，界面据此弹出三选一。

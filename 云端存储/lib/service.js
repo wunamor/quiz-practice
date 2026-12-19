@@ -255,6 +255,42 @@ export function createService(opts) {
     return {user: publicUser(user, used)};
   }
 
+  // 自助修改登录用户名：保留 user_id 与学习记录；重名由唯一索引兜底转成 409。
+  async function updateUsername(user, input = {}) {
+    if (!user) throw unauthorized();
+    const username = normalizeUsername(input.username);
+    if (username === user.username) {
+      return {user: publicUser(user, await repository.getUsedBytes(user.id))};
+    }
+    let updated;
+    try {
+      updated = await repository.updateUser(user.id, {username, updated_at_ms: nowMs()});
+    } catch (err) {
+      if (err && err.code === 'ER_DUP_ENTRY') throw new AppError(409, 'username_taken', '用户名已存在');
+      throw err;
+    }
+    const used = await repository.getUsedBytes(user.id);
+    return {user: publicUser(updated || user, used)};
+  }
+
+  // 自助修改密码：校验当前密码，更新后保留当前会话、踢掉该账号其他设备。
+  async function updatePassword(user, input = {}, currentToken = '') {
+    if (!user) throw unauthorized();
+    const currentPassword = typeof input.current_password === 'string' ? input.current_password : '';
+    const newPassword = validatePassword(input.new_password);
+    if (!currentPassword || !(await verifyPassword(currentPassword, user.password_hash))) {
+      throw new AppError(400, 'invalid_current_password', '当前密码不正确');
+    }
+    const passwordHash = await hashPassword(newPassword);
+    const updated = await repository.updateUser(user.id, {
+      password_hash: passwordHash, failed_login_count: 0, locked_until_ms: 0, updated_at_ms: nowMs(),
+    });
+    const keepTokenHash = currentToken ? hashToken(currentToken) : null;
+    await repository.deleteSessionsByUser(user.id, keepTokenHash);
+    const used = await repository.getUsedBytes(user.id);
+    return {user: publicUser(updated || user, used)};
+  }
+
   // 读取当前用户的某个科目学习记录；没有时 record 为 null。
   async function getRecord(user, subject) {
     if (!user) throw unauthorized();
@@ -424,7 +460,7 @@ export function createService(opts) {
   }
 
   return {
-    setup, register, login, authenticate, logout, me,
+    setup, register, login, authenticate, logout, me, updateUsername, updatePassword,
     getRecord, putRecord,
     listUsers, adminCreateUser, adminUpdateUser,
     listInvites, createInvite, revokeInvite,

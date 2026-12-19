@@ -17,7 +17,7 @@ export function createMemoryRepository() {
     invites: [],
     records: new Map(),
   };
-  const USER_COLUMNS = new Set(['password_hash', 'quota_bytes', 'status', 'role', 'failed_login_count', 'locked_until_ms', 'updated_at_ms']);
+  const USER_COLUMNS = new Set(['username', 'password_hash', 'quota_bytes', 'status', 'role', 'failed_login_count', 'locked_until_ms', 'updated_at_ms']);
 
   function build() {
     const repo = {
@@ -68,6 +68,12 @@ export function createMemoryRepository() {
       async updateUser(id, fields) {
         const user = state.users.find(u => u.id === Number(id));
         if (!user) return null;
+        // 与 MySQL 唯一索引保持一致：改名撞到其他用户时抛 ER_DUP_ENTRY。
+        if ('username' in fields && state.users.some(u => u.id !== Number(id) && u.username === fields.username)) {
+          const err = new Error('Duplicate entry');
+          err.code = 'ER_DUP_ENTRY';
+          throw err;
+        }
         for (const key of Object.keys(fields)) {
           if (USER_COLUMNS.has(key)) user[key] = fields[key];
         }

@@ -357,6 +357,54 @@ try {
     ok(bobNoAdmin.status === 403, 'demoted admin loses admin API access immediately');
   }
 
+  section('7b. self-service username & password');
+  {
+    const created = await admin.req('POST', '/admin/users', {body: {username: 'selfuser', password: 'self-pass-1'}});
+    ok(created.status === 201, 'admin creates self-service test user');
+    const ua = createClient(), ub = createClient();
+    const la = await ua.req('POST', '/login', {body: {username: 'selfuser', password: 'self-pass-1'}});
+    const lb = await ub.req('POST', '/login', {body: {username: 'selfuser', password: 'self-pass-1'}});
+    ok(la.status === 200 && lb.status === 200, 'self-service user logs in on two devices');
+    const anonName = await createClient().req('PATCH', '/me/username', {body: {username: 'other'}});
+    const anonPwd = await createClient().req('PATCH', '/me/password', {body: {current_password: 'self-pass-1', new_password: 'self-pass-2'}});
+    ok(anonName.status === 401 && anonPwd.status === 401, 'anonymous self-service changes require login');
+
+    const putRec = await ua.req('PUT', '/records/sub-self', {body: {state: {idx: 3, ui: {compact: true}}, base_version: 0}});
+    ok(putRec.status === 200, 'self-service user saves a record before renaming');
+    const badName = await ua.req('PATCH', '/me/username', {body: {username: 'a'}});
+    ok(badName.status === 400 && badName.json.error === 'invalid_username', 'short new username 400');
+    const dupName = await ua.req('PATCH', '/me/username', {body: {username: 'alice_1'}});
+    ok(dupName.status === 409 && dupName.json.error === 'username_taken', 'taken username 409');
+    const renamed = await ua.req('PATCH', '/me/username', {body: {username: 'Self_Renamed'}});
+    ok(renamed.status === 200 && renamed.json.user.username === 'self_renamed'
+      && !('password_hash' in renamed.json.user), 'rename updates username and hides password hash');
+    const meAfterName = await ua.req('GET', '/me');
+    ok(meAfterName.status === 200 && meAfterName.json.user.username === 'self_renamed', 'session survives rename');
+    const oldNameLogin = await createClient().req('POST', '/login', {body: {username: 'selfuser', password: 'self-pass-1'}});
+    ok(oldNameLogin.status === 401, 'old username cannot login');
+    const newNameLogin = await createClient().req('POST', '/login', {body: {username: 'self_renamed', password: 'self-pass-1'}});
+    ok(newNameLogin.status === 200 && newNameLogin.json.user.username === 'self_renamed', 'new username logs in');
+    const recAfterName = await ua.req('GET', '/records/sub-self');
+    ok(recAfterName.status === 200 && recAfterName.json.record.version === 1
+      && recAfterName.json.record.state.ui.compact === true, 'record stays attached after rename');
+
+    const wrongCur = await ua.req('PATCH', '/me/password', {body: {current_password: 'wrong-pass', new_password: 'self-pass-2'}});
+    ok(wrongCur.status === 400 && wrongCur.json.error === 'invalid_current_password',
+      'wrong current password 400 without logging out');
+    const badPwd = await ua.req('PATCH', '/me/password', {body: {current_password: 'self-pass-1', new_password: 'short'}});
+    ok(badPwd.status === 400 && badPwd.json.error === 'invalid_password', 'short new password 400');
+    ok((await ua.req('GET', '/me')).status === 200, 'failed password changes keep current session alive');
+    const pwd = await ua.req('PATCH', '/me/password', {body: {current_password: 'self-pass-1', new_password: 'self-pass-2'}});
+    ok(pwd.status === 200 && pwd.json.user.username === 'self_renamed'
+      && !('password_hash' in pwd.json.user), 'password changed after verifying current password');
+    ok((await ua.req('GET', '/me')).status === 200, 'current device stays logged in after password change');
+    ok((await ub.req('GET', '/me')).status === 401, 'other device gets logged out after password change');
+    const oldPwdLogin = await createClient().req('POST', '/login', {body: {username: 'self_renamed', password: 'self-pass-1'}});
+    ok(oldPwdLogin.status === 401, 'old password rejected after change');
+    const newPwdLogin = await createClient().req('POST', '/login', {body: {username: 'self_renamed', password: 'self-pass-2'}});
+    ok(newPwdLogin.status === 200, 'new password logs in');
+  }
+
   section('8. records & quota');
   let aliceToken = '';
   {

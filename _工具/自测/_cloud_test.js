@@ -231,6 +231,16 @@ const Core = env.QuizCore;
   await cloud.updateUser('a b', {status: 'disabled'});
   ok(requests[requests.length - 1].url === '/api/cloud/admin/users/a%20b'
     && requests[requests.length - 1].init.method === 'PATCH', 'updateUser encodes id and uses PATCH');
+  await cloud.updateUsername('New_Name');
+  const renameReq = requests[requests.length - 1];
+  ok(renameReq.url === '/api/cloud/me/username' && renameReq.init.method === 'PATCH'
+    && JSON.parse(renameReq.init.body).username === 'New_Name', 'updateUsername PATCHes /me/username');
+  await cloud.changePassword({current_password: 'old-pass-1', new_password: 'new-pass-1'});
+  const pwdReq = requests[requests.length - 1];
+  ok(pwdReq.url === '/api/cloud/me/password' && pwdReq.init.method === 'PATCH'
+    && JSON.parse(pwdReq.init.body).current_password === 'old-pass-1'
+    && JSON.parse(pwdReq.init.body).new_password === 'new-pass-1'
+    && !pwdReq.url.includes('new-pass-1'), 'changePassword PATCHes /me/password with passwords only in body');
   await cloud.revokeInvite(9);
   ok(requests[requests.length - 1].url === '/api/cloud/admin/invites/9'
     && requests[requests.length - 1].init.method === 'DELETE', 'revokeInvite uses DELETE');
@@ -279,6 +289,16 @@ const Core = env.QuizCore;
     const put = e.adapter.calls.find(c => c.method === 'putRecord');
     ok(res.status === 'uploaded' && put && put.payload.state.ui.compact === true
       && put.payload.state.ui.modules.stat === false, 'ui-only state uploads on first sync');
+  }
+  // 4.2c 元数据带 userId：同步成功后仍保留，改名后可继续识别同一账号
+  {
+    const e = createSyncEnv({
+      meta: {user: 'u', userId: 42, version: 0, dirty: false, syncedAt: 0, sizeBytes: 0},
+      state: {attempts: {1: {total: 1, wrong: 0, lastWrongAt: 0, lastPick: 'A'}}},
+    });
+    const res = await e.manager.sync();
+    ok(res.status === 'uploaded' && e.manager.readMeta().userId === 42
+      && e.manager.readMeta().version === 1, 'upload keeps userId in sync metadata');
   }
   // 4.3 latest：版本一致且无本地改动
   {
@@ -481,6 +501,17 @@ const Core = env.QuizCore;
     ok(meta2.version === 4 && meta2.dirty === false, 'ensureMeta same user keeps version/dirty');
     const meta3 = manager.ensureMeta('bob', false);
     ok(meta3.user === 'bob' && meta3.version === 0 && meta3.dirty === false, 'ensureMeta new user resets meta');
+    storage.setItem('test::cloud', JSON.stringify({user: 'alice', userId: 7, version: 4, dirty: false, syncedAt: 100, sizeBytes: 20}));
+    const renamedMeta = manager.ensureMeta('alice_new', false, 7);
+    ok(renamedMeta.user === 'alice_new' && renamedMeta.userId === 7 && renamedMeta.version === 4
+      && renamedMeta.dirty === false, 'ensureMeta matches renamed username by userId and keeps sync version');
+    storage.setItem('test::cloud', JSON.stringify({user: 'legacy', version: 3, dirty: true, syncedAt: 50, sizeBytes: 8}));
+    const backfilled = manager.ensureMeta('legacy', false, 8);
+    ok(backfilled.user === 'legacy' && backfilled.userId === 8 && backfilled.version === 3
+      && backfilled.dirty === true, 'ensureMeta backfills userId for legacy metadata with same username');
+    storage.setItem('test::cloud', JSON.stringify({user: 'same', userId: 1, version: 5, dirty: false, syncedAt: 1, sizeBytes: 1}));
+    const otherId = manager.ensureMeta('same', false, 2);
+    ok(otherId.userId === 2 && otherId.version === 0, 'ensureMeta resets when userId differs even if username matches');
     manager.clearMeta();
     ok(manager.readMeta() === null, 'clearMeta removes sync metadata');
   }
@@ -489,6 +520,99 @@ const Core = env.QuizCore;
     'QuizBank exposes list/find/counts/hotCount');
   ok(env.QuizCloudUI && typeof env.QuizCloudUI.init === 'function' && typeof env.QuizCloudUI.conflictAction === 'function',
     'QuizCloudUI exposes init/conflictAction');
+
+  section('7. Cloud UI self-service username/password');
+  {
+    const mkEl = o => {
+      const classes = new Set();
+      const el = Object.assign({hidden: false, value: '', textContent: '', className: '', open: false}, o || {});
+      el.classList = {
+        add: c => classes.add(c),
+        remove: c => classes.delete(c),
+        contains: c => classes.has(c),
+        toggle: (c, force) => { const on = force === undefined ? !classes.has(c) : !!force; if (on) classes.add(c); else classes.delete(c); return on; },
+      };
+      return el;
+    };
+    const ids = ['cloudFold', 'cloudAuthBox', 'cloudUserBox', 'cloudAdminFold', 'cloudWho', 'cloudQuota',
+      'cloudStatus', 'cloudMsg', 'cloudAuthMsg', 'cloudTabLogin', 'cloudTabRegister', 'cloudInviteWrap',
+      'cloudAuthBtn', 'cloudNewUser', 'cloudCurPass', 'cloudNewPass', 'cloudConflictModal'];
+    const els = {};
+    ids.forEach(id => { els[id] = mkEl({hidden: id === 'cloudAdminFold' || id === 'cloudConflictModal'}); });
+    const docHandlers = {};
+    env.document = {
+      querySelector: sel => (sel.startsWith('#') && sel.slice(1) in els) ? els[sel.slice(1)] : null,
+      addEventListener: (type, fn) => { (docHandlers[type] = docHandlers[type] || []).push(fn); },
+    };
+    const storage = createStorage({
+      'ui-test::cloud': JSON.stringify({user: 'alice', userId: 9, version: 4, dirty: false, syncedAt: 10, sizeBytes: 5}),
+    });
+    const adapterCalls = [];
+    let currentUser = {id: 9, username: 'alice', role: 'user', quota_bytes: 5242880, used_bytes: 100};
+    const adapter = {
+      me: async () => ({user: clone(currentUser)}),
+      updateUsername: async (username) => {
+        adapterCalls.push({method: 'updateUsername', username});
+        currentUser = Object.assign({}, currentUser, {username: username.trim().toLowerCase()});
+        return {user: clone(currentUser)};
+      },
+      changePassword: async (payload) => {
+        adapterCalls.push({method: 'changePassword', payload: clone(payload)});
+        if (payload.current_password !== 'cur-pass-1') {
+          const err = new Error('当前密码不正确');
+          err.status = 400; err.code = 'invalid_current_password';
+          throw err;
+        }
+        return {user: clone(currentUser)};
+      },
+    };
+    const manager = env.QuizHybrid.createSyncManager({
+      adapter, subject: 's', localKey: 'ui-test', storage,
+      getState: () => ({attempts: {1: {total: 1}}}), applyState: () => {}, now: () => 999,
+    });
+    const confirms = [];
+    env.QuizCloudUI.init({
+      adapter, manager, getState: () => ({attempts: {1: {total: 1}}}),
+      confirmImpl: msg => { confirms.push(msg); return true; },
+    });
+    await new Promise(r => setTimeout(r, 0));
+    ok(els.cloudUserBox.hidden === false && els.cloudWho.textContent === 'alice'
+      && manager.readMeta().version === 4 && manager.readMeta().userId === 9,
+      'cloud UI restores session and keeps userId/version metadata');
+    const clickAction = async action => {
+      const btn = {dataset: {c: action}};
+      const ev = {target: {closest: sel => sel === '[data-c]' ? btn : null}, preventDefault() {}};
+      (docHandlers.click || []).forEach(fn => fn(ev));
+      await new Promise(r => setTimeout(r, 0));
+    };
+
+    els.cloudNewUser.value = 'Alice_New';
+    await clickAction('self-rename');
+    ok(adapterCalls.some(c => c.method === 'updateUsername' && c.username === 'Alice_New')
+      && els.cloudWho.textContent === 'alice_new' && els.cloudNewUser.value === ''
+      && els.cloudMsg.textContent.includes('用户名已修改')
+      && manager.readMeta().user === 'alice_new' && manager.readMeta().userId === 9
+      && manager.readMeta().version === 4 && confirms[0].includes('下次登录需要使用新用户名'),
+      'self-service rename updates who/meta and shows confirmation reminder');
+
+    els.cloudCurPass.value = 'wrong-pass-1';
+    els.cloudNewPass.value = 'new-pass-1';
+    await clickAction('self-password');
+    ok(els.cloudMsg.textContent.includes('当前密码不正确') && els.cloudUserBox.hidden === false
+      && els.cloudCurPass.value === 'wrong-pass-1', 'wrong current password shows error without logging out');
+
+    els.cloudCurPass.value = 'cur-pass-1';
+    els.cloudNewPass.value = 'new-pass-1';
+    await clickAction('self-password');
+    ok(adapterCalls.some(c => c.method === 'changePassword'
+      && c.payload.current_password === 'cur-pass-1' && c.payload.new_password === 'new-pass-1')
+      && els.cloudCurPass.value === '' && els.cloudNewPass.value === ''
+      && els.cloudMsg.textContent.includes('密码已修改')
+      && els.cloudMsg.textContent.includes('其他设备已被退出')
+      && confirms[1].includes('其他设备会被强制退出'),
+      'self-service password change clears inputs and shows other-device reminder');
+    ok(env.QuizCloudUI && env.QuizCloudUI.conflictAction, 'cloud UI keeps conflict action after account settings');
+  }
 
   console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED');
   process.exit(fails ? 1 : 0);

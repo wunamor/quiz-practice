@@ -36,6 +36,9 @@
     }
     if (err.code === 'conflict') return '云端记录已被其他设备更新';
     if (err.code === 'forbidden') return '需要管理员权限';
+    if (err.code === 'invalid_current_password') return '当前密码不正确';
+    if (err.code === 'username_taken') return '用户名已存在，请换一个';
+    if (err.code === 'invalid_username' || err.code === 'invalid_password') return err.message || '输入格式不正确';
     if (err.code === 'empty_cloud') return '云端还没有学习记录';
     if (err.code === 'bad_origin') return '请求来源不被允许，请刷新页面重试';
     return err.message || '操作失败';
@@ -75,17 +78,34 @@
     el.textContent = `已用 ${fmtBytes(me.used_bytes)} / 配额 ${fmtBytes(me.quota_bytes)}`;
   }
 
+  // 同步元数据是否属于当前登录账号：优先按稳定的用户 ID 匹配，兼容只有用户名的旧元数据。
+  function metaBelongsToMe(meta) {
+    if (!meta || !me) return false;
+    return (meta.userId && me.id) ? meta.userId === me.id : meta.user === me.username;
+  }
+
+  // 按当前账号刷新同步元数据；改名后会把旧用户名同步成新用户名，保留版本与脏标记。
+  function ensureMetaForMe() {
+    if (!me) return;
+    deps.manager.ensureMeta(me.username, global.QuizCore.hasData(deps.getState()), me.id);
+  }
+
   // 根据同步元数据展示当前同步状态（未同步 / 有改动 / 已同步版本）。
   function renderSyncStatus() {
     const el = $('cloudStatus');
     if (!el || !me) return;
     const meta = deps.manager.readMeta();
     let text = '尚未同步';
-    if (meta && meta.user === me.username) {
+    if (metaBelongsToMe(meta)) {
       if (meta.dirty) text = `本地有未上传改动${meta.version ? '（已同步过 v' + meta.version + '）' : ''}`;
       else if (meta.version > 0) text = `已同步 v${meta.version} · ${new Date(meta.syncedAt || 0).toLocaleString()}`;
     }
     el.textContent = text;
+  }
+
+  // 清空账号设置里的密码输入框，避免退出、过期或修改成功后残留明文。
+  function clearAccountInputs() {
+    ['cloudCurPass', 'cloudNewPass'].forEach(id => { if ($(id)) $(id).value = ''; });
   }
 
   // 切换登录 / 注册表单显示状态。
@@ -98,9 +118,15 @@
     if ($('cloudAuthBtn')) $('cloudAuthBtn').textContent = isReg ? '注册并登录' : '登录';
   }
 
+  // 渲染已登录用户名与管理员标记，改用户名后复用。
+  function renderWho() {
+    if ($('cloudWho')) $('cloudWho').textContent = me ? me.username + (me.role === 'admin' ? '（管理员）' : '') : '';
+  }
+
   // 切回未登录界面（会话过期或退出登录后调用）。
   function showLoggedOut() {
     me = null;
+    clearAccountInputs();
     if ($('cloudAuthBox')) $('cloudAuthBox').hidden = false;
     if ($('cloudUserBox')) $('cloudUserBox').hidden = true;
     if ($('cloudAdminFold')) $('cloudAdminFold').hidden = true;
@@ -110,10 +136,10 @@
   // 进入已登录界面：记录同步元数据、刷新配额与管理员面板。
   function enterLoggedIn(user) {
     me = user;
-    deps.manager.ensureMeta(me.username, global.QuizCore.hasData(deps.getState()));
+    ensureMetaForMe();
     if ($('cloudAuthBox')) $('cloudAuthBox').hidden = true;
     if ($('cloudUserBox')) $('cloudUserBox').hidden = false;
-    if ($('cloudWho')) $('cloudWho').textContent = me.username + (me.role === 'admin' ? '（管理员）' : '');
+    renderWho();
     if ($('cloudAdminFold')) {
       $('cloudAdminFold').hidden = me.role !== 'admin';
       if (me.role !== 'admin') $('cloudAdminFold').open = false;
@@ -149,7 +175,12 @@
   async function refreshMe() {
     try {
       const data = await deps.adapter.me();
-      if (data && data.user) { me = data.user; renderQuota(); }
+      if (data && data.user) {
+        me = data.user;
+        renderWho();
+        ensureMetaForMe();
+        renderQuota();
+      }
     } catch (err) {}
   }
 
@@ -283,6 +314,44 @@
         handleActionError(err);
       }
     } finally { busy = false; }
+  }
+
+  // 用户自助修改登录用户名：确认后调用接口，并更新本地同步元数据保持同一账号。
+  async function changeUsername() {
+    if (!me || busy) return;
+    const input = $('cloudNewUser');
+    const username = (input ? input.value : '').trim();
+    if (!username) return setMsg('请填写新的用户名。', 'warn');
+    if (username.toLowerCase() === me.username) return setMsg('新用户名与当前用户名相同。', 'warn');
+    if (!deps.confirmImpl('修改登录用户名后，下次登录需要使用新用户名；云端学习记录不会丢失。确定继续吗？')) return;
+    busy = true;
+    try {
+      const res = await deps.adapter.updateUsername(username);
+      me = Object.assign({}, me, res.user || {});
+      if (input) input.value = '';
+      renderWho();
+      ensureMetaForMe();
+      renderSyncStatus();
+      setMsg(`用户名已修改为 ${me.username}，下次登录请使用新用户名。`, 'ok');
+      if (me.role === 'admin') loadAdmin();
+    } catch (err) { handleActionError(err); } finally { busy = false; }
+  }
+
+  // 用户自助修改密码：校验当前密码，确认后提示其他设备会被强制退出。
+  async function changePassword() {
+    if (!me || busy) return;
+    const cur = ($('cloudCurPass') || {}).value || '';
+    const next = ($('cloudNewPass') || {}).value || '';
+    if (!cur || !next) return setMsg('请填写当前密码和新密码。', 'warn');
+    if (!deps.confirmImpl('修改密码后，当前设备保持登录，其他设备会被强制退出，需要用新密码重新登录。确定继续吗？')) return;
+    busy = true;
+    try {
+      const res = await deps.adapter.changePassword({current_password: cur, new_password: next});
+      if (res && res.user) me = Object.assign({}, me, res.user);
+      clearAccountInputs();
+      renderQuota();
+      setMsg('密码已修改；其他设备已被退出，需要用新密码重新登录。', 'ok');
+    } catch (err) { handleActionError(err); } finally { busy = false; }
   }
 
   // 载入管理员数据：用户列表 + 邀请码列表。
@@ -432,6 +501,8 @@
     upload: () => runUpload(),
     download: () => runDownload(),
     logout: () => doLogout(),
+    'self-rename': () => changeUsername(),
+    'self-password': () => changePassword(),
     'admin-create-user': () => adminCreateUser(),
     'admin-reset': btn => adminResetPassword(btn.dataset.id),
     'admin-quota': btn => adminEditQuota(btn.dataset.id, btn.dataset.quota),

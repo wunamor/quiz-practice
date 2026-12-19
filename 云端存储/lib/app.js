@@ -237,6 +237,20 @@ export function createApp(opts = {}) {
         return;
       }
 
+      // 自助修改登录用户名；学习记录按 user_id 绑定，不随改名丢失。
+      if (method === 'PATCH' && head === 'me' && segments.length === 2 && segments[1] === 'username') {
+        const user = await requireUser();
+        sendJson(res, 200, await service.updateUsername(user, body));
+        return;
+      }
+
+      // 自助修改密码：需当前密码，成功后保留当前会话并踢掉其他会话。
+      if (method === 'PATCH' && head === 'me' && segments.length === 2 && segments[1] === 'password') {
+        const user = await requireUser();
+        sendJson(res, 200, await service.updatePassword(user, body, readToken(req)));
+        return;
+      }
+
       // 学习记录：GET /records/:subject、PUT /records/:subject。
       if (head === 'records' && segments.length === 2) {
         const subject = segments[1];

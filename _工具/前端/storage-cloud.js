@@ -63,6 +63,8 @@
       login: (payload) => request('POST', '/login', payload),
       logout: () => request('POST', '/logout', {}),
       me: () => request('GET', '/me'),
+      updateUsername: (username) => request('PATCH', '/me/username', {username}),
+      changePassword: (payload) => request('PATCH', '/me/password', payload),
       getRecord: (subject) => request('GET', '/records/' + encodeURIComponent(subject)),
       putRecord: (subject, payload) => request('PUT', '/records/' + encodeURIComponent(subject), payload),
       listUsers: () => request('GET', '/admin/users'),

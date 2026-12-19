@@ -126,6 +126,8 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
 .cloud-who{font-size:13px}
 .cloud-admin{border-top:1px dashed var(--bd);padding-top:8px}
 .cloud-admin>summary{cursor:pointer;font-size:13px;color:var(--ac)}
+.cloud-account{border-top:1px dashed var(--bd);padding-top:8px}
+.cloud-tip{margin:0;font-size:11px;line-height:1.45;color:var(--mut)}
 .cloud-sec{font-size:12px;color:var(--mut);margin:8px 0 4px}
 .cloud-grid{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .cloud-grid input{flex:1 1 120px}
@@ -329,6 +331,20 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
               <button type="button" data-c="upload">上传覆盖云端</button>
               <button type="button" data-c="download">下载覆盖本地</button>
               <button type="button" data-c="logout">退出登录</button>
+            </div>
+            <div class="cloud-account">
+              <div class="cloud-sec">账号设置</div>
+              <div class="cloud-grid">
+                <input id="cloudNewUser" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="新用户名（3–32 位字母数字下划线）">
+                <button type="button" data-c="self-rename">修改用户名</button>
+              </div>
+              <p class="cloud-tip">修改登录用户名后，下次登录请使用新用户名；云端学习记录不会丢失。</p>
+              <div class="cloud-grid" style="margin-top:8px">
+                <input id="cloudCurPass" type="password" maxlength="72" autocomplete="current-password" placeholder="当前密码">
+                <input id="cloudNewPass" type="password" maxlength="72" autocomplete="new-password" placeholder="新密码（8–72 位）">
+                <button type="button" data-c="self-password">修改密码</button>
+              </div>
+              <p class="cloud-tip">修改密码后当前设备保持登录，其他设备会被强制退出，需要用新密码重新登录。</p>
             </div>
             <details id="cloudAdminFold" class="cloud-admin" hidden>
               <summary>管理员：用户与邀请码</summary>
@@ -800,6 +816,8 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
       login: (payload) => request('POST', '/login', payload),
       logout: () => request('POST', '/logout', {}),
       me: () => request('GET', '/me'),
+      updateUsername: (username) => request('PATCH', '/me/username', {username}),
+      changePassword: (payload) => request('PATCH', '/me/password', payload),
       getRecord: (subject) => request('GET', '/records/' + encodeURIComponent(subject)),
       putRecord: (subject, payload) => request('PUT', '/records/' + encodeURIComponent(subject), payload),
       listUsers: () => request('GET', '/admin/users'),
@@ -844,12 +862,20 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
       try { storage.setItem(metaKey, JSON.stringify(meta)); } catch (e) {}
     }
 
-    // 登录或恢复会话后调用：同一用户保留原版本/脏标记，换用户则重新开始（本地有数据视为未上传）。
-    function ensureMeta(username, hasLocalData) {
+    // 登录或恢复会话后调用：按用户 ID 识别同一账号（支持改名），旧存档没有 ID 时按用户名兼容；
+    // 同一用户保留原版本/脏标记并补写 user/userId，换用户则重新开始（本地有数据视为未上传）。
+    function ensureMeta(username, hasLocalData, userId) {
       const cur = readMeta();
-      const meta = (cur && cur.user === username)
-        ? cur
-        : {user: username, version: 0, dirty: !!hasLocalData, syncedAt: 0, sizeBytes: 0};
+      const uid = Number(userId) > 0 ? Number(userId) : 0;
+      const same = !!(cur && ((cur.userId && uid) ? cur.userId === uid : cur.user === username));
+      if (same) {
+        const next = Object.assign({}, cur, {user: username});
+        if (uid) next.userId = uid;
+        writeMeta(next);
+        return next;
+      }
+      const meta = {user: username, version: 0, dirty: !!hasLocalData, syncedAt: 0, sizeBytes: 0};
+      if (uid) meta.userId = uid;
       writeMeta(meta);
       return meta;
     }
@@ -867,15 +893,17 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
       try { storage.removeItem(metaKey); } catch (e) {}
     }
 
-    // 同步成功后把元数据更新为云端版本号并清除脏标记。
+    // 同步成功后把元数据更新为云端版本号并清除脏标记；保留 userId 供改名后识别同一账号。
     function setSynced(meta, record) {
-      writeMeta({
+      const out = {
         user: meta.user,
         version: record.version,
         dirty: false,
         syncedAt: now(),
         sizeBytes: record.size_bytes || 0,
-      });
+      };
+      if (meta.userId) out.userId = meta.userId;
+      writeMeta(out);
     }
 
     // 构造带云端记录附件的 409 冲突错误，界面据此弹出三选一。
@@ -1026,6 +1054,9 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
     }
     if (err.code === 'conflict') return '云端记录已被其他设备更新';
     if (err.code === 'forbidden') return '需要管理员权限';
+    if (err.code === 'invalid_current_password') return '当前密码不正确';
+    if (err.code === 'username_taken') return '用户名已存在，请换一个';
+    if (err.code === 'invalid_username' || err.code === 'invalid_password') return err.message || '输入格式不正确';
     if (err.code === 'empty_cloud') return '云端还没有学习记录';
     if (err.code === 'bad_origin') return '请求来源不被允许，请刷新页面重试';
     return err.message || '操作失败';
@@ -1065,17 +1096,34 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
     el.textContent = `已用 ${fmtBytes(me.used_bytes)} / 配额 ${fmtBytes(me.quota_bytes)}`;
   }
 
+  // 同步元数据是否属于当前登录账号：优先按稳定的用户 ID 匹配，兼容只有用户名的旧元数据。
+  function metaBelongsToMe(meta) {
+    if (!meta || !me) return false;
+    return (meta.userId && me.id) ? meta.userId === me.id : meta.user === me.username;
+  }
+
+  // 按当前账号刷新同步元数据；改名后会把旧用户名同步成新用户名，保留版本与脏标记。
+  function ensureMetaForMe() {
+    if (!me) return;
+    deps.manager.ensureMeta(me.username, global.QuizCore.hasData(deps.getState()), me.id);
+  }
+
   // 根据同步元数据展示当前同步状态（未同步 / 有改动 / 已同步版本）。
   function renderSyncStatus() {
     const el = $('cloudStatus');
     if (!el || !me) return;
     const meta = deps.manager.readMeta();
     let text = '尚未同步';
-    if (meta && meta.user === me.username) {
+    if (metaBelongsToMe(meta)) {
       if (meta.dirty) text = `本地有未上传改动${meta.version ? '（已同步过 v' + meta.version + '）' : ''}`;
       else if (meta.version > 0) text = `已同步 v${meta.version} · ${new Date(meta.syncedAt || 0).toLocaleString()}`;
     }
     el.textContent = text;
+  }
+
+  // 清空账号设置里的密码输入框，避免退出、过期或修改成功后残留明文。
+  function clearAccountInputs() {
+    ['cloudCurPass', 'cloudNewPass'].forEach(id => { if ($(id)) $(id).value = ''; });
   }
 
   // 切换登录 / 注册表单显示状态。
@@ -1088,9 +1136,15 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
     if ($('cloudAuthBtn')) $('cloudAuthBtn').textContent = isReg ? '注册并登录' : '登录';
   }
 
+  // 渲染已登录用户名与管理员标记，改用户名后复用。
+  function renderWho() {
+    if ($('cloudWho')) $('cloudWho').textContent = me ? me.username + (me.role === 'admin' ? '（管理员）' : '') : '';
+  }
+
   // 切回未登录界面（会话过期或退出登录后调用）。
   function showLoggedOut() {
     me = null;
+    clearAccountInputs();
     if ($('cloudAuthBox')) $('cloudAuthBox').hidden = false;
     if ($('cloudUserBox')) $('cloudUserBox').hidden = true;
     if ($('cloudAdminFold')) $('cloudAdminFold').hidden = true;
@@ -1100,10 +1154,10 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
   // 进入已登录界面：记录同步元数据、刷新配额与管理员面板。
   function enterLoggedIn(user) {
     me = user;
-    deps.manager.ensureMeta(me.username, global.QuizCore.hasData(deps.getState()));
+    ensureMetaForMe();
     if ($('cloudAuthBox')) $('cloudAuthBox').hidden = true;
     if ($('cloudUserBox')) $('cloudUserBox').hidden = false;
-    if ($('cloudWho')) $('cloudWho').textContent = me.username + (me.role === 'admin' ? '（管理员）' : '');
+    renderWho();
     if ($('cloudAdminFold')) {
       $('cloudAdminFold').hidden = me.role !== 'admin';
       if (me.role !== 'admin') $('cloudAdminFold').open = false;
@@ -1139,7 +1193,12 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
   async function refreshMe() {
     try {
       const data = await deps.adapter.me();
-      if (data && data.user) { me = data.user; renderQuota(); }
+      if (data && data.user) {
+        me = data.user;
+        renderWho();
+        ensureMetaForMe();
+        renderQuota();
+      }
     } catch (err) {}
   }
 
@@ -1273,6 +1332,44 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
         handleActionError(err);
       }
     } finally { busy = false; }
+  }
+
+  // 用户自助修改登录用户名：确认后调用接口，并更新本地同步元数据保持同一账号。
+  async function changeUsername() {
+    if (!me || busy) return;
+    const input = $('cloudNewUser');
+    const username = (input ? input.value : '').trim();
+    if (!username) return setMsg('请填写新的用户名。', 'warn');
+    if (username.toLowerCase() === me.username) return setMsg('新用户名与当前用户名相同。', 'warn');
+    if (!deps.confirmImpl('修改登录用户名后，下次登录需要使用新用户名；云端学习记录不会丢失。确定继续吗？')) return;
+    busy = true;
+    try {
+      const res = await deps.adapter.updateUsername(username);
+      me = Object.assign({}, me, res.user || {});
+      if (input) input.value = '';
+      renderWho();
+      ensureMetaForMe();
+      renderSyncStatus();
+      setMsg(`用户名已修改为 ${me.username}，下次登录请使用新用户名。`, 'ok');
+      if (me.role === 'admin') loadAdmin();
+    } catch (err) { handleActionError(err); } finally { busy = false; }
+  }
+
+  // 用户自助修改密码：校验当前密码，确认后提示其他设备会被强制退出。
+  async function changePassword() {
+    if (!me || busy) return;
+    const cur = ($('cloudCurPass') || {}).value || '';
+    const next = ($('cloudNewPass') || {}).value || '';
+    if (!cur || !next) return setMsg('请填写当前密码和新密码。', 'warn');
+    if (!deps.confirmImpl('修改密码后，当前设备保持登录，其他设备会被强制退出，需要用新密码重新登录。确定继续吗？')) return;
+    busy = true;
+    try {
+      const res = await deps.adapter.changePassword({current_password: cur, new_password: next});
+      if (res && res.user) me = Object.assign({}, me, res.user);
+      clearAccountInputs();
+      renderQuota();
+      setMsg('密码已修改；其他设备已被退出，需要用新密码重新登录。', 'ok');
+    } catch (err) { handleActionError(err); } finally { busy = false; }
   }
 
   // 载入管理员数据：用户列表 + 邀请码列表。
@@ -1422,6 +1519,8 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
     upload: () => runUpload(),
     download: () => runDownload(),
     logout: () => doLogout(),
+    'self-rename': () => changeUsername(),
+    'self-password': () => changePassword(),
     'admin-create-user': () => adminCreateUser(),
     'admin-reset': btn => adminResetPassword(btn.dataset.id),
     'admin-quota': btn => adminEditQuota(btn.dataset.id, btn.dataset.quota),

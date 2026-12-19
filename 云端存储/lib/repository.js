@@ -53,7 +53,7 @@ function mapInvite(row) {
 // 创建 MySQL 仓库；db 可以是连接池，也可以是事务连接（withTransaction 内部使用）。
 export function createMySqlRepository(db) {
   // 允许 updateUser 修改的列白名单，防止调用方拼接任意列名。
-  const USER_COLUMNS = new Set(['password_hash', 'quota_bytes', 'status', 'role', 'failed_login_count', 'locked_until_ms', 'updated_at_ms']);
+  const USER_COLUMNS = new Set(['username', 'password_hash', 'quota_bytes', 'status', 'role', 'failed_login_count', 'locked_until_ms', 'updated_at_ms']);
 
   const repo = {
     // 当前用户总数，用于初始化管理员前判断系统是否为空。
