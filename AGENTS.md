@@ -47,21 +47,22 @@
 │   └── 自测\                    memory-repository.js + api_test.js（不连 MySQL）
 ├── _部署\index.html             ◇ 由 `build_quiz.py --static` 生成的纯静态部署页
 ├── _部署仓库\                   发布脚本同步的目标 git 仓库（实际部署从这里 push）
-└── 大数据分析\
-    ├── 数据\                    学习通导出的原始 JSON + 中间产物
-    │   ├── 大数据分析-作业.json      4.5MB，**唯一原始题源，别删**
-    │   ├── 大数据分析-章节.json      章节目录页文本
-    │   ├── 大数据分析-章节视频.json  43 个视频的结构化清单
-    │   ├── _章节html.html/_章节小节.json/_章节文本.txt  可重解析的中间件
-    │   └── questions.json ◇         题目中间态（含 sources/explain，md 没打印的部分在这）
-    ├── 00-考试要求与复习指南.md  ★ 先看这个：考纲拆解 + 三轮复习法 + 视频优先级
-    ├── 01-阅读程序题-模板与练法.md ★ 20 分大题的答题模板 + 6 个逐行注释样例
-    ├── 01-单选题题库.md  ◇   ├── 02-多选题题库.md  ◇
-    ├── 03-判断题题库.md  ◇   ├── 04-主观题与其他.md ◇
-    ├── 05-视频清单.md    ◇   ├── 刷题.html         ◇
-    └── 练习\阅读程序样例.py     11 道阅读程序例题（先手写预测再运行对照）；例1–3 纯标准库，
-                                 例4+ 需 pandas/numpy，例10–11 需 matplotlib（`pip install pandas numpy matplotlib`）
-└── MySQL数据库\ 人工智能\ 数字化生产运作管理\ 数字营销\ 科研设计\ 项目管理\ 英语\   （各只有 00-复习计划.md）
+├── 题目\                        ★各科题库统一放这里，一科一个目录
+│   ├── 大数据分析\
+│   │   ├── 数据\                学习通导出的原始 JSON + 中间产物
+│   │   │   ├── 大数据分析-作业.json      4.5MB，**唯一原始题源，别删**
+│   │   │   ├── 大数据分析-章节.json      章节目录页文本
+│   │   │   ├── 大数据分析-章节视频.json  43 个视频的结构化清单
+│   │   │   ├── _章节html.html/_章节小节.json/_章节文本.txt  可重解析的中间件
+│   │   │   └── questions.json ◇         题目中间态（含 sources/explain，md 没打印的部分在这）
+│   │   ├── 00-考试要求与复习指南.md  ★ 先看这个：考纲拆解 + 三轮复习法 + 视频优先级
+│   │   ├── 01-阅读程序题-模板与练法.md ★ 20 分大题的答题模板 + 6 个逐行注释样例
+│   │   ├── 01-单选题题库.md  ◇   ├── 02-多选题题库.md  ◇
+│   │   ├── 03-判断题题库.md  ◇   ├── 04-主观题与其他.md ◇
+│   │   ├── 05-视频清单.md    ◇   ├── 刷题.html         ◇
+│   │   └── 练习\阅读程序样例.py     11 道阅读程序例题（先手写预测再运行对照）；例1–3 纯标准库，
+│   │                              例4+ 需 pandas/numpy，例10–11 需 matplotlib（`pip install pandas numpy matplotlib`）
+│   └── MySQL数据库\ 人工智能\ 数字化生产运作管理\ 数字营销\ 科研设计\ 项目管理\ 英语\   （各只有 00-复习计划.md）
 ```
 
 命名约定：`00-` 必读、`01~` 往后要练、`_` 开头是工具/中间件、`数据\` 是中间产物。
@@ -81,10 +82,10 @@
 常用命令（在 `_工具\` 下执行）：
 
 ```powershell
-& $py build_quiz.py   --dir ..\大数据分析      # 重新生成 4 个题库 md + 刷题.html + 数据\questions.json
-& $py build_quiz.py   --dir ..\大数据分析 --static   # 只重建 _部署\index.html（发布脚本会调用）
-& $py build_videos.py --dir ..\大数据分析      # 重新生成 05-视频清单.md
-& $py build_quiz.py   --dir ..\大数据分析 --dump-sample 作业-04   # 打印某页原始可见文本，调正则用
+& $py build_quiz.py   --dir ..\题目\大数据分析      # 重新生成 4 个题库 md + 刷题.html + 数据\questions.json
+& $py build_quiz.py   --dir ..\题目\大数据分析 --static   # 只重建 _部署\index.html（发布脚本会调用）
+& $py build_videos.py --dir ..\题目\大数据分析      # 重新生成 05-视频清单.md
+& $py build_quiz.py   --dir ..\题目\大数据分析 --dump-sample 作业-04   # 打印某页原始可见文本，调正则用
 & $py build_quiz.py   --dir 自测               # 解析器回归：必须得到 单选7 / 判断2 / 多选1 / 简答1
 & $py build_quiz.py   --preview                # 重新生成 _模板\刷题模板案例.html
 node 自测\_ui_test.js                          # 交互逻辑回归：必须「全部通过」
@@ -100,7 +101,7 @@ cd ..\云端存储; node 自测\api_test.js          # 云端后端接口回归�
 浏览器 Console（登录态，Cookie 不出浏览器）
   提取学习通作业.js  → __XXT.auto({deep:true})  → 下载 xxt-大数据分析-<时间戳>.json
   _inject_cards.js   → 自动遍历 knowledge/cards → 复制变量 __CARDSJSON 到剪贴板
-                                   ↓ 放进 大数据分析\数据\
+                                   ↓ 放进 题目\大数据分析\数据\
   build_quiz.py   : 数据\*.json → parse_text() → 去重合并 → 01~/04~.md + 刷题.html + 数据\questions.json
   build_videos.py : 大数据分析-章节视频.json + _章节小节.json + _章节文本.txt → 05-视频清单.md
 ```

@@ -3,8 +3,8 @@
 r"""
 build_quiz.py —— 把 学习通导出的 JSON 变成「可刷题」的题库。
 
-输入：  ..\..\期末考试\大数据分析\数据\*.json     （由 提取学习通作业.js 在浏览器里导出）
-输出（都在 大数据分析\ 目录下）：
+输入：  ..\..\期末考试\题目\大数据分析\数据\*.json     （由 提取学习通作业.js 在浏览器里导出）
+输出（都在 期末考试\题目\<科目>\ 目录下）：
     数据\questions.json          规范化题库（含出现次数、答案来源）
     01-单选题题库.md
     02-多选题题库.md
@@ -13,8 +13,8 @@ build_quiz.py —— 把 学习通导出的 JSON 变成「可刷题」的题库�
     刷题.html                    双击即用：顺序背题 / 随机刷题 / 全真模考 / 错题本
 
 用法：
-    python build_quiz.py                      # 默认处理 ../大数据分析/数据
-    python build_quiz.py --dir ../数字营销     # 换一门课
+    python build_quiz.py                      # 默认处理 ../题目/大数据分析/数据
+    python build_quiz.py --dir ../题目/数字营销     # 换一门课
     python build_quiz.py --dump-sample        # 只打印解析样本，先调试解析规则
 
 依赖：标准库 only。
@@ -476,8 +476,8 @@ def inline_frontend_modules(template):
 
 
 def discover_subjects(current_subject=None, root=None):
-    """扫描期末考试目录，返回已经有题库页面的科目（供页面科目下拉使用）。"""
-    root = root or os.path.normpath(os.path.join(HERE, '..'))
+    r"""扫描 期末考试\题目\ 下的科目目录，返回已经有题库页面的科目（供页面科目下拉使用）。"""
+    root = root or os.path.normpath(os.path.join(HERE, '..', '题目'))
     out = []
     if os.path.isdir(root):
         for name in sorted(os.listdir(root)):
@@ -489,7 +489,7 @@ def discover_subjects(current_subject=None, root=None):
             has_page = os.path.isfile(os.path.join(d, '刷题.html'))
             has_bank = os.path.isfile(os.path.join(d, '数据', 'questions.json'))
             if name == current_subject or (has_page and has_bank):
-                # 刷题页在各科目录内，跨科跳转要先用 ../ 回到期末考试根目录。
+                # 刷题页在 题目\<科目>\ 内，各科互为兄弟目录，用 ../ 即可跳到同级的其他科目。
                 out.append({'name': name, 'href': f'../{name}/刷题.html'})
     if not out and current_subject:
         out.append({'name': current_subject, 'href': f'../{current_subject}/刷题.html'})
@@ -501,7 +501,8 @@ def write_html(path, qs, out_dir, subject=None, subjects=None, preview=False, de
     data = json.dumps([{k: q.get(k, '') for k in ('id', 'type', 'stem', 'options', 'answerLetters', 'answer',
                                                    'answerSource', 'count', 'sources', 'explain')} for q in qs],
                       ensure_ascii=False)
-    subject = subject or os.path.basename(os.path.dirname(os.path.abspath(out_dir)))
+    # 输出目录本身就是科目目录（期末考试\题目\<科目>），不能再用父目录名，否则所有科目会共用一个标题/存储键。
+    subject = subject or os.path.basename(os.path.normpath(os.path.abspath(out_dir)))
     title = subject + ' · 期末刷题'
     if subjects is None:
         subjects = discover_subjects(subject)
@@ -586,7 +587,7 @@ def dump_sample(data_dir, label_sub):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--dir', default=None, help='课程目录（其下需有 数据\\*.json），默认 ../大数据分析')
+    ap.add_argument('--dir', default=None, help='课程目录（其下需有 数据\\*.json），默认 ../题目/大数据分析')
     ap.add_argument('--dump-sample', nargs='?', const='', default=None, metavar='LABEL关键词')
     ap.add_argument('--preview', action='store_true', help='只生成 _模板\\刷题模板案例.html，不改真实科目')
     ap.add_argument('--static', action='store_true', help='从 数据\\questions.json 生成 _部署\\index.html 纯静态部署页（记录仅存浏览器）')
@@ -594,7 +595,7 @@ def main():
     if a.preview:
         write_preview()
         return
-    out_dir = os.path.normpath(os.path.join(HERE, a.dir)) if a.dir else os.path.normpath(os.path.join(HERE, '..', '大数据分析'))
+    out_dir = os.path.normpath(os.path.join(HERE, a.dir)) if a.dir else os.path.normpath(os.path.join(HERE, '..', '题目', '大数据分析'))
     if a.static:
         write_static(out_dir)
         return

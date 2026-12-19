@@ -258,7 +258,7 @@
     var bytes = 0;
     Object.keys(store.pages).forEach(function (k) { bytes += store.pages[k].text.length + store.pages[k].html.length; });
     console.log('[XXT] 已触发下载 ' + name + '（' + Object.keys(store.pages).length + ' 页，约 '
-      + Math.round(bytes / 1024) + ' KB）。把该文件放到  期末考试\\大数据分析\\数据\\  下，然后告诉我。');
+      + Math.round(bytes / 1024) + ' KB）。把该文件放到  期末考试\\题目\\大数据分析\\数据\\  下，然后告诉我。');
     return name;
   }
 

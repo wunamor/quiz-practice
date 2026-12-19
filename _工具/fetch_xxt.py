@@ -18,7 +18,7 @@ B) 从浏览器直接接管（推荐，最省事）
   学习通有 9010 风控，脚本请求过快/UA 不对会被踢出，所以本脚本默认
   每请求 sleep 0.9s，并且只在 mooc1.chaoxing.com 域内活动。
 
-输出：  ..\..\期末考试\大数据_题库.json  （交给 build_quiz.py 解析）
+输出：  ..\..\期末考试\题目\大数据分析\数据\大数据_题库.json  （交给 build_quiz.py 解析）
 依赖：  标准库 urllib（bundled python 自带）
 """
 import argparse
@@ -197,7 +197,7 @@ def main():
                'pages': pages}, open(out, 'w', encoding='utf-8'), ensure_ascii=False)
     n = sum(len(re.findall(r'正确答案|我的答案', v['text'])) for v in pages.values())
     print(f'\n已写出 {out}\n共 {len(pages)} 页，答案标记 {n} 处。')
-    print('下一步： python build_quiz.py --dir ..\\大数据分析')
+    print('下一步： python build_quiz.py --dir ..\\题目\\大数据分析')
 
 
 def html_unescape(s):

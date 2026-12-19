@@ -497,6 +497,19 @@ function displayToCanonical(q, display){
   return (display || '').split('').map(c => map.get(c)).filter(Boolean).sort().join('');
 }
 
+// 旧版生成器把标题误写成「期末考试 · 期末刷题」，存储键也跟着变成这个公共值；
+// 升级后键名恢复为科目名，首次打开时把旧键整份复制到新键，避免已有进度丢失。
+function migrateLegacyLocalState(){
+  const legacyKey = 'xxtquiz::期末考试 · 期末刷题';
+  if (LS === legacyKey) return;
+  try {
+    if (localStorage.getItem(LS) == null && localStorage.getItem(legacyKey) != null) {
+      localStorage.setItem(LS, localStorage.getItem(legacyKey));
+    }
+  } catch (e) { /* 隐私模式等 localStorage 不可用时保持纯内存行为 */ }
+}
+migrateLegacyLocalState();
+
 // 本地浏览器缓存始终写入；是否再写本地文件由 loadRemoteState() 决定。
 const localAdapter = window.QuizLocal.createLocalAdapter(LS, localStorage);
 let st = normalizeState(localAdapter.load() || (PREVIEW ? DEMO : null));

@@ -63,7 +63,7 @@ def main():
     tpl = open(TPL, encoding='utf-8').read()
     made = 0
     for sub, hint in HINTS.items():
-        d = os.path.join(ROOT, sub)
+        d = os.path.join(ROOT, '题目', sub)
         if not os.path.isdir(d):
             os.makedirs(d, exist_ok=True)
         f = os.path.join(d, '00-复习计划.md')

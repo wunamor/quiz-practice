@@ -2,13 +2,13 @@
 """
 把「章节视频 JSON」整理成 05-视频清单.md。
 
-输入（默认在 ../大数据分析/数据/ 下）：
+输入（默认在 ../题目/大数据分析/数据/ 下）：
   大数据分析-章节视频.json   —— 浏览器里跑 _inject_cards.js 抓到的任务点
   _章节小节.json             —— 小节编号/标题/chapterId
   _章节文本.txt              —— 章节页可见文本（用来取「项目N.xxx」的标题）
 
 用法：
-  python build_videos.py [--dir ../大数据分析] [--json 数据文件] [--out 05-视频清单.md]
+  python build_videos.py [--dir ../题目/大数据分析] [--json 数据文件] [--out 05-视频清单.md]
 """
 import json
 import re
@@ -79,7 +79,7 @@ def project_names(txt_path):
 
 def main():
     args = sys.argv[1:]
-    dirpath = BASE / '..'
+    dirpath = BASE / '..' / '题目' / '大数据分析'
     if '--dir' in args:
         dirpath = pathlib.Path(args[args.index('--dir') + 1])
     dirpath = (BASE / dirpath).resolve() if not dirpath.is_absolute() else dirpath
@@ -115,7 +115,7 @@ def main():
     L.append(f'> 来源：学习通「{COURSE}」章节页任务点，抓取于 {data.get("collectedAt", "2026-12-18")[:10]}。')
     L.append(f'> 共 **{total_videos} 个视频**，总时长 **{fmt_dur(total_sec)}**（约 {total_sec/3600:.1f} 小时）。'
              f'任务点完成状态 43/43，全部已刷过，这份表是用来**回看**的。')
-    L.append('> 生成方式：`..\\_工具\\build_videos.py`（数据在同目录 `数据\\` 下）。')
+    L.append('> 生成方式：`..\\..\\_工具\\build_videos.py`（数据在同目录 `数据\\` 下）。')
     L.append('')
     L.append('---')
     L.append('')

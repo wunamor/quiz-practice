@@ -6,7 +6,7 @@ quiz_server.py —— 期末刷题本地小服务（只用 Python 标准库）�
 作用：
     1. 启动后双击入口（启动刷题.cmd）会自动调用本脚本并打开浏览器；
     2. 提供 期末考试\ 下的静态刷题页面；
-    3. 通过 /api/state 把各科学习记录读写到 <科目>\数据\学习记录.json。
+    3. 通过 /api/state 把各科学习记录读写到 题目\<科目>\数据\学习记录.json。
 
 用法：
     python quiz_server.py --open          # 启动服务并打开浏览器
@@ -25,38 +25,46 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, '..'))  # 期末考试\ 目录
+SUBJECTS_DIRNAME = '题目'                          # 题库统一放在 期末考试\题目\<科目>\
 APP_ID = 'xxt-quiz-local'
 DEFAULT_PORT = 8765
 MAX_BODY_BYTES = 8 * 1024 * 1024
 
 
+def subjects_root(root=None):
+    """返回科目根目录：期末考试\题目\。"""
+    return os.path.join(root or ROOT, SUBJECTS_DIRNAME)
+
+
 def discover_subjects(root=None):
-    """列出已经生成「刷题.html + 数据/questions.json」的科目目录。"""
-    root = root or ROOT
+    r"""列出 题目\ 下已经生成「刷题.html + 数据/questions.json」的科目目录。"""
+    base = subjects_root(root)
     subjects = []
-    if not os.path.isdir(root):
+    if not os.path.isdir(base):
         return subjects
-    for name in sorted(os.listdir(root)):
+    for name in sorted(os.listdir(base)):
         if name.startswith(('_', '.')):
             continue
-        folder = os.path.join(root, name)
+        folder = os.path.join(base, name)
         if not os.path.isdir(folder):
             continue
         page = os.path.join(folder, '刷题.html')
         bank = os.path.join(folder, '数据', 'questions.json')
         if os.path.isfile(page) and os.path.isfile(bank):
-            subjects.append({'name': name, 'href': '/' + urllib.parse.quote(name) + '/刷题.html'})
+            # URL 与磁盘结构保持一致：/题目/<科目>/刷题.html。
+            href = '/%s/%s/刷题.html' % (urllib.parse.quote(SUBJECTS_DIRNAME), urllib.parse.quote(name))
+            subjects.append({'name': name, 'href': href})
     return subjects
 
 
 def subject_dir(name, root=None):
     """校验科目名并返回对应目录；拒绝路径分隔符、隐藏目录和不存在科目。"""
-    root = root or ROOT
+    base = subjects_root(root)
     if not name or name != os.path.basename(name) or name.startswith(('_', '.')):
         return None
     for item in discover_subjects(root):
         if item['name'] == name:
-            return os.path.join(root, name)
+            return os.path.join(base, name)
     return None
 
 
@@ -152,7 +160,9 @@ class QuizHandler(SimpleHTTPRequestHandler):
         subjects = discover_subjects(ROOT)
         if len(subjects) == 1:
             # Location 响应头必须是 ASCII，文件名和中文目录都要 percent-encode。
-            target = '/' + urllib.parse.quote(subjects[0]['name']) + '/' + urllib.parse.quote('刷题.html')
+            target = ('/%s/%s/%s' % (urllib.parse.quote(SUBJECTS_DIRNAME),
+                                     urllib.parse.quote(subjects[0]['name']),
+                                     urllib.parse.quote('刷题.html')))
             self.send_response(302)
             self.send_header('Location', target)
             self.send_header('Content-Length', '0')
