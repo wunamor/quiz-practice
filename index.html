@@ -134,7 +134,47 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
 .cloud-item-main{flex:1 1 180px;min-width:0;word-break:break-word}
 .cloud-code{font:12px/1.5 Consolas,"Courier New",monospace;color:var(--warn);word-break:break-all;min-height:18px}
 .cloud-conflict-bar{flex-wrap:wrap}
+.ui-modal{width:min(560px,100%);max-height:86vh;max-height:86dvh;overflow:auto}
+.ui-modules{display:flex;flex-direction:column;gap:10px;margin:10px 0 14px;max-height:50vh;overflow:auto;padding-right:4px}
+.ui-group{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.ui-group-title{width:100%;font-size:12px;color:var(--mut)}
+.ui-group .chk{margin:0}
+/* 桌面端模块显隐与精简版：只作用在宽屏，手机抽屉与现有窄屏样式保持不变。 */
+@media(min-width:761px){
+  body[data-ui-hide~="search"] [data-ui="search"],
+  body[data-ui-hide~="saveState"] [data-ui="saveState"],
+  body[data-ui-hide~="record"] [data-ui="record"],
+  body[data-ui-hide~="cloud"] [data-ui="cloud"],
+  body[data-ui-hide~="progress"] [data-ui="progress"],
+  body[data-ui-hide~="types"] [data-ui="types"],
+  body[data-ui-hide~="collection"] [data-ui="collection"],
+  body[data-ui-hide~="mode"] [data-ui="mode"],
+  body[data-ui-hide~="order"] [data-ui="order"],
+  body[data-ui-hide~="sort"] [data-ui="sort"],
+  body[data-ui-hide~="shuffle"] [data-ui="shuffle"],
+  body[data-ui-hide~="wrongTools"] [data-ui="wrongTools"],
+  body[data-ui-hide~="stat"] [data-ui="stat"],
+  body[data-ui-hide~="shortcutHint"] [data-ui="shortcutHint"],
+  body[data-ui-hide~="contextBadges"] [data-ui="contextBadges"],
+  body[data-ui-hide~="contextFilter"] [data-ui="contextFilter"],
+  body[data-ui-hide~="cardTags"] [data-ui="cardTags"],
+  body[data-ui-hide~="verdict"] [data-ui="verdict"],
+  body[data-ui-hide~="explain"] [data-ui="explain"],
+  body[data-ui-hide~="source"] [data-ui="source"],
+  body[data-ui-hide~="answerNote"] [data-ui="answerNote"],
+  body[data-ui-hide~="actions"] [data-ui="actions"]{display:none!important}
+  body.ui-compact header{padding:6px 10px}
+  body.ui-compact main{padding:10px 14px}
+  body.ui-compact .controls{margin-top:6px;padding-top:6px}
+  body.ui-compact .context{margin:0 0 6px;min-height:0}
+  body.ui-compact .card{padding:12px;margin-bottom:10px}
+  body.ui-compact .stem{font-size:15px;margin:6px 0 10px}
+  body.ui-compact .opt{padding:7px 10px;margin:5px 0}
+  body.ui-compact .ans{margin-top:8px;padding:8px 10px}
+  body.ui-compact .bar{margin-top:8px}
+}
 @media(max-width:760px){
+  .ui-settings-btn{display:none!important}
   body.panel-open{overflow:hidden}
   /* 去掉 backdrop-filter：它会成为 fixed 子元素的包含块，把抽屉高度压成标题栏高度并困进 header 的层叠上下文。 */
   header{position:static;backdrop-filter:none;padding:calc(8px + env(safe-area-inset-top,0px)) 10px 8px}
@@ -213,17 +253,17 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
         <h2>设置</h2>
         <button type="button" id="panelClose" data-p="close" aria-label="关闭设置" title="关闭">×</button>
       </div>
-      <div class="search-wrap">
+      <div class="search-wrap" data-ui="search">
         <input id="kw" type="search" autocomplete="off" placeholder="搜索题干…" aria-label="搜索题干">
         <button id="kwClear" type="button" title="清空搜索" hidden>×</button>
       </div>
-      <div class="save-wrap"><span id="saveState" class="stat"></span><button type="button" id="recordBtn" data-rec="open">记录备份</button></div>
+      <div class="save-wrap"><span id="saveState" class="stat" data-ui="saveState"></span><button type="button" id="uiBtn" class="ui-settings-btn" data-u="open" title="界面显示设置">界面</button><button type="button" id="recordBtn" data-rec="open" data-ui="record">记录备份</button></div>
       <details id="filterFold" class="filter-fold" open>
         <summary id="foldSummary">筛选与设置</summary>
         <div class="controls">
-          <div class="types" id="types" role="group" aria-label="题型（可多选，不选=全部）"></div>
+          <div class="types" id="types" data-ui="types" role="group" aria-label="题型（可多选，不选=全部）"></div>
           <div class="right-ctls">
-          <label>题目集合
+          <label data-ui="collection">题目集合
             <select id="collection" aria-label="题目集合">
               <option value="all">全部题目</option>
               <option value="remain">剩余题</option>
@@ -232,20 +272,20 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
               <option value="hot">高频题</option>
             </select>
           </label>
-          <label>模式
+          <label data-ui="mode">模式
             <select id="mode" aria-label="刷题模式">
               <option value="mem">背题模式（只看答案）</option>
               <option value="quiz">刷题模式</option>
               <option value="exam">全真模考</option>
             </select>
           </label>
-          <label>顺序
+          <label data-ui="order">顺序
             <select id="order" aria-label="题目顺序">
               <option value="seq">按题库顺序</option>
               <option value="rand">随机顺序</option>
             </select>
           </label>
-          <label id="sortWrap" hidden>排序
+          <label id="sortWrap" data-ui="sort" hidden>排序
             <select id="sort" aria-label="错题排序">
               <option value="wrong">错误次数 ↓</option>
               <option value="rate">错误率 ↓</option>
@@ -253,14 +293,14 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
               <option value="id">题号顺序</option>
             </select>
           </label>
-          <div class="shuffle-wrap">
+          <div class="shuffle-wrap" data-ui="shuffle">
             <span class="shuffle-label" aria-hidden="true">&nbsp;</span>
             <button id="shuffle" type="button" title="重新随机排列">重排</button>
           </div>
           </div>
         </div>
       </details>
-      <details id="cloudFold" class="cloud-fold" hidden>
+      <details id="cloudFold" class="cloud-fold" data-ui="cloud" hidden>
         <summary>云同步（可选）</summary>
         <div class="cloud-body">
           <div id="cloudAuthBox" class="cloud-box">
@@ -314,20 +354,20 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
           <p id="cloudMsg" class="cloud-msg" role="status"></p>
         </div>
       </details>
-      <div id="wrongBar" class="row" hidden style="margin-top:6px">
+      <div id="wrongBar" class="row" data-ui="wrongTools" hidden style="margin-top:6px">
         <button type="button" data-w="export">⤓ 导出 错题集.txt</button>
         <button type="button" data-w="clear">✖ 清空错题记录</button>
         <span class="stat">错题统计会一直保留在本地学习记录里</span>
       </div>
-      <div id="stat" class="stat" style="margin-top:4px"></div>
-      <div class="hint" id="hint">
+      <div id="stat" class="stat" data-ui="stat" style="margin-top:4px"></div>
+      <div class="hint" id="hint" data-ui="shortcutHint">
         ⌨ <kbd>A</kbd>~<kbd>F</kbd> / <kbd>1</kbd>~<kbd>6</kbd> 选项（单选/判断选完自动判题，多选按 <kbd>Enter</kbd> 判定）·
         <kbd>←</kbd><kbd>→</kbd> 翻题 · <kbd>S</kbd> 显示答案 · <kbd>C</kbd> 会 · <kbd>X</kbd> 不会 ·
         <button type="button" id="shortcutBtn" class="hint-btn" data-h="open">快捷键大全（?）</button>
       </div>
     </div>
   </div>
-  <div class="prog"><i id="prog" style="width:0"></i></div>
+  <div class="prog" data-ui="progress"><i id="prog" style="width:0"></i></div>
 </header>
 <div id="panelMask" class="panel-mask" hidden></div>
 <main>
@@ -405,11 +445,27 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
     </div>
   </div>
 </div>
+<div id="uiModal" class="modal-mask" role="dialog" aria-modal="true" aria-labelledby="uiTitle" hidden>
+  <div class="modal ui-modal">
+    <div class="modal-head">
+      <h2 id="uiTitle">界面显示</h2>
+      <button type="button" id="uiClose" data-u="close" title="关闭" aria-label="关闭界面显示设置">×</button>
+    </div>
+    <p class="help-note">只影响电脑宽屏；手机端保持原布局。配置会跟随学习记录一起同步。</p>
+    <label class="chk"><input type="checkbox" id="uiCompact"><span>精简版（隐藏说明性文字，收紧间距）</span></label>
+    <div id="uiModules" class="ui-modules"></div>
+    <div class="modal-bar">
+      <button type="button" data-u="help">快捷键说明</button>
+      <button type="button" data-u="reset">恢复默认</button>
+      <button type="button" class="primary" data-u="close">完成</button>
+    </div>
+  </div>
+</div>
 <div id="cloudConflictModal" class="modal-mask" role="dialog" aria-modal="true" aria-labelledby="cloudConflictTitle" hidden>
   <div class="modal">
     <h2 id="cloudConflictTitle">同步冲突</h2>
     <p id="cloudConflictText">云端记录与本机记录不一致。</p>
-    <p class="help-note">「云端覆盖本地」会丢弃本机未上传改动；「本地覆盖云端」会覆盖云端记录；「按题合并」保留两边答题进度后上传。</p>
+    <p class="help-note">「云端覆盖本地」会丢弃本机未上传改动；「本地覆盖云端」会覆盖云端记录；「按题合并」保留两边答题进度，界面配置取最近修改的一边后上传。</p>
     <div class="modal-bar cloud-conflict-bar">
       <button type="button" data-cf="cancel">取消</button>
       <button type="button" data-cf="cloud">云端覆盖本地</button>
@@ -453,10 +509,32 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
 (function (global) {
   'use strict';
   const TYPE_DEFS = [['single', '单选'], ['multi', '多选'], ['judge', '判断'], ['short', '简答/其他']];
+  // 桌面端可配置模块的稳定 ID；模板负责文案与 DOM 标记，这里负责存档校验与同步合并。
+  const UI_MODULE_KEYS = [
+    'search', 'saveState', 'record', 'cloud', 'progress',
+    'types', 'collection', 'mode', 'order', 'sort', 'shuffle',
+    'wrongTools', 'stat', 'shortcutHint',
+    'contextBadges', 'contextFilter',
+    'cardTags', 'verdict', 'explain', 'source', 'answerNote', 'actions',
+  ];
 
   // 只保留需要的字段并做深拷贝，避免旧存档字段互相污染。
   function objCopy(v) {
     return (v && typeof v === 'object' && !Array.isArray(v)) ? JSON.parse(JSON.stringify(v)) : {};
+  }
+
+  // 桌面端界面配置：只保留已知模块的布尔值，丢弃未知键和脏数据；旧存档没有 ui 时返回 null。
+  function normalizeUi(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const srcModules = (raw.modules && typeof raw.modules === 'object' && !Array.isArray(raw.modules)) ? raw.modules : {};
+    const modules = {};
+    let hasModule = false;
+    UI_MODULE_KEYS.forEach(key => {
+      if (typeof srcModules[key] === 'boolean') { modules[key] = srcModules[key]; hasModule = true; }
+    });
+    const updatedAt = Number.isFinite(+raw.updatedAt) ? Math.max(0, +raw.updatedAt) : 0;
+    if (!hasModule && typeof raw.compact !== 'boolean' && !updatedAt) return null;
+    return {compact: !!raw.compact, modules, updatedAt};
   }
 
   // 兼容旧版 localStorage 的 wrong:{id:{n,pick,at}} / wrong:{id:n} 结构，统一迁移到新版状态。
@@ -480,6 +558,7 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
       wrongSort: ['wrong', 'rate', 'recent', 'id'].includes(src.wrongSort) ? src.wrongSort : 'wrong',
       exam: src.exam && typeof src.exam === 'object' ? src.exam : null,
       shuffleNonce: Number.isFinite(+src.shuffleNonce) ? +src.shuffleNonce : 0,
+      ui: normalizeUi(src.ui),
     };
     migrateLegacyWrong(src, s);
     normalizeAttempts(s);
@@ -518,9 +597,10 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
     });
   }
 
-  // 是否已有真实学习数据（作答次数或错题），用于判断新用户首次同步要不要上传。
+  // 是否已有真实学习数据（作答次数、错题或用户改过的界面配置），用于判断首次同步要不要上传。
   function hasData(s) {
-    return !!(s && (Object.keys(s.attempts || {}).length > 0 || Object.keys(s.wrong || {}).length > 0));
+    return !!(s && (Object.keys(s.attempts || {}).length > 0 || Object.keys(s.wrong || {}).length > 0
+      || (s.ui && +s.ui.updatedAt > 0)));
   }
 
   // 手动计算 UTF-8 字节数，避免依赖 TextEncoder（旧浏览器 / 假 DOM 测试环境没有）。
@@ -554,7 +634,19 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
     };
   }
 
-  // 按题合并本机与云端记录：进度统计取并集；界面/当前题号等设置保留本机。
+  // 深拷贝界面配置，避免合并后两端对象互相引用。
+  function copyUi(ui) {
+    return ui ? {compact: !!ui.compact, modules: Object.assign({}, ui.modules), updatedAt: +ui.updatedAt || 0} : null;
+  }
+
+  // 合并界面配置：updatedAt 更新的一边生效；时间相同保留本机。
+  function pickNewerUi(localUi, cloudUi) {
+    if (!localUi) return copyUi(cloudUi);
+    if (!cloudUi) return copyUi(localUi);
+    return (+cloudUi.updatedAt || 0) > (+localUi.updatedAt || 0) ? copyUi(cloudUi) : copyUi(localUi);
+  }
+
+  // 按题合并本机与云端记录：进度统计取并集；界面/当前题号等设置保留本机，界面配置取最近修改的一边。
   function mergeStates(localRaw, cloudRaw) {
     const a = normalizeState(localRaw);
     const b = normalizeState(cloudRaw);
@@ -580,10 +672,15 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
     });
     // 4) revealed：取并集
     out.revealed = Object.assign({}, a.revealed, b.revealed);
+    // 5) ui：界面配置取最近修改的一边，避免合并时丢失另一台设备刚改的设置
+    out.ui = pickNewerUi(a.ui, b.ui);
     return out;
   }
 
-  global.QuizCore = { TYPE_DEFS, objCopy, normalizeState, hasData, utf8ByteLength, stateSizeBytes, mergeStates };
+  global.QuizCore = {
+    TYPE_DEFS, UI_MODULE_KEYS, objCopy, normalizeUi, normalizeState, hasData,
+    utf8ByteLength, stateSizeBytes, mergeStates,
+  };
 })(typeof window !== 'undefined' ? window : globalThis);
 
 // 本地存储模块：localStorage 适配器 + 本地小服务（quiz_server.py /api/state）适配器。
@@ -1376,9 +1473,10 @@ const PREVIEW = false;
 const STATIC_MODE = true;
 const DEMO = {};
 const LS = "xxtquiz::大数据分析 · 期末刷题";
+const UI_CONFIG_RAW = {"compact": true, "modules": {"search": true, "saveState": true, "record": true, "cloud": true, "progress": true, "types": true, "collection": true, "mode": true, "order": true, "sort": true, "shuffle": true, "wrongTools": true, "stat": true, "shortcutHint": true, "contextBadges": true, "contextFilter": true, "cardTags": true, "verdict": true, "explain": true, "source": true, "answerNote": true, "actions": true}, "compactModules": {"saveState": false, "stat": false, "shortcutHint": false, "contextBadges": false, "contextFilter": false, "cardTags": false, "source": false, "answerNote": false}};
 
 // 从独立模块取公共实现，模板里只保留刷题交互逻辑。
-const {TYPE_DEFS, normalizeState, hasData, mergeStates} = window.QuizCore;
+const {TYPE_DEFS, UI_MODULE_KEYS, normalizeState, hasData, mergeStates} = window.QuizCore;
 const {list: BANK, isShort, typeGroup} = window.QuizBank;
 
 const COLL_NAME = {all:'全部题目', remain:'剩余题', wrong:'错题', wrongRemain:'剩余错题', hot:'高频题'};
@@ -1387,6 +1485,139 @@ const SORT_NAME = {wrong:'按错误次数', rate:'按错误率', recent:'按最�
 const $ = s => document.querySelector(s);
 const esc = s => (s || '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const shuf = a => {a = a.slice(); for (let i = a.length - 1; i > 0; i--) {const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]];} return a;};
+
+// ---- 桌面端界面配置：模块清单、精简版预设与页面应用 ----
+// 模块文案与分组只影响「界面显示」弹层；真正的显隐由 body[data-ui-hide] 与 CSS 控制。
+const UI_MODULE_DEFS = [
+  {group: '顶栏', key: 'search', label: '搜索框'},
+  {group: '顶栏', key: 'saveState', label: '保存状态'},
+  {group: '顶栏', key: 'record', label: '记录备份'},
+  {group: '顶栏', key: 'cloud', label: '云同步'},
+  {group: '顶栏', key: 'progress', label: '进度条'},
+  {group: '筛选', key: 'types', label: '题型筛选'},
+  {group: '筛选', key: 'collection', label: '题目集合'},
+  {group: '筛选', key: 'mode', label: '模式'},
+  {group: '筛选', key: 'order', label: '顺序'},
+  {group: '筛选', key: 'sort', label: '错题排序'},
+  {group: '筛选', key: 'shuffle', label: '重排'},
+  {group: '辅助', key: 'wrongTools', label: '错题工具栏'},
+  {group: '辅助', key: 'stat', label: '状态统计'},
+  {group: '辅助', key: 'shortcutHint', label: '快捷键提示'},
+  {group: '上下文', key: 'contextBadges', label: '集合/模式徽章'},
+  {group: '上下文', key: 'contextFilter', label: '筛选明细'},
+  {group: '题卡', key: 'cardTags', label: '题卡标签'},
+  {group: '题卡', key: 'verdict', label: '判题反馈'},
+  {group: '题卡', key: 'explain', label: '解析'},
+  {group: '题卡', key: 'source', label: '来源行'},
+  {group: '题卡', key: 'answerNote', label: '未标答案提示'},
+  {group: '题卡', key: 'actions', label: '底部操作按钮'},
+];
+const DEFAULT_UI_MODULES = UI_MODULE_KEYS.reduce((o, k) => { o[k] = true; return o; }, {});
+
+// 只保留已知模块的布尔值，避免配置里的未知键污染运行时。
+function pickModuleBooleans(src, base) {
+  const out = Object.assign({}, base);
+  if (src && typeof src === 'object') UI_MODULE_KEYS.forEach(k => { if (typeof src[k] === 'boolean') out[k] = src[k]; });
+  return out;
+}
+// 合并页面注入的配置与内置默认值；缺文件时仍可正常显示完整功能。
+function normalizeUiConfig(raw) {
+  raw = raw && typeof raw === 'object' ? raw : {};
+  const modules = pickModuleBooleans(raw.modules, DEFAULT_UI_MODULES);
+  return {
+    compact: raw.compact === undefined ? true : !!raw.compact,
+    modules,
+    compactModules: pickModuleBooleans(raw.compactModules, modules),
+  };
+}
+const UI_CONFIG = normalizeUiConfig(UI_CONFIG_RAW);
+
+// 取预设模块表；用户未自定义时用这个，自定义后再与用户显式值合并。
+function presetUi(compact) {
+  return {compact: !!compact, modules: Object.assign({}, compact ? UI_CONFIG.compactModules : UI_CONFIG.modules)};
+}
+// 当前生效的界面配置：用户配置优先，缺失的新模块沿用对应预设。
+function effectiveUi() {
+  if (st.ui) {
+    const base = presetUi(st.ui.compact);
+    return {compact: !!st.ui.compact, modules: Object.assign({}, base.modules, st.ui.modules)};
+  }
+  return presetUi(UI_CONFIG.compact);
+}
+// 把生效配置写到 body；显隐 CSS 只在宽屏生效，手机抽屉不受影响。
+function applyUi() {
+  const eff = effectiveUi();
+  const hide = UI_MODULE_KEYS.filter(k => !eff.modules[k]);
+  if (document.body) {
+    document.body.classList.toggle('ui-compact', eff.compact && !isNarrowViewport());
+    document.body.setAttribute('data-ui-hide', hide.join(' '));
+  }
+}
+// 保存用户改过的界面配置，更新时间用于云端合并时判断哪边更新。
+function persistUi(compact, modules) {
+  st.ui = {compact: !!compact, modules: modules, updatedAt: Date.now()};
+  save();
+  applyUi();
+  renderUiModules();
+}
+// 切换精简版：按预设重置模块开关，之后还可以继续单独勾选。
+function setUiCompact(checked) {
+  const preset = presetUi(!!checked);
+  persistUi(!!checked, preset.modules);
+}
+// 单独开关某个模块；未知键直接忽略，避免脏配置进入存档。
+function setUiModule(key, checked) {
+  if (!UI_MODULE_KEYS.includes(key)) return;
+  const eff = effectiveUi();
+  persistUi(eff.compact, Object.assign({}, eff.modules, {[key]: !!checked}));
+}
+// 恢复默认：清掉用户覆盖，回到页面注入的默认配置。
+function resetUi() {
+  st.ui = null;
+  save();
+  applyUi();
+  renderUiModules();
+}
+// 渲染「界面显示」弹层里的分组复选框。
+function renderUiModules() {
+  const box = $('#uiModules');
+  if (!box) return;
+  const eff = effectiveUi();
+  let html = '';
+  let group = '';
+  UI_MODULE_DEFS.forEach(def => {
+    if (def.group !== group) {
+      if (group) html += '</div>';
+      html += `<div class="ui-group"><div class="ui-group-title">${esc(def.group)}</div>`;
+      group = def.group;
+    }
+    html += `<label class="chk"><input type="checkbox" class="ui-module-cb" value="${def.key}" ${eff.modules[def.key] ? 'checked' : ''}><span>${esc(def.label)}</span></label>`;
+  });
+  if (group) html += '</div>';
+  box.innerHTML = html;
+  if ($('#uiCompact')) $('#uiCompact').checked = eff.compact;
+  box.querySelectorAll('input[type=checkbox]').forEach(cb => {
+    cb.onchange = () => setUiModule(cb.value, cb.checked);
+  });
+}
+// 打开界面显示弹层；其它确认/弹窗打开时不叠加。
+function openUiModal() {
+  const mm = $('#modeModal'), hm = $('#helpModal'), rm = $('#recordModal'), cm = $('#cloudConflictModal');
+  if ((mm && !mm.hidden) || (hm && !hm.hidden) || (rm && !rm.hidden) || (cm && !cm.hidden)) return;
+  renderUiModules();
+  if ($('#uiModal')) $('#uiModal').hidden = false;
+  if ($('#uiClose')) $('#uiClose').focus();
+}
+function closeUiModal() {
+  if ($('#uiModal')) $('#uiModal').hidden = true;
+}
+// 界面弹层按钮动作：open/close 由入口与关闭按钮共用，help 跳到快捷键说明。
+function uiAction(action) {
+  if (action === 'open') openUiModal();
+  else if (action === 'close') closeUiModal();
+  else if (action === 'reset') resetUi();
+  else if (action === 'help') { closeUiModal(); openHelp(); }
+}
 
 // 选项乱序：每题在当前页面会话内固定一个随机顺序；判断题保持“正确/错误”原顺序。
 // 页面展示用重新编号后的 A/B/C…，但状态里统一存原始选项键，避免刷新后旧记录错位。
@@ -1644,6 +1875,7 @@ function syncControls(){
   if ($('#sort')) $('#sort').value = st.wrongSort;
   if ($('#kw')) $('#kw').value = st.kw || '';
   if ($('#kwClear')) $('#kwClear').hidden = !(st.kw || '');
+  applyUi();
 }
 
 // 切换筛选条件时清空当前题号、判题横幅、模考现场和随机顺序缓存。
@@ -1781,7 +2013,7 @@ function parseRecordText(text){
     return {error: `这份备份属于「${obj.subject}」，当前页面是「${SUBJECT}」`};
   }
   const raw = (obj.state && typeof obj.state === 'object' && !Array.isArray(obj.state)) ? obj.state : obj;
-  const known = ['attempts', 'wrong', 'right', 'done', 'revealed', 'picks', 'types', 'collection', 'mode', 'idx', 'order', 'wrongSort', 'kw', 'exam'];
+  const known = ['attempts', 'wrong', 'right', 'done', 'revealed', 'picks', 'types', 'collection', 'mode', 'idx', 'order', 'wrongSort', 'kw', 'exam', 'ui'];
   if (!known.some(k => k in raw)) return {error: '文本里没有刷题学习记录字段'};
   return {state: normalizeState(raw)};
 }
@@ -1883,8 +2115,8 @@ function contextHtml(mode, count, extra){
   const sub = [typesCn, (isWrongCollection(st.collection) ? SORT_NAME[st.wrongSort] || '' : '')].filter(Boolean).join(' · ');
   // 题号与筛选条件分开包，手机端只保留题号，筛选条件收进设置抽屉。
   const pos = extra || (count + ' 题');
-  return `<span class="ctx-badge">${esc(COLL_NAME[st.collection])}</span><span class="ctx-mode">${esc(MODE_NAME[mode] || mode)}</span>`
-    + `<span class="ctx-sub"><span class="ctx-pos">${esc(pos)}</span><span class="ctx-filter"> · ${esc(sub)}</span></span>`;
+  return `<span class="ctx-badge" data-ui="contextBadges">${esc(COLL_NAME[st.collection])}</span><span class="ctx-mode" data-ui="contextBadges">${esc(MODE_NAME[mode] || mode)}</span>`
+    + `<span class="ctx-sub"><span class="ctx-pos">${esc(pos)}</span><span class="ctx-filter" data-ui="contextFilter"> · ${esc(sub)}</span></span>`;
 }
 
 function render(){
@@ -1926,7 +2158,7 @@ function card(q, m){
   const done = st.done[q.id];
   const ws = wrongStat(q);
   const inWrong = !!st.wrong[q.id];
-  let h = `<div class="card" data-id="${q.id}"><div>`;
+  let h = `<div class="card" data-id="${q.id}"><div class="card-tags" data-ui="cardTags">`;
   h += `<span class="tag">${({single:'单选',multi:'多选',judge:'判断',blank:'填空',short:'简答',code:'阅读程序',compound:'综合',match:'连线',unknown:'其他'})[q.type] || '其他'}</span>`;
   if (q.count > 1) h += `<span class="tag hot">出现 ×${q.count}</span>`;
   if (ws.wrong > 0 || inWrong) h += `<span class="tag err">错 ${ws.wrong} / 共 ${ws.total}${ws.total ? ' · ' + rateText(ws) : ''}</span>`;
@@ -1949,14 +2181,14 @@ function card(q, m){
   if (v && v.id === q.id && !mem) {
     const pickedText = q.type === 'judge' ? (v.picked || '') : canonicalToDisplay(q, v.picked);
     const ansDisp = q.type === 'judge' ? (v.ans || '—') : (canonicalToDisplay(q, q.answerLetters) || v.ans || '—');
-    h += `<div class="verdict ${v.ok ? 'ok' : (v.ok === null ? '' : 'no')}">${v.ok === true ? '✔ 正确，自动进入下一题' : v.ok === false ? '✘ 答错了 —— 已加入错题集，看完解析再下一题' : '⚠ 这道题老师没标注答案，按作业答案对照'}`
+    h += `<div class="verdict ${v.ok ? 'ok' : (v.ok === null ? '' : 'no')}" data-ui="verdict">${v.ok === true ? '✔ 正确，自动进入下一题' : v.ok === false ? '✘ 答错了 —— 已加入错题集，看完解析再下一题' : '⚠ 这道题老师没标注答案，按作业答案对照'}`
       + `<span>你选：${esc(pickedText || '（未选）')}　正确：${esc(ansDisp)}</span></div>`;
   }
   h += `<div class="ans" style="display:${(showAns || done) ? 'block' : 'none'}">
-        <b>答案：</b>${ansText(q)}<br>
-        ${q.explain ? '<span class="stat">解析：' + esc(q.explain) + '</span><br>' : ''}
-        <span class="stat">来源：${esc((q.sources || []).join(' , '))}</span>
-        ${q.answerSource !== '正确答案' ? '<br><span class="stat">⚠ 该答案取自作业作答记录，若作业被判错请以课本为准</span>' : ''}
+        <div class="ans-answer"><b>答案：</b>${ansText(q)}</div>
+        ${q.explain ? '<div class="ans-explain" data-ui="explain"><span class="stat">解析：' + esc(q.explain) + '</span></div>' : ''}
+        <div class="ans-source" data-ui="source"><span class="stat">来源：${esc((q.sources || []).join(' , '))}</span></div>
+        ${q.answerSource !== '正确答案' ? '<div class="ans-note" data-ui="answerNote"><span class="stat">⚠ 该答案取自作业作答记录，若作业被判错请以课本为准</span></div>' : ''}
       </div>`;
   const btns = [];
   const verdictShown = !!(v && v.id === q.id);
@@ -1976,7 +2208,7 @@ function card(q, m){
   }
   btns.push('<button type="button" data-a="prev">← 上一题</button>');
   btns.push('<button type="button" data-a="next">下一题 →</button>');
-  h += `<div class="bar">${btns.join('')}</div></div>`;
+  h += `<div class="bar" data-ui="actions">${btns.join('')}</div></div>`;
   return h;
 }
 
@@ -2206,7 +2438,7 @@ function renderExam(){
   let h = `<div class="card"><span class="tag">${q.type === 'single' ? '单选 1分' : q.type === 'multi' ? '多选 2分' : '判断 1分'}</span>${st.exam.no + 1}.</div>`;
   h += card0(q);
   $('#box').innerHTML = h + `<div class="bar"><button type="button" data-e="prev">← 上一题</button><button type="button" data-e="next">下一题 →</button><button type="button" data-e="submit">交卷并批改</button></div>`;
-  $('#box').insertAdjacentHTML('beforeend', `<div class="hint">⌨ <kbd>A</kbd>~<kbd>D</kbd>/<kbd>1</kbd>~<kbd>6</kbd> 选项（单选、判断选完自动跳下一题）· <kbd>←</kbd><kbd>→</kbd> 翻题 · <kbd>Enter</kbd> 交卷</div>`);
+  $('#box').insertAdjacentHTML('beforeend', `<div class="hint" data-ui="shortcutHint">⌨ <kbd>A</kbd>~<kbd>D</kbd>/<kbd>1</kbd>~<kbd>6</kbd> 选项（单选、判断选完自动跳下一题）· <kbd>←</kbd><kbd>→</kbd> 翻题 · <kbd>Enter</kbd> 交卷</div>`);
 }
 function card0(q){
   const p = st.exam.picks[q.id] || [];
@@ -2277,7 +2509,10 @@ function panelAction(action){
 function initMobilePanel(){
   closePanel();
   if (typeof window.addEventListener === 'function') {
-    window.addEventListener('resize', () => { if (!isNarrowViewport()) closePanel(); });
+    window.addEventListener('resize', () => {
+      if (!isNarrowViewport()) closePanel();
+      applyUi();
+    });
   }
 }
 
@@ -2310,6 +2545,14 @@ document.addEventListener('click', e => {
     else if (e.target === recordModal) closeRecordModal();
     return;
   }
+  // 界面显示弹层打开时只处理层内按钮/遮罩，避免误触背后的答题操作。
+  const uiModal = $('#uiModal');
+  if (uiModal && !uiModal.hidden) {
+    const ub = e.target.closest('[data-u]');
+    if (ub) { e.preventDefault(); uiAction(ub.dataset.u); }
+    else if (e.target === uiModal) closeUiModal();
+    return;
+  }
   // 设置抽屉：先处理开关按钮；抽屉打开时只响应内部操作和遮罩，避免误触背后题目。
   const panelBtn = e.target.closest('[data-p]');
   if (panelBtn) { e.preventDefault(); panelAction(panelBtn.dataset.p); return; }
@@ -2325,6 +2568,8 @@ document.addEventListener('click', e => {
     if (wbInPanel) { wrongAction(wbInPanel.dataset.w); return; }
     return;
   }
+  const uiBtn = e.target.closest('[data-u]');
+  if (uiBtn) { e.preventDefault(); uiAction(uiBtn.dataset.u); return; }
   const recBtn = e.target.closest('[data-rec]');
   if (recBtn && recBtn.dataset.rec === 'open') { e.preventDefault(); openRecordModal(); return; }
   const helpBtn = e.target.closest('[data-h]');
@@ -2388,6 +2633,12 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Escape') { e.preventDefault(); closeRecordModal(); }
     return;
   }
+  // 界面显示弹层打开时 Esc 关闭，其余快捷键暂停。
+  const uiModal = $('#uiModal');
+  if (uiModal && !uiModal.hidden) {
+    if (e.key === 'Escape') { e.preventDefault(); closeUiModal(); }
+    return;
+  }
   // 云同步冲突弹窗打开时 Esc 取消，其余快捷键暂停。
   const cloudConflictModal = $('#cloudConflictModal');
   if (cloudConflictModal && !cloudConflictModal.hidden) {
@@ -2401,7 +2652,8 @@ document.addEventListener('keydown', e => {
   }
   const t = e.target;
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT'
-    || t.id === 'shortcutBtn' || t.id === 'recordBtn' || t.id === 'panelToggle' || t.id === 'panelClose')) return;
+    || t.id === 'shortcutBtn' || t.id === 'recordBtn' || t.id === 'uiBtn' || t.id === 'uiClose'
+    || t.id === 'panelToggle' || t.id === 'panelClose')) return;
   if (e.key === '?' || (e.shiftKey && e.key === '/')) { e.preventDefault(); openHelp(); return; }
   const m = $('#mode').value, k = (e.key || '').toLowerCase();
   if (m === 'exam') {
@@ -2473,6 +2725,8 @@ function bindControls(){
     kw = ''; st.kw = '';
     kwClear.hidden = true; resetView(); save(); render();
   };
+  const uiCompact = $('#uiCompact');
+  if (uiCompact) uiCompact.onchange = () => setUiCompact(uiCompact.checked);
 }
 
 // 初始化：先按本地缓存渲染，再异步尝试从本地服务载入学习记录。
@@ -2493,7 +2747,9 @@ window.__api = {
   openHelp, closeHelp, buildRecordText, parseRecordText, applyImportedState,
   openRecordModal, closeRecordModal, recordAction,
   openPanel, closePanel, panelAction, panelIsOpen, initMobilePanel,
-  st: () => st, setState: (s) => { st = normalizeState(s); },
+  applyUi, effectiveUi, setUiCompact, setUiModule, resetUi, openUiModal, closeUiModal, uiAction,
+  uiConfig: () => UI_CONFIG,
+  st: () => st, setState: (s) => { st = normalizeState(s); applyUi(); },
   setKw: (v) => { kw = v; },
   cloudManager: () => cloudMgr,
 };

@@ -3,10 +3,32 @@
 (function (global) {
   'use strict';
   const TYPE_DEFS = [['single', '单选'], ['multi', '多选'], ['judge', '判断'], ['short', '简答/其他']];
+  // 桌面端可配置模块的稳定 ID；模板负责文案与 DOM 标记，这里负责存档校验与同步合并。
+  const UI_MODULE_KEYS = [
+    'search', 'saveState', 'record', 'cloud', 'progress',
+    'types', 'collection', 'mode', 'order', 'sort', 'shuffle',
+    'wrongTools', 'stat', 'shortcutHint',
+    'contextBadges', 'contextFilter',
+    'cardTags', 'verdict', 'explain', 'source', 'answerNote', 'actions',
+  ];
 
   // 只保留需要的字段并做深拷贝，避免旧存档字段互相污染。
   function objCopy(v) {
     return (v && typeof v === 'object' && !Array.isArray(v)) ? JSON.parse(JSON.stringify(v)) : {};
+  }
+
+  // 桌面端界面配置：只保留已知模块的布尔值，丢弃未知键和脏数据；旧存档没有 ui 时返回 null。
+  function normalizeUi(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const srcModules = (raw.modules && typeof raw.modules === 'object' && !Array.isArray(raw.modules)) ? raw.modules : {};
+    const modules = {};
+    let hasModule = false;
+    UI_MODULE_KEYS.forEach(key => {
+      if (typeof srcModules[key] === 'boolean') { modules[key] = srcModules[key]; hasModule = true; }
+    });
+    const updatedAt = Number.isFinite(+raw.updatedAt) ? Math.max(0, +raw.updatedAt) : 0;
+    if (!hasModule && typeof raw.compact !== 'boolean' && !updatedAt) return null;
+    return {compact: !!raw.compact, modules, updatedAt};
   }
 
   // 兼容旧版 localStorage 的 wrong:{id:{n,pick,at}} / wrong:{id:n} 结构，统一迁移到新版状态。
@@ -30,6 +52,7 @@
       wrongSort: ['wrong', 'rate', 'recent', 'id'].includes(src.wrongSort) ? src.wrongSort : 'wrong',
       exam: src.exam && typeof src.exam === 'object' ? src.exam : null,
       shuffleNonce: Number.isFinite(+src.shuffleNonce) ? +src.shuffleNonce : 0,
+      ui: normalizeUi(src.ui),
     };
     migrateLegacyWrong(src, s);
     normalizeAttempts(s);
@@ -68,9 +91,10 @@
     });
   }
 
-  // 是否已有真实学习数据（作答次数或错题），用于判断新用户首次同步要不要上传。
+  // 是否已有真实学习数据（作答次数、错题或用户改过的界面配置），用于判断首次同步要不要上传。
   function hasData(s) {
-    return !!(s && (Object.keys(s.attempts || {}).length > 0 || Object.keys(s.wrong || {}).length > 0));
+    return !!(s && (Object.keys(s.attempts || {}).length > 0 || Object.keys(s.wrong || {}).length > 0
+      || (s.ui && +s.ui.updatedAt > 0)));
   }
 
   // 手动计算 UTF-8 字节数，避免依赖 TextEncoder（旧浏览器 / 假 DOM 测试环境没有）。
@@ -104,7 +128,19 @@
     };
   }
 
-  // 按题合并本机与云端记录：进度统计取并集；界面/当前题号等设置保留本机。
+  // 深拷贝界面配置，避免合并后两端对象互相引用。
+  function copyUi(ui) {
+    return ui ? {compact: !!ui.compact, modules: Object.assign({}, ui.modules), updatedAt: +ui.updatedAt || 0} : null;
+  }
+
+  // 合并界面配置：updatedAt 更新的一边生效；时间相同保留本机。
+  function pickNewerUi(localUi, cloudUi) {
+    if (!localUi) return copyUi(cloudUi);
+    if (!cloudUi) return copyUi(localUi);
+    return (+cloudUi.updatedAt || 0) > (+localUi.updatedAt || 0) ? copyUi(cloudUi) : copyUi(localUi);
+  }
+
+  // 按题合并本机与云端记录：进度统计取并集；界面/当前题号等设置保留本机，界面配置取最近修改的一边。
   function mergeStates(localRaw, cloudRaw) {
     const a = normalizeState(localRaw);
     const b = normalizeState(cloudRaw);
@@ -130,8 +166,13 @@
     });
     // 4) revealed：取并集
     out.revealed = Object.assign({}, a.revealed, b.revealed);
+    // 5) ui：界面配置取最近修改的一边，避免合并时丢失另一台设备刚改的设置
+    out.ui = pickNewerUi(a.ui, b.ui);
     return out;
   }
 
-  global.QuizCore = { TYPE_DEFS, objCopy, normalizeState, hasData, utf8ByteLength, stateSizeBytes, mergeStates };
+  global.QuizCore = {
+    TYPE_DEFS, UI_MODULE_KEYS, objCopy, normalizeUi, normalizeState, hasData,
+    utf8ByteLength, stateSizeBytes, mergeStates,
+  };
 })(typeof window !== 'undefined' ? window : globalThis);

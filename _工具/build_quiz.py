@@ -462,6 +462,17 @@ INCLUDE_RE = re.compile(r'/\*@@INCLUDE:([A-Za-z0-9_.\-]+)@@\*/')
 with open(os.path.join(HERE, 'quiz_template.html'), encoding='utf-8') as _tf:
     HTML_TEMPLATE = _tf.read()
 
+UI_CONFIG_PATH = os.path.join(HERE, 'ui_config.json')
+
+
+def load_ui_config():
+    """读取桌面端界面默认配置；文件不存在时返回空对象，由页面内置默认值兜底。"""
+    if not os.path.isfile(UI_CONFIG_PATH):
+        return {}
+    with open(UI_CONFIG_PATH, encoding='utf-8-sig') as f:
+        data = json.load(f)
+    return data if isinstance(data, dict) else {}
+
 
 def inline_frontend_modules(template):
     """把模板里的 /*@@INCLUDE:xxx.js@@*/ 替换成 前端\\xxx.js 源码；缺文件直接报错。"""
@@ -516,7 +527,8 @@ def write_html(path, qs, out_dir, subject=None, subjects=None, preview=False, de
          .replace('@@PREVIEW_JSON@@', 'true' if preview else 'false')
          .replace('@@STATIC_JSON@@', 'true' if static_mode else 'false')
          .replace('@@DEMO_JSON@@', json.dumps(demo or {}, ensure_ascii=False))
-         .replace('@@LS_JSON@@', json.dumps(ls_key, ensure_ascii=False)))
+         .replace('@@LS_JSON@@', json.dumps(ls_key, ensure_ascii=False))
+         .replace('@@UI_CONFIG_JSON@@', json.dumps(load_ui_config(), ensure_ascii=False)))
     with open(path, 'w', encoding='utf-8') as f:
         f.write(h)
     print(f'  → {path}')

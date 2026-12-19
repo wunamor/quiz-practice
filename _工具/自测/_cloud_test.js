@@ -111,6 +111,14 @@ const Core = env.QuizCore;
     'stateSizeBytes matches Buffer.byteLength');
   ok(Core.hasData({attempts: {}, wrong: {}}) === false && Core.hasData({attempts: {1: {total: 1}}}) === true,
     'hasData detects attempts/wrong');
+  ok(Core.hasData({attempts: {}, wrong: {}, ui: {compact: true, modules: {}, updatedAt: 5}}) === true,
+    'hasData counts config-only changes with updatedAt');
+  const uiState = Core.normalizeState({ui: {compact: true, modules: {stat: false, search: true, evil: false}, updatedAt: 123}});
+  ok(uiState.ui && uiState.ui.compact === true && uiState.ui.modules.stat === false
+    && uiState.ui.modules.search === true && !('evil' in uiState.ui.modules) && uiState.ui.updatedAt === 123,
+    'normalizeUi keeps known boolean modules and drops unknown keys');
+  ok(Core.normalizeState({ui: {modules: {stat: 'no'}}}).ui === null, 'normalizeUi returns null for invalid ui payload');
+  ok(Core.normalizeState({ui: null}).ui === null, 'legacy state without ui stays compatible');
 
   const localState = {
     mode: 'quiz', collection: 'wrong', idx: 5, kw: 'kw', picks: {1: ['A']}, types: ['single'],
@@ -148,6 +156,18 @@ const Core = env.QuizCore;
   ok(merged.revealed['1'] === 1 && merged.revealed['2'] === 1, 'revealed is union');
   ok(merged.mode === 'quiz' && merged.collection === 'wrong' && merged.idx === 5 && merged.kw === 'kw'
     && merged.picks['1'][0] === 'A' && merged.types[0] === 'single', 'UI fields (mode/collection/idx/kw/picks/types) stay local');
+  const mergedUiCloud = Core.mergeStates(
+    {ui: {compact: false, modules: {stat: true}, updatedAt: 100}},
+    {ui: {compact: true, modules: {stat: false}, updatedAt: 200}},
+  );
+  ok(mergedUiCloud.ui.compact === true && mergedUiCloud.ui.modules.stat === false && mergedUiCloud.ui.updatedAt === 200,
+    'mergeStates takes newer cloud ui config by updatedAt');
+  const mergedUiLocal = Core.mergeStates(
+    {ui: {compact: false, modules: {stat: true}, updatedAt: 300}},
+    {ui: {compact: true, modules: {stat: false}, updatedAt: 200}},
+  );
+  ok(mergedUiLocal.ui.compact === false && mergedUiLocal.ui.modules.stat === true && mergedUiLocal.ui.updatedAt === 300,
+    'mergeStates keeps local ui config when local updatedAt is newer');
 
   section('2. Local adapter');
   const store = createStorage();
@@ -248,6 +268,17 @@ const Core = env.QuizCore;
     ok(res.status === 'uploaded' && res.version === 1 && put.payload.base_version === 0
       && put.subject === '大数据 分析' && e.manager.readMeta().version === 1
       && e.manager.readMeta().dirty === false, 'uploaded: first sync pushes base_version=0 and clears dirty');
+  }
+  // 4.2b 仅修改配置：云端无记录时也要上传，避免 config-only 状态被当成空记录
+  {
+    const e = createSyncEnv({
+      meta: {user: 'u', version: 0, dirty: false, syncedAt: 0, sizeBytes: 0},
+      state: {ui: {compact: true, modules: {stat: false}, updatedAt: 99}},
+    });
+    const res = await e.manager.sync();
+    const put = e.adapter.calls.find(c => c.method === 'putRecord');
+    ok(res.status === 'uploaded' && put && put.payload.state.ui.compact === true
+      && put.payload.state.ui.modules.stat === false, 'ui-only state uploads on first sync');
   }
   // 4.3 latest：版本一致且无本地改动
   {
@@ -393,6 +424,25 @@ const Core = env.QuizCore;
       'merge state keeps local UI fields');
     ok(e.manager.readMeta().version === 4 && e.manager.readMeta().dirty === false,
       'resolve merge clears dirty and records new version');
+  }
+  // 5.6b 冲突合并：界面配置取 updatedAt 较新的一边
+  {
+    const cloudRec = {
+      version: 3, size_bytes: 50,
+      state: {
+        attempts: {1: {total: 1, wrong: 0, lastWrongAt: 0, lastPick: ''}},
+        ui: {compact: true, modules: {stat: false}, updatedAt: 200},
+      },
+    };
+    const e = createSyncEnv({
+      meta: {user: 'u', version: 2, dirty: true, syncedAt: 0, sizeBytes: 10}, cloudRecord: cloudRec,
+      state: {ui: {compact: false, modules: {stat: true}, updatedAt: 100}},
+    });
+    const res = await e.manager.resolveConflict('merge', {cloudRecord: cloudRec});
+    const put = e.adapter.calls.find(c => c.method === 'putRecord');
+    ok(res.status === 'merged' && put.payload.state.ui.compact === true
+      && put.payload.state.ui.modules.stat === false && e.applied[0].ui.updatedAt === 200,
+      'merge conflict keeps newer cloud ui config');
   }
   // 5.7 冲突处理过程中云端再次更新：把 409 透传给界面重新选择
   {

@@ -68,6 +68,8 @@ function createEnv(sharedStore, opts) {
     '#recordBtn': mkEl({}), '#recordModal': mkEl({ hidden: true }), '#recordText': mkEl({ value: '' }),
     '#recordMsg': mkEl({}), '#recordClose': mkEl({}), '#recordExport': mkEl({}), '#recordCopy': mkEl({}),
     '#recordDownload': mkEl({}), '#recordImport': mkEl({}),
+    '#uiBtn': mkEl({}), '#uiModal': mkEl({ hidden: true }), '#uiClose': mkEl({}),
+    '#uiCompact': mkEl({ checked: false }), '#uiModules': mkEl({}),
     '#filterFold': mkEl({ open: true }), '#foldSummary': mkEl({}),
     '#settingsPanel': mkEl({}), '#panelToggle': mkEl({}), '#panelMask': mkEl({ hidden: true }),
     '#panelClose': mkEl({}),
@@ -640,6 +642,38 @@ const wrongDisp = (q) => api.displayOptions(q).map((o) => o.key).find((k) => !co
   const envD = createEnv({}, { window: desktopWin });
   envD.api.openPanel();
   ok(!envD.api.panelIsOpen() && envD.els['#panelMask'].hidden === true, '桌面宽屏不启用设置抽屉');
+  narrow = true;
+  resizeListeners.forEach((fn) => fn());
+  ok(envM.document.body.classList.contains('ui-compact') === false, '手机窄屏不启用桌面精简样式');
+
+  console.log('\n[18] 桌面端模块显隐 / 精简版 / 配置随存档同步');
+  reset();
+  const hideAttr = () => env.document.body.getAttribute('data-ui-hide') || '';
+  ok(env.api.effectiveUi().compact === true && env.document.body.classList.contains('ui-compact'),
+    '桌面默认按配置启用精简版');
+  ok(hideAttr().includes('stat') && hideAttr().includes('cardTags') && !hideAttr().includes('search'),
+    '精简版默认隐藏说明性模块并保留搜索等核心功能');
+  env.api.openUiModal();
+  ok(els['#uiModal'].hidden === false && els['#uiModules'].innerHTML.includes('value="stat"')
+    && els['#uiCompact'].checked === true, '界面显示弹层渲染模块开关与当前精简版状态');
+  fire('keydown', { key: 'Escape' });
+  ok(els['#uiModal'].hidden === true, '按 Esc 关闭界面显示弹层');
+  env.api.setUiModule('stat', true);
+  ok(!hideAttr().includes('stat') && getSt().ui && getSt().ui.updatedAt > 0,
+    '单独打开模块后立即生效并记录配置更新时间');
+  const uiSaved = createEnv(env.store);
+  ok(uiSaved.api.st().ui && uiSaved.api.st().ui.modules.stat === true
+    && uiSaved.api.effectiveUi().modules.stat === true, '模块显示设置写入本地存档并在刷新后恢复');
+  env.api.setUiCompact(false);
+  ok(getSt().ui.compact === false && env.api.effectiveUi().modules.stat === true
+    && !env.document.body.classList.contains('ui-compact'), '关闭精简版恢复全部模块并取消紧凑样式');
+  const uiBackup = env.api.buildRecordText();
+  const uiParsed = env.api.parseRecordText(uiBackup);
+  ok(JSON.parse(uiBackup).state.ui && !uiParsed.error && uiParsed.state.ui.compact === false,
+    '学习记录备份包含并可恢复界面配置');
+  env.api.resetUi();
+  ok(getSt().ui === null && env.api.effectiveUi().compact === true && env.document.body.classList.contains('ui-compact'),
+    '恢复默认清掉用户覆盖并回到页面默认配置');
 
   console.log(fails ? `\n${fails} 项失败` : '\n全部通过');
   process.exit(fails ? 1 : 0);

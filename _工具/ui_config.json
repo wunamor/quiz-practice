@@ -1,0 +1,37 @@
+{
+  "compact": true,
+  "modules": {
+    "search": true,
+    "saveState": true,
+    "record": true,
+    "cloud": true,
+    "progress": true,
+    "types": true,
+    "collection": true,
+    "mode": true,
+    "order": true,
+    "sort": true,
+    "shuffle": true,
+    "wrongTools": true,
+    "stat": true,
+    "shortcutHint": true,
+    "contextBadges": true,
+    "contextFilter": true,
+    "cardTags": true,
+    "verdict": true,
+    "explain": true,
+    "source": true,
+    "answerNote": true,
+    "actions": true
+  },
+  "compactModules": {
+    "saveState": false,
+    "stat": false,
+    "shortcutHint": false,
+    "contextBadges": false,
+    "contextFilter": false,
+    "cardTags": false,
+    "source": false,
+    "answerNote": false
+  }
+}
