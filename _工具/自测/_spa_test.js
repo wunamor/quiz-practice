@@ -9,6 +9,7 @@ const path = require('path');
 
 const FE = path.resolve(__dirname, '..', '前端');
 const TEMPLATE = path.resolve(__dirname, '..', 'quiz_spa_template.html');
+const SPA_TEMPLATE_HTML = fs.readFileSync(TEMPLATE, 'utf8');
 const API_BASE = 'https://api.774822.xyz/api/cloud';
 
 const CATALOG = [
@@ -26,7 +27,7 @@ const tick = () => new Promise(r => setTimeout(r, 0));
 
 // ---- 测试页面源码：模板 + 前端模块 + 测试注册表 ----
 function buildSpaSource() {
-  let src = fs.readFileSync(TEMPLATE, 'utf8');
+  let src = SPA_TEMPLATE_HTML;
   src = src.replace(/\/\*@@INCLUDE:([\w.-]+)@@\*\//g, (m, name) => (
     '\n' + fs.readFileSync(path.join(FE, name), 'utf8') + '\n'
   ));
@@ -81,7 +82,7 @@ const BANKS = {
 };
 const TYPE_GROUP = t => (t === 'single' || t === 'multi' || t === 'judge') ? t : 'short';
 
-// ---- 考纲标签 mock：大数据 3 章 4 个知识点；英语无标签目录（兼容空目录） ----
+// ---- 考纲标签 mock：大数据 4 章 6 个知识点（含 0 题章节/知识点与无效题目映射）；英语无标签目录 ----
 const TAG_CATALOGS = {
   bigdata: {
     tagsVersion: 1,
@@ -89,12 +90,15 @@ const TAG_CATALOGS = {
       {key: 'p1', name: '掌握Python编程基础'},
       {key: 'p2', name: '组织程序和项目文件'},
       {key: 'p3', name: '面向对象的程序设计'},
+      {key: 'p7', name: '空章节（0题）'},
     ],
     points: [
       {key: 'p1-a', name: '变量与数据类型', chapter: 'p1'},
       {key: 'p1-b', name: '流程控制', chapter: 'p1'},
+      {key: 'p1-empty', name: '空知识点', chapter: 'p1'},
       {key: 'p2-a', name: '函数与模块', chapter: 'p2'},
       {key: 'p3-a', name: '类与对象', chapter: 'p3'},
+      {key: 'p7-a', name: '空章节知识点', chapter: 'p7'},
     ],
   },
   english: {tagsVersion: 0, chapters: [], points: []},
@@ -111,6 +115,13 @@ const TAG_CATALOGS = {
     q.points = points;
     map[String(q.id)] = {chapter, points: points.slice()};
   });
+  // 无效题目映射：未打标、目录外章节、空知识点、跨章知识点、目录外知识点、章节与知识点不匹配。
+  map['9001'] = {chapter: '', points: []};
+  map['9002'] = {chapter: 'p9', points: ['p9-a']};
+  map['9003'] = {chapter: 'p1', points: []};
+  map['9004'] = {chapter: 'p1', points: ['p2-a']};
+  map['9005'] = {chapter: 'p1', points: ['p9-a']};
+  map['9006'] = {chapter: 'p7', points: ['p1-a']};
   TAG_CATALOGS.bigdata.questions = map;
 })();
 const expectedChapterCount = (key, chapter) => BANKS[key].filter(q => q.chapter === chapter).length;
@@ -362,7 +373,10 @@ const EL_DEFAULTS = {
   cloudAdminFold: {hidden: true}, cloudUserBox: {hidden: true}, sortWrap: {hidden: true}, wrongBar: {hidden: true},
   kwClear: {hidden: true}, settingsPanel: {}, uiCompact: {checked: false}, prog: {style: {width: ''}},
   order: {value: 'seq'}, collection: {value: 'all'}, sort: {value: 'wrong'}, mode: {value: ''},
-  chapter: {value: ''}, tagFilter: {hidden: true}, points: {}, chapterStats: {hidden: true},
+  chapter: {value: ''}, tagFilter: {hidden: true},
+  pointSearch: {value: ''}, pointSearchClear: {hidden: true}, pointAvailable: {}, pointSelected: {},
+  pointAvailCount: {}, pointSelectedCount: {},
+  statsModal: {hidden: true}, statsBody: {}, statsBtn: {}, statsClose: {},
 };
 
 function createSpaEnv(opts) {
@@ -414,6 +428,7 @@ function createSpaEnv(opts) {
     location, history,
     addEventListener: (t, f) => { (diffs[t] = diffs[t] || []).push(f); },
   };
+  Object.assign(win, opts.window || {});
   const navigator = {clipboard: {writeText: t => { copied.push(String(t)); return Promise.resolve(); }}};
   const document = {
     body: mkEl({}), title: '',
@@ -500,32 +515,48 @@ function installTypeBoxes(env, checked) {
   env.api.buildTypes();
   return boxes;
 }
-// 假 DOM 的知识点复选框：每次查询按当前 innerHTML 重建（保留模板绑定的 onchange 与测试改过的 checked）。
-function installPointBoxes(env) {
-  const el = env.els['#points'];
-  let lastHtml = null;
-  let boxes = [];
-  el.querySelectorAll = () => {
-    if (el.innerHTML !== lastHtml) {
-      lastHtml = el.innerHTML;
-      const found = [];
-      const re = /<input type="checkbox" class="point-cb" value="([^"]+)"([^>]*)>/g;
-      let m;
-      while ((m = re.exec(el.innerHTML))) found.push({value: m[1], checked: /\bchecked\b/.test(m[2]), onchange: null});
-      boxes = found;
-    }
-    return boxes;
-  };
-  return el;
+// 假 DOM 的知识点选择桶：每次查询按当前 innerHTML 重建按钮，保留模板绑定的 onclick。
+function installPointBuckets(env) {
+  ['pointAvailable', 'pointSelected'].forEach(id => {
+    const el = env.els['#' + id];
+    let lastHtml = null;
+    let items = [];
+    el.querySelectorAll = () => {
+      if (el.innerHTML !== lastHtml) {
+        lastHtml = el.innerHTML;
+        const found = [];
+        const re = /<button type="button" class="point-item" data-point-key="([^"]+)" data-point-action="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g;
+        let m;
+        while ((m = re.exec(el.innerHTML))) {
+          found.push({
+            dataset: {pointKey: m[1], pointAction: m[2]},
+            html: m[3],
+            onclick: null,
+            click() { if (this.onclick) this.onclick(); },
+          });
+        }
+        items = found;
+      }
+      return items;
+    };
+  });
 }
-function pointBoxes(env) {
-  return env.els['#points'].querySelectorAll('input[type=checkbox]');
+function bucketItems(env, which) {
+  const id = which === 'selected' ? 'pointSelected' : 'pointAvailable';
+  return env.els['#' + id].querySelectorAll('button[data-point-key]');
 }
-function togglePoint(env, key, checked) {
-  const box = pointBoxes(env).find(b => b.value === key);
-  if (!box) throw new Error('找不到知识点复选框：' + key);
-  box.checked = checked;
-  if (box.onchange) box.onchange();
+function bucketKeys(env, which) {
+  return bucketItems(env, which).map(b => b.dataset.pointKey);
+}
+function clickPointItem(env, which, key) {
+  const btn = bucketItems(env, which).find(b => b.dataset.pointKey === key);
+  if (!btn) throw new Error('找不到知识点桶条目：' + which + '/' + key);
+  if (btn.onclick) btn.onclick();
+}
+function setPointSearch(env, value) {
+  const input = env.els['#pointSearch'];
+  input.value = value;
+  if (input.oninput) input.oninput();
 }
 function lastQuestionReq(env) {
   const list = env.server.questionReqs();
@@ -1989,84 +2020,184 @@ function lastExamReq(env) {
       '网络恢复后点击重试成功加载首屏 30 题并渲染第 1 题');
   }
 
-  section('14. 考纲标签：目录、章节/知识点筛选、题卡标签、按章统计、模考与备份');
+  section('14. 考纲标签：有效目录、选择桶搜索、题卡标签、统计弹窗、模考与备份');
   {
     const server = createServer();
     const env = createSpaEnv({server, search: '?subject=bigdata'});
     await settle(env);
     const api = env.api;
-    installPointBoxes(env);
+    installPointBuckets(env);
     api.renderTagControls();
     const tagReq = server.tagReqs()[0];
     ok(server.tagReqs().length === 1 && tagReq.path === '/subjects/bigdata/tags' && tagReq.method === 'GET',
       '/tags 请求当前科目考纲标签目录');
+    const eff0 = api.effectiveTags();
+    ok(eff0 && eff0.chapters.map(c => c.key).join(',') === 'p1,p2,p3'
+      && eff0.points.map(p => p.key).join(',') === 'p1-a,p1-b,p2-a,p3-a'
+      && Object.keys(eff0.questions).length === 100,
+      '有效考纲目录隐藏 0 题章节/知识点，并过滤目录外/空/跨章题目映射');
     ok(env.els['#tagFilter'].hidden === false
       && env.els['#chapter'].innerHTML.includes('全部章节')
       && env.els['#chapter'].innerHTML.includes('value="p1"')
-      && env.els['#chapter'].innerHTML.includes('掌握Python编程基础'),
-      '标签目录返回后显示章节下拉（全部章节 + 目录章节）');
-    ok(pointBoxes(env).map(b => b.value).join(',') === 'p1-a,p1-b,p2-a,p3-a',
-      '未选章节时显示全部知识点复选框');
+      && env.els['#chapter'].innerHTML.includes('掌握Python编程基础')
+      && !env.els['#chapter'].innerHTML.includes('p7')
+      && !env.els['#chapter'].innerHTML.includes('空章节'),
+      '章节下拉只显示有题且在考纲内的章节（隐藏 0 题章节 p7）');
+    ok(bucketKeys(env, 'available').join(',') === 'p1-a,p1-b,p2-a,p3-a'
+      && bucketKeys(env, 'selected').length === 0
+      && !env.els['#pointAvailable'].innerHTML.includes('空知识点')
+      && !env.els['#pointAvailable'].innerHTML.includes('p7-a')
+      && env.els['#pointAvailCount'].textContent === '4 个'
+      && env.els['#pointSelectedCount'].textContent === '0 个',
+      '左右选择桶初始：左桶列出全部有效知识点，右桶为空，隐藏 0 题知识点');
+    ok(env.els['#pointAvailable'].innerHTML.includes('变量与数据类型')
+      && env.els['#pointAvailable'].innerHTML.includes('掌握Python编程基础')
+      && env.els['#pointAvailable'].innerHTML.includes('＋'),
+      '可选知识点条目显示知识点名、所属章节名与加入操作');
     ok(env.els['#box'].innerHTML.includes('data-tag-chapter="p1"')
       && env.els['#box'].innerHTML.includes('掌握Python编程基础')
       && env.els['#box'].innerHTML.includes('data-tag-point="p1-a"')
       && env.els['#box'].innerHTML.includes('变量与数据类型'),
       '题卡展示章节与知识点名称标签');
+    ok(!SPA_TEMPLATE_HTML.includes('id="chapterStats"')
+      && !SPA_SOURCE.includes('renderChapterStats')
+      && !env.els['#box'].innerHTML.includes('chapter-stats')
+      && !env.els['#box'].innerHTML.includes('按章节正确率')
+      && env.els['#statsModal'].hidden === true,
+      '刷题页 <main> 不再直接展示按章正确率，统计默认收在弹窗中');
+    ok(SPA_TEMPLATE_HTML.includes('id="statsBtn" data-st="open"')
+      && SPA_TEMPLATE_HTML.indexOf('id="recordBtn"') < SPA_TEMPLATE_HTML.indexOf('id="statsBtn"')
+      && SPA_TEMPLATE_HTML.indexOf('id="statsBtn"') < SPA_TEMPLATE_HTML.indexOf('id="pcSettingsBtn"'),
+      '桌面顶栏在记录备份与设置齿轮之间提供统计入口');
 
-    // 按章统计：初始未练习显示 —
+    // 按章统计：初始未练习显示 —，隐藏 0 题章节
     const stats0 = api.chapterStats();
     const p1s0 = stats0.find(s => s.key === 'p1');
-    ok(env.els['#chapterStats'].hidden === false && stats0.length === 3
+    ok(stats0.length === 3 && !stats0.some(s => s.key === 'p7')
       && p1s0.total === expectedChapterCount('bigdata', 'p1')
-      && p1s0.practiced === 0 && p1s0.correct === 0 && p1s0.rate === null
-      && env.els['#chapterStats'].innerHTML.includes('掌握Python编程基础')
-      && env.els['#chapterStats'].innerHTML.includes('—'),
-      '按章统计初始：总题数正确、未练习显示 —');
+      && p1s0.practiced === 0 && p1s0.correct === 0 && p1s0.rate === null,
+      '按章统计初始：只含有效章节、总题数正确、未练习 rate=null');
 
-    // 选择章节：请求 chapter=p1，并只显示本章知识点
+    // 点击统计入口打开弹窗：总览 + 按章卡片（标题独占第一行，题量/正确率在第二行）
+    env.fire('click', clickOn('[data-st]', {st: 'open'}));
+    const statsHtml0 = env.els['#statsBody'].innerHTML;
+    ok(api.statsModalOpen() && env.els['#statsModal'].hidden === false
+      && statsHtml0.includes('stats-overview') && statsHtml0.includes('总题数')
+      && statsHtml0.includes('<b>100</b>')
+      && statsHtml0.includes('data-chapter="p1"')
+      && statsHtml0.includes('data-total="' + p1s0.total + '"')
+      && statsHtml0.includes('data-practiced="0"') && statsHtml0.includes('data-correct="0"')
+      && statsHtml0.includes('data-rate=""')
+      && statsHtml0.includes('掌握Python编程基础')
+      && !statsHtml0.includes('data-chapter="p7"')
+      && !statsHtml0.includes('空章节')
+      && statsHtml0.includes('—'),
+      '统计弹窗打开：显示总览与有效章节卡片，未练习显示 —，隐藏 0 题章节');
+    ok(/<div class="cs-top"><span class="cs-name">掌握Python编程基础<\/span><\/div><div class="cs-bottom"><span class="cs-num">共 \d+ 题 · 已练 0 · 做对 0<\/span><span class="cs-rate none">—<\/span><\/div>/.test(statsHtml0),
+      '章节卡片标题独占第一行，第二行显示题量信息与正确率');
+    env.fire('keydown', keyTarget('Escape'));
+    ok(!api.statsModalOpen() && env.els['#statsModal'].hidden === true,
+      'Esc 关闭统计弹窗');
+
+    // 选择章节：请求 chapter=p1，并只显示本章有效知识点
     env.els['#chapter'].value = 'p1';
     env.els['#chapter'].onchange();
     await settle(env);
     ok(api.st().chapter === 'p1' && api.st().points.length === 0
       && lastQuestionReq(env).query.chapter === 'p1' && !('points' in lastQuestionReq(env).query)
       && api.bankState().total === expectedChapterCount('bigdata', 'p1')
-      && pointBoxes(env).map(b => b.value).join(',') === 'p1-a,p1-b',
-      '选择章节发送 chapter=p1、总题数正确，知识点只显示本章');
+      && bucketKeys(env, 'available').join(',') === 'p1-a,p1-b'
+      && bucketKeys(env, 'selected').length === 0,
+      '选择章节发送 chapter=p1、总题数正确，左桶只显示本章有效知识点');
 
-    // 选择知识点：chapter=p1&points=p1-a
-    togglePoint(env, 'p1-a', true);
+    // 左桶点击加入右桶：chapter=p1&points=p1-a
+    clickPointItem(env, 'available', 'p1-a');
     await settle(env);
     ok(api.st().points.join(',') === 'p1-a'
       && lastQuestionReq(env).query.chapter === 'p1' && lastQuestionReq(env).query.points === 'p1-a'
       && api.bankState().total === expectedPointsCount('bigdata', ['p1-a'])
-      && api.pool().every(q => q.chapter === 'p1' && q.points.includes('p1-a')),
-      '知识点筛选按 chapter + points 组合请求并过滤题库');
+      && api.pool().every(q => q.chapter === 'p1' && q.points.includes('p1-a'))
+      && bucketKeys(env, 'available').join(',') === 'p1-b'
+      && bucketKeys(env, 'selected').join(',') === 'p1-a'
+      && env.els['#pointSelected'].innerHTML.includes('变量与数据类型')
+      && env.els['#pointAvailCount'].textContent === '1 个'
+      && env.els['#pointSelectedCount'].textContent === '1 个',
+      '点击左桶知识点移入右桶并按 chapter + points 组合筛选题库');
 
-    // 切章清除跨章知识点并刷新复选框列表
+    // 右桶点击移回左桶
+    clickPointItem(env, 'selected', 'p1-a');
+    await settle(env);
+    ok(api.st().points.length === 0
+      && !('points' in lastQuestionReq(env).query)
+      && bucketKeys(env, 'available').join(',') === 'p1-a,p1-b'
+      && bucketKeys(env, 'selected').length === 0,
+      '点击右桶知识点移回左桶并取消 points 筛选');
+    clickPointItem(env, 'available', 'p1-a');
+    await settle(env);
+
+    // 搜索：实时过滤左右两桶，不改变已选状态，清空恢复
+    setPointSearch(env, '流程');
+    ok(api.pointSearch() === '流程' && api.st().points.join(',') === 'p1-a'
+      && env.els['#pointSearchClear'].hidden === false
+      && bucketKeys(env, 'available').join(',') === 'p1-b'
+      && bucketKeys(env, 'selected').length === 0
+      && env.els['#pointAvailCount'].textContent === '1 个'
+      && env.els['#pointSelectedCount'].textContent === '0 个',
+      '搜索知识点名实时过滤两桶，已选状态保持不变');
+    setPointSearch(env, '变量');
+    ok(bucketKeys(env, 'available').length === 0 && bucketKeys(env, 'selected').join(',') === 'p1-a'
+      && env.els['#pointAvailable'].innerHTML.includes('没有匹配的可选知识点')
+      && env.els['#pointSelected'].innerHTML.includes('变量与数据类型')
+      && api.st().points.join(',') === 'p1-a',
+      '搜索只匹配已选知识点时右桶保留命中项、左桶显示空提示');
+    setPointSearch(env, 'python');
+    ok(bucketKeys(env, 'available').join(',') === 'p1-b' && bucketKeys(env, 'selected').join(',') === 'p1-a'
+      && api.st().points.join(',') === 'p1-a',
+      '搜索支持匹配章节名（大小写不敏感）并同时过滤两桶');
+    setPointSearch(env, '不存在的知识点');
+    ok(bucketKeys(env, 'available').length === 0 && bucketKeys(env, 'selected').length === 0
+      && api.st().points.join(',') === 'p1-a'
+      && env.els['#pointAvailable'].innerHTML.includes('没有匹配的可选知识点')
+      && env.els['#pointSelected'].innerHTML.includes('没有匹配的已选知识点'),
+      '搜索无匹配时两桶显示空提示且不改已选');
+    env.els['#pointSearchClear'].onclick();
+    ok(api.pointSearch() === '' && env.els['#pointSearch'].value === ''
+      && env.els['#pointSearchClear'].hidden === true
+      && bucketKeys(env, 'available').join(',') === 'p1-b'
+      && bucketKeys(env, 'selected').join(',') === 'p1-a'
+      && api.st().points.join(',') === 'p1-a',
+      '清空搜索恢复两桶完整列表并保留已选状态');
+    // 切章清空搜索词与跨章已选
+    setPointSearch(env, '流程');
     env.els['#chapter'].value = 'p2';
     env.els['#chapter'].onchange();
     await settle(env);
     ok(api.st().chapter === 'p2' && api.st().points.length === 0
+      && api.pointSearch() === '' && env.els['#pointSearch'].value === ''
+      && env.els['#pointSearchClear'].hidden === true
       && lastQuestionReq(env).query.chapter === 'p2' && !('points' in lastQuestionReq(env).query)
-      && pointBoxes(env).map(b => b.value).join(',') === 'p2-a',
-      '切章清除不属于新章节的已选知识点并刷新复选框');
-    togglePoint(env, 'p2-a', true);
+      && bucketKeys(env, 'available').join(',') === 'p2-a'
+      && bucketKeys(env, 'selected').length === 0,
+      '切章清空搜索词、清除跨章已选知识点并刷新两桶');
+    clickPointItem(env, 'available', 'p2-a');
     await settle(env);
     ok(api.st().points.join(',') === 'p2-a' && lastQuestionReq(env).query.points === 'p2-a',
-      '新章节下选择知识点按 chapter=p2&points=p2-a 请求');
+      '新章节下从选择桶选择知识点按 chapter=p2&points=p2-a 请求');
 
     // 清空章节后多选知识点：points 为 OR 语义
     env.els['#chapter'].value = '';
     env.els['#chapter'].onchange();
-    togglePoint(env, 'p1-a', true);
+    await settle(env);
+    clickPointItem(env, 'available', 'p1-a');
     await settle(env);
     const orPoints = ['p1-a', 'p2-a'];
-    ok(api.st().chapter === '' && api.st().points.join(',') === 'p1-a,p2-a'
+    ok(api.st().chapter === '' && api.st().points.slice().sort().join(',') === 'p1-a,p2-a'
       && !('chapter' in lastQuestionReq(env).query)
       && lastQuestionReq(env).query.points === 'p1-a,p2-a'
+      && bucketKeys(env, 'selected').join(',') === 'p1-a,p2-a'
       && api.bankState().total === expectedPointsCount('bigdata', orPoints)
       && api.pool().every(q => q.points.some(p => orPoints.includes(p))),
-      '知识点多选按 OR 条件请求 points=p1-a,p2-a');
+      '选择桶多选按 OR 条件请求 points=p1-a,p2-a');
 
     // 标签与题型/关键词组合
     api.setState({chapter: 'p1', points: ['p1-a'], types: ['single'], kw: '关键词1'});
@@ -2080,6 +2211,9 @@ function lastExamReq(env) {
       && comboReq.query.types === 'single' && comboReq.query.kw === '关键词1'
       && api.bankState().total === comboExpected,
       '标签筛选与题型/关键词条件同时交给后端');
+    ok(bucketKeys(env, 'selected').join(',') === 'p1-a'
+      && bucketKeys(env, 'available').join(',') === 'p1-b',
+      '状态恢复后选择桶同步显示已选/可选知识点');
 
     // 按章统计：attempts.total>0 才算已练，total=0 不计入
     api.setState({
@@ -2091,6 +2225,7 @@ function lastExamReq(env) {
       right: {1: 1},
     });
     api.render();
+    api.openStatsModal();
     const stats1 = api.chapterStats();
     const p1s1 = stats1.find(s => s.key === 'p1');
     const p2s1 = stats1.find(s => s.key === 'p2');
@@ -2099,12 +2234,18 @@ function lastExamReq(env) {
       && p2s1.practiced === 1 && p2s1.correct === 0 && p2s1.rate === 0
       && p3s1.practiced === 0 && p3s1.correct === 0 && p3s1.rate === null,
       '按章统计：正确数/已练数与百分比正确，attempts.total=0 不算已练');
-    ok(env.els['#chapterStats'].innerHTML.includes('data-chapter="p1"')
-      && env.els['#chapterStats'].innerHTML.includes('data-rate="100"')
-      && env.els['#chapterStats'].innerHTML.includes('100%')
-      && env.els['#chapterStats'].innerHTML.includes('data-rate="0"')
-      && env.els['#chapterStats'].innerHTML.includes('data-rate=""'),
-      '按章统计面板输出各章 data 属性与正确率文本');
+    const statsHtml1 = env.els['#statsBody'].innerHTML;
+    ok(statsHtml1.includes('data-chapter="p1"')
+      && statsHtml1.includes('data-rate="100"')
+      && statsHtml1.includes('100%')
+      && statsHtml1.includes('data-rate="0"')
+      && statsHtml1.includes('data-rate=""')
+      && statsHtml1.includes('<b>1</b>')
+      && statsHtml1.includes('data-chapter="p1" data-total="' + p1s1.total + '" data-practiced="1" data-correct="1"'),
+      '统计弹窗输出各章 data 属性、总览与正确率文本');
+    ok(/<div class="cs-top"><span class="cs-name">[^<]+<\/span><\/div><div class="cs-bottom"><span class="cs-num">共 \d+ 题 · 已练 1 · 做对 [01]<\/span><span class="cs-rate[^"]*">(100%|0%)<\/span><\/div>/.test(statsHtml1),
+      '已练习章节卡片保持两行结构（标题行 + 题量/正确率行）');
+    api.closeStatsModal();
 
     // 真实作答后统计即时更新
     api.setState({});
@@ -2117,6 +2258,11 @@ function lastExamReq(env) {
     ok(api.st().attempts[1] && api.st().attempts[1].total === 1 && api.st().right[1] === 1
       && p1live.practiced === 1 && p1live.correct === 1 && p1live.rate === 100,
       '真实作答后按章统计立即更新');
+    api.openStatsModal();
+    ok(env.els['#statsBody'].innerHTML.includes('data-practiced="1"')
+      && env.els['#statsBody'].innerHTML.includes('100%'),
+      '作答后打开统计弹窗显示最新本地进度');
+    api.closeStatsModal();
 
     // 备份导出/导入 chapter/points，旧备份缺省为空
     api.setState({chapter: 'p2', points: ['p2-a'], mode: 'quiz'});
@@ -2133,8 +2279,11 @@ function lastExamReq(env) {
     api.applyImportedState(imported.state);
     await settle(env);
     ok(api.st().chapter === 'p3' && api.st().points.join(',') === 'p3-a'
-      && env.els['#chapter'].value === 'p3' && pointBoxes(env).map(b => b.value).join(',') === 'p3-a',
-      '导入后同步章节/知识点筛选控件');
+      && env.els['#chapter'].value === 'p3'
+      && bucketKeys(env, 'available').length === 0
+      && bucketKeys(env, 'selected').join(',') === 'p3-a'
+      && env.els['#pointSelected'].innerHTML.includes('类与对象'),
+      '导入后同步章节/知识点选择桶');
     const legacy = api.parseRecordText(JSON.stringify({
       app: 'xxtquiz-record', version: 1, subjectKey: 'bigdata',
       state: {attempts: {1: {total: 1, wrong: 0, lastWrongAt: 0, lastPick: 'A'}}},
@@ -2150,6 +2299,16 @@ function lastExamReq(env) {
     ok(api.st().chapter === '' && api.st().points.length === 0
       && env.els['#tagFilter'].hidden === false,
       '导入目录中不存在的章节/知识点时自动清理');
+    const hiddenImport = api.parseRecordText(JSON.stringify({
+      app: 'xxtquiz-record', version: 1, subjectKey: 'bigdata',
+      state: {chapter: 'p7', points: ['p1-a', 'p1-empty', 'p7-a']},
+    }));
+    api.applyImportedState(hiddenImport.state);
+    await settle(env);
+    ok(api.st().chapter === '' && api.st().points.join(',') === 'p1-a'
+      && env.els['#chapter'].value === ''
+      && bucketKeys(env, 'selected').join(',') === 'p1-a',
+      '导入 0 题章节/空知识点时自动清理并保留有效知识点');
 
     // 模考 payload 携带标签筛选
     api.setState({chapter: 'p1', points: ['p1-a'], types: [], kw: ''});
@@ -2176,12 +2335,15 @@ function lastExamReq(env) {
     const engBox = env.els['#box'].innerHTML;
     ok(api.subjectKey() === 'english' && server.tagReqs().length === 2
       && server.tagReqs()[1].path === '/subjects/english/tags'
-      && env.els['#tagFilter'].hidden === true && env.els['#chapterStats'].hidden === true,
+      && env.els['#tagFilter'].hidden === true
+      && api.chapterStats().length === 0 && api.statsModalOpen() === false
+      && env.els['#statsModal'].hidden === true,
       '切科后英语 /tags 返回空目录并隐藏标签筛选与按章统计');
     hold.release();
     await settle(env);
     ok(api.subjectKey() === 'english' && api.tagState('bigdata').data === null
-      && env.els['#box'].innerHTML === engBox && env.els['#tagFilter'].hidden === true,
+      && env.els['#box'].innerHTML === engBox && env.els['#tagFilter'].hidden === true
+      && api.chapterStats().length === 0,
       '迟到的大数据 /tags 响应被丢弃，不污染当前英语页面');
   }
 
@@ -2194,10 +2356,83 @@ function lastExamReq(env) {
     await settle(env);
     const api = env.api;
     ok(server.tagReqs().length === 1 && api.tagState('bigdata').error
-      && env.els['#tagFilter'].hidden === true && env.els['#chapterStats'].hidden === true
+      && env.els['#tagFilter'].hidden === true
+      && api.effectiveTags() === null && api.chapterStats().length === 0
+      && env.els['#statsModal'].hidden === true
       && api.bankState().items.length === 30 && api.bankState().total === 100
       && env.els['#box'].innerHTML.includes('data-id="1"'),
       '标签请求失败时静默降级：隐藏标签控件，题库与答题照常');
+    api.openStatsModal();
+    ok(api.statsModalOpen()
+      && env.els['#statsBody'].innerHTML.includes('暂无考纲标签统计')
+      && env.els['#statsBody'].innerHTML.includes('<b>100</b>')
+      && !env.els['#statsBody'].innerHTML.includes('chapter-stats-grid'),
+      '标签失败时统计弹窗仍可显示总体进度与降级提示');
+    api.closeStatsModal();
+  }
+
+  section('15. 桌面端设置浮层锚定、章节卡片两行布局与移动端入口');
+  {
+    ok(/\.save-wrap\{[^}]*position:relative/.test(SPA_TEMPLATE_HTML),
+      '桌面端 .save-wrap 设为相对定位，作为设置菜单的锚点');
+    ok(/\.pc-settings-menu\{position:absolute;right:0;top:calc\(100% \+ 6px\)/.test(SPA_TEMPLATE_HTML)
+      && /#cloudFold\.pc-open\{[^}]*position:fixed/.test(SPA_TEMPLATE_HTML)
+      && !/#cloudFold\.pc-open\{[^}]*position:absolute/.test(SPA_TEMPLATE_HTML),
+      '设置菜单相对 .save-wrap 绝对定位，云同步浮层改为 fixed 由 JS 锚定');
+    ok(/\.chapter-stat \.cs-top\{[^}]*display:flex/.test(SPA_TEMPLATE_HTML)
+      && /\.chapter-stat \.cs-bottom\{[^}]*display:flex/.test(SPA_TEMPLATE_HTML)
+      && /\.chapter-stat\{[^}]*flex-direction:column/.test(SPA_TEMPLATE_HTML),
+      '章节正确率卡片纵向排列：标题独占第一行，题量与正确率在第二行');
+    ok(/@media\(max-width:760px\)\{[\s\S]*\.point-buckets\{grid-template-columns:minmax\(0,1fr\) minmax\(0,1fr\)/.test(SPA_TEMPLATE_HTML)
+      && /@media\(max-width:760px\)\{[\s\S]*\.point-list\{max-height:176px/.test(SPA_TEMPLATE_HTML),
+      '移动端保持左右两个选择桶并排且各自内部滚动');
+
+    const server = createServer();
+    const env = createSpaEnv({server, search: '?subject=bigdata', window: {innerWidth: 1280}});
+    await settle(env);
+    const api = env.api;
+    const btn = env.els['#pcSettingsBtn'];
+    btn.getBoundingClientRect = () => ({top: 30, bottom: 52, left: 1238, right: 1266, width: 28, height: 22});
+    api.openPcCloud();
+    const fold = env.els['#cloudFold'];
+    ok(api.pcCloudOpen() && fold.classList.contains('pc-open')
+      && fold.style.top === '58px' && fold.style.right === '14px'
+      && env.els['#pcCloudEntry'].getAttribute('aria-expanded') === 'true',
+      'PC 云同步浮层打开时按齿轮按钮 rect 锚定到正下方（top=bottom+6、right=视口右距）');
+    env.window.innerWidth = 1024;
+    btn.getBoundingClientRect = () => ({top: 20, bottom: 44, left: 960, right: 990, width: 30, height: 24});
+    env.fireWindow('resize', {});
+    ok(fold.style.top === '50px' && fold.style.right === '34px',
+      '窗口 resize 后重新计算云同步浮层锚点');
+    env.fireWindow('scroll', {});
+    ok(fold.style.top === '50px' && fold.style.right === '34px',
+      '页面 scroll 时保持浮层紧贴齿轮按钮下方');
+    api.openPcSettings();
+    ok(api.pcSettingsOpen() && !api.pcCloudOpen()
+      && env.els['#pcSettingsMenu'].hidden === false
+      && btn.getAttribute('aria-expanded') === 'true',
+      '打开设置菜单时关闭云同步浮层并更新 aria-expanded');
+    api.closePcSettings();
+  }
+  {
+    const server = createServer();
+    const env = createSpaEnv({server, search: '?subject=bigdata',
+      window: {matchMedia: q => ({matches: /max-width:\s*760px/.test(String(q))})}});
+    await settle(env);
+    const api = env.api;
+    api.openPanel();
+    ok(api.panelIsOpen() && env.els['#settingsPanel'].classList.contains('open'),
+      '移动端打开设置抽屉');
+    const target = {tagName: 'BUTTON', dataset: {st: 'open'},
+      closest: sel => sel === '#settingsPanel' ? {} : (sel === '[data-st]' ? {dataset: {st: 'open'}} : null)};
+    env.fire('click', {target});
+    ok(!api.panelIsOpen() && api.statsModalOpen() && env.els['#statsModal'].hidden === false
+      && env.els['#statsBody'].innerHTML.includes('按章节正确率')
+      && env.els['#statsBody'].innerHTML.includes('data-chapter="p1"'),
+      '移动端设置抽屉里的统计入口关闭抽屉并打开统计弹窗');
+    env.fire('keydown', keyTarget('Escape'));
+    ok(!api.statsModalOpen() && env.els['#statsModal'].hidden === true,
+      '移动端统计弹窗可通过 Esc 关闭');
   }
 
   if (fails) {

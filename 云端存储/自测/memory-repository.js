@@ -34,6 +34,13 @@ function matchesQuestion(row, subjectKey, opts) {
     const pts = Array.isArray(row.points) ? row.points : [];
     if (!opts.points.some(p => pts.includes(p))) return false;
   }
+  if (opts.tagScope) {
+    const scope = opts.tagScope;
+    if (!scope.chapters.includes(row.chapter || '')) return false;
+    const pts = Array.isArray(row.points) ? row.points : [];
+    if (!pts.length) return false;
+    if (!pts.every(p => scope.points.includes(p))) return false;
+  }
   return true;
 }
 

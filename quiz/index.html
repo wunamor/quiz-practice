@@ -22,7 +22,7 @@ h1{font-size:16px;margin:0}
 .search-wrap input{width:100%;background:var(--card);color:var(--fg);border:1px solid var(--bd);border-radius:20px;padding:8px 34px 8px 14px;font-size:14px;outline:none}
 .search-wrap input:focus{border-color:var(--ac);box-shadow:0 0 0 2px rgba(76,154,255,.18)}
 #kwClear{position:absolute;right:8px;top:50%;transform:translateY(-50%);padding:0 8px;border-radius:50%;font-size:15px;line-height:22px}
-.save-wrap{display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;text-align:right}
+.save-wrap{position:relative;display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;text-align:right}
 .save-wrap button{padding:4px 9px;font-size:12px;white-space:nowrap}
 .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .controls{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px;padding-top:8px;border-top:1px solid var(--bd)}
@@ -50,21 +50,40 @@ main{max-width:980px;margin:0 auto;padding:14px}
 .tag.ok{background:#12301f;color:#7ef0a8}
 .tag.chapter{background:#1d2c44;color:#8fc0ff}
 .tag.point{background:#222a36;color:#c7d3e3}
-/* 考纲标签筛选：章节单选 + 知识点多选，跟在题型/右侧筛选控件之后独占一行。 */
-.tag-filter{display:flex;flex-wrap:wrap;gap:6px;align-items:center;width:100%;margin-top:4px}
-.chapter-select-wrap{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--mut);white-space:nowrap}
+/* 考纲标签筛选：章节单选 + 搜索 + 左右两个知识点选择桶，跟在题型/右侧筛选控件之后独占一行。 */
+.tag-filter{display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start;width:100%;margin-top:4px}
+.chapter-select-wrap{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--mut);white-space:nowrap;flex:0 0 auto}
 .chapter-select-wrap select{max-width:220px}
-.tag-filter .points{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-/* 按章节正确率面板：数据来自本地 attempts/right 与后端标签映射。 */
-.chapter-stats{margin:0 0 12px}
-.chapter-stats-card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:10px 12px}
-.chapter-stats-head{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline;margin-bottom:8px;font-size:13px}
-.chapter-stats-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:6px}
-.chapter-stat{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;border:1px solid var(--bd);border-radius:8px;padding:6px 8px;font-size:12px;background:#111820}
+.point-picker{flex:1 1 520px;min-width:0;display:flex;flex-direction:column;gap:6px}
+.point-search-wrap{position:relative;display:flex;align-items:center}
+.point-search-wrap input{width:100%;background:var(--card);color:var(--fg);border:1px solid var(--bd);border-radius:8px;padding:5px 30px 5px 9px;font-size:12px;outline:none}
+.point-search-wrap input:focus{border-color:var(--ac);box-shadow:0 0 0 2px rgba(76,154,255,.18)}
+#pointSearchClear{position:absolute;right:4px;top:50%;transform:translateY(-50%);padding:0 6px;border:0;background:none;color:var(--mut);font-size:15px;line-height:20px}
+.point-buckets{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px}
+.point-bucket{display:flex;flex-direction:column;min-width:0;border:1px solid var(--bd);border-radius:9px;background:#111820;overflow:hidden}
+.point-bucket.selected{border-color:#2d4a73;background:#121a26}
+.point-bucket-head{display:flex;align-items:baseline;justify-content:space-between;gap:6px;padding:5px 8px;border-bottom:1px solid var(--bd);font-size:12px}
+.point-list{display:flex;flex-direction:column;gap:4px;padding:6px;max-height:138px;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.point-item{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 6px;width:100%;text-align:left;padding:5px 8px;border-radius:7px;font-size:12px;line-height:1.4;white-space:normal}
+.point-item .pi-name{font-weight:600}
+.point-item .pi-ch{color:var(--mut);font-size:11px}
+.point-item .pi-op{margin-left:auto;color:var(--ac);font-size:11px}
+.point-bucket.selected .point-item .pi-op{color:var(--mut)}
+.point-empty{display:block;padding:10px 4px;text-align:center;font-size:12px}
+/* 统计弹窗：总览 + 按章节正确率卡片（标题独占一行，题量/正确率在第二行）。 */
+.stats-modal{width:min(680px,100%);max-height:86vh;max-height:86dvh;overflow:auto}
+.stats-overview{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:6px;margin:8px 0 12px}
+.stats-ov{display:flex;flex-direction:column;gap:2px;border:1px solid var(--bd);border-radius:8px;padding:7px 9px;background:#111820}
+.stats-ov b{font-size:15px;color:var(--fg)}
+.chapter-stats-head{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline;margin:10px 0 8px;font-size:13px}
+.chapter-stats-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:6px}
+.chapter-stat{display:flex;flex-direction:column;gap:3px;border:1px solid var(--bd);border-radius:8px;padding:7px 9px;font-size:12px;background:#111820}
 .chapter-stat.active{border-color:var(--ac)}
-.chapter-stat .cs-name{font-weight:600;color:var(--fg)}
-.chapter-stat .cs-num{color:var(--mut)}
-.chapter-stat .cs-rate{margin-left:auto;color:#7ef0a8}
+.chapter-stat .cs-top{display:flex;min-width:0}
+.chapter-stat .cs-name{font-weight:600;color:var(--fg);word-break:break-word}
+.chapter-stat .cs-bottom{display:flex;align-items:baseline;gap:8px;min-width:0}
+.chapter-stat .cs-num{color:var(--mut);flex:1 1 auto;min-width:0}
+.chapter-stat .cs-rate{margin-left:auto;flex:0 0 auto;color:#7ef0a8}
 .chapter-stat .cs-rate.none{color:var(--mut)}
 .stem{font-size:16px;margin:8px 0 14px;white-space:pre-wrap;word-break:break-word}
 .opt{display:flex;gap:10px;padding:9px 12px;border:1px solid var(--bd);border-radius:9px;margin:7px 0;cursor:pointer;transition:.12s}
@@ -212,9 +231,9 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
   .pc-settings-menu button{text-align:left;padding:7px 10px;border-radius:7px;font-size:13px;white-space:nowrap}
   .pc-settings-menu button:hover{border-color:var(--ac)}
   .pc-settings-note{padding:6px 10px;font-size:12px;color:var(--mut);white-space:nowrap}
-  /* 桌面端“云同步”由设置弹层打开，复用原 #cloudFold 作为右上角浮层。 */
+  /* 桌面端“云同步”由设置弹层打开，复用原 #cloudFold 作为右上角浮层；坐标由 JS 锚定到齿轮按钮正下方。 */
   #cloudFold:not(.pc-open){display:none}
-  #cloudFold.pc-open{display:block;position:absolute;right:0;top:calc(100% + 6px);z-index:30;width:min(400px,calc(100vw - 36px));max-height:calc(100vh - 120px);overflow:auto;margin:0;box-shadow:0 14px 36px rgba(0,0,0,.5)}
+  #cloudFold.pc-open{display:block;position:fixed;z-index:30;width:min(400px,calc(100vw - 36px));max-height:calc(100vh - 120px);overflow:auto;margin:0;box-shadow:0 14px 36px rgba(0,0,0,.5)}
 }
 @media(max-width:760px){
   .ui-settings-btn{display:none!important}
@@ -248,7 +267,15 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
   .tag-filter{flex-direction:column;align-items:stretch;margin-top:0}
   .chapter-select-wrap{flex-direction:column;align-items:stretch;gap:4px}
   .chapter-select-wrap select{max-width:none;width:100%;min-height:44px;font-size:16px}
-  .tag-filter .points{gap:8px}
+  .point-picker{flex:1 1 auto;width:100%}
+  .point-search-wrap input{min-height:42px;font-size:16px;padding:7px 38px 7px 10px}
+  #pointSearchClear{min-height:42px;font-size:20px;padding:0 10px}
+  /* 手机端保持左右两桶并排：左可选、右已选，各自内部纵向滚动。 */
+  .point-buckets{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+  .point-list{max-height:176px;gap:6px}
+  .point-item{min-height:40px;padding:7px 8px;font-size:13px}
+  .point-bucket-head{font-size:13px;padding:6px 8px}
+  .stats-modal{width:100%}
   .chapter-stats-grid{grid-template-columns:1fr}
   .shuffle-wrap{display:flex;flex-direction:column;gap:4px;min-width:0}
   /* 无字占位标签：只撑出与左侧“顺序”等标签相同的一行高度，让按钮与下拉框底部对齐。 */
@@ -308,7 +335,7 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
         <input id="kw" type="search" autocomplete="off" placeholder="搜索题干…" aria-label="搜索题干">
         <button id="kwClear" type="button" title="清空搜索" hidden>×</button>
       </div>
-      <div class="save-wrap"><span id="saveState" class="stat" data-ui="saveState"></span><button type="button" id="recordBtn" data-rec="open" data-ui="record">记录备份</button><button type="button" id="pcSettingsBtn" class="pc-settings-btn" data-pc="toggle" aria-controls="pcSettingsMenu" aria-expanded="false" aria-label="打开设置" title="设置"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button><div id="pcSettingsMenu" class="pc-settings-menu" role="menu" aria-label="设置" hidden><button type="button" role="menuitem" id="pcUiEntry" data-u="open">界面显示</button><button type="button" role="menuitem" id="pcCloudEntry" data-pc="cloud" aria-controls="cloudFold" aria-expanded="false" hidden>云同步（可选）</button><span id="pcCloudUnavailable" class="pc-settings-note">云同步暂不可用</span></div></div>
+      <div class="save-wrap"><span id="saveState" class="stat" data-ui="saveState"></span><button type="button" id="recordBtn" data-rec="open" data-ui="record">记录备份</button><button type="button" id="statsBtn" data-st="open">统计</button><button type="button" id="pcSettingsBtn" class="pc-settings-btn" data-pc="toggle" aria-controls="pcSettingsMenu" aria-expanded="false" aria-label="打开设置" title="设置"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button><div id="pcSettingsMenu" class="pc-settings-menu" role="menu" aria-label="设置" hidden><button type="button" role="menuitem" id="pcUiEntry" data-u="open">界面显示</button><button type="button" role="menuitem" id="pcCloudEntry" data-pc="cloud" aria-controls="cloudFold" aria-expanded="false" hidden>云同步（可选）</button><span id="pcCloudUnavailable" class="pc-settings-note">云同步暂不可用</span></div></div>
       <details id="filterFold" class="filter-fold" open>
         <summary id="foldSummary">筛选与设置</summary>
         <div class="controls">
@@ -353,7 +380,22 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
             <label class="chapter-select-wrap" title="按章节筛选（单选）">章节
               <select id="chapter" aria-label="章节筛选"></select>
             </label>
-            <div id="points" class="points" role="group" aria-label="知识点（可多选，不选=全部）"></div>
+            <div class="point-picker">
+              <div class="point-search-wrap">
+                <input id="pointSearch" type="search" autocomplete="off" placeholder="搜索知识点或章节…" aria-label="搜索知识点或章节">
+                <button type="button" id="pointSearchClear" title="清空知识点搜索" aria-label="清空知识点搜索" hidden>×</button>
+              </div>
+              <div class="point-buckets">
+                <div class="point-bucket">
+                  <div class="point-bucket-head"><b>可选知识点</b><span id="pointAvailCount" class="stat"></span></div>
+                  <div id="pointAvailable" class="point-list" role="listbox" aria-label="可选知识点，点击加入已选"></div>
+                </div>
+                <div class="point-bucket selected">
+                  <div class="point-bucket-head"><b>已选知识点</b><span id="pointSelectedCount" class="stat"></span></div>
+                  <div id="pointSelected" class="point-list" role="listbox" aria-label="已选知识点，点击移回可选"></div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </details>
@@ -444,7 +486,6 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
 <div id="panelMask" class="panel-mask" hidden></div>
 <main>
   <div id="context" class="context"></div>
-  <div id="chapterStats" class="chapter-stats" hidden></div>
   <div id="box"></div>
 </main>
 <div id="modeModal" class="modal-mask" role="dialog" aria-modal="true" aria-labelledby="modeModalTitle" hidden>
@@ -499,6 +540,15 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
     <div class="modal-bar">
       <button type="button" class="primary" data-h="close">知道了</button>
     </div>
+  </div>
+</div>
+<div id="statsModal" class="modal-mask" role="dialog" aria-modal="true" aria-labelledby="statsTitle" hidden>
+  <div class="modal stats-modal">
+    <div class="modal-head">
+      <h2 id="statsTitle">学习统计</h2>
+      <button type="button" id="statsClose" data-st="close" title="关闭" aria-label="关闭学习统计">×</button>
+    </div>
+    <div id="statsBody"></div>
   </div>
 </div>
 <div id="recordModal" class="modal-mask" role="dialog" aria-modal="true" aria-labelledby="recordTitle" hidden>
@@ -1820,8 +1870,8 @@ function renderUiModules() {
   });
 }
 function openUiModal() {
-  const mm = $('#modeModal'), hm = $('#helpModal'), rm = $('#recordModal'), cm = $('#cloudConflictModal');
-  if ((mm && !mm.hidden) || (hm && !hm.hidden) || (rm && !rm.hidden) || (cm && !cm.hidden)) return;
+  const mm = $('#modeModal'), hm = $('#helpModal'), rm = $('#recordModal'), cm = $('#cloudConflictModal'), sm = $('#statsModal');
+  if ((mm && !mm.hidden) || (hm && !hm.hidden) || (rm && !rm.hidden) || (cm && !cm.hidden) || (sm && !sm.hidden)) return;
   closePcSettings();
   closePcCloud();
   renderUiModules();
@@ -1891,6 +1941,7 @@ function displayToCanonical(q, display){
 let active = null;
 let st = normalizeState({});
 let kw = '';
+let pointSearch = '';
 let heldId = 0;
 const runtimes = new Map();
 
@@ -1922,6 +1973,44 @@ function normalizeTagCatalog(raw) {
     version: Number(raw && raw.version) || 0,
   };
 }
+// 判断题目的章节/知识点是否完整且都在考纲目录内，保证前后端对“有效题目”的口径一致。
+function isQuestionInTagCatalog(q, chapterKeys, pointChapter) {
+  if (!q || typeof q.chapter !== 'string' || !chapterKeys.has(q.chapter)) return false;
+  const pts = Array.isArray(q.points) ? q.points : [];
+  if (!pts.length) return false;
+  return pts.every(k => pointChapter.get(k) === q.chapter);
+}
+// 从标签目录派生有题且在考纲内的章节/知识点（隐藏 0 题与目录外项），并过滤无效题目映射。
+function effectiveTagCatalog(data) {
+  if (!data) return null;
+  const questions = (data.questions && typeof data.questions === 'object' && !Array.isArray(data.questions))
+    ? data.questions : {};
+  const declaredChapters = Array.isArray(data.chapters) ? data.chapters : [];
+  const declaredPoints = Array.isArray(data.points) ? data.points : [];
+  const chapterKeys = new Set(declaredChapters.map(c => c && c.key).filter(Boolean));
+  const pointChapter = new Map();
+  declaredPoints.forEach(p => { if (p && p.key) pointChapter.set(p.key, p.chapter); });
+  const chapterCounts = new Map();
+  const pointCounts = new Map();
+  const validQuestions = {};
+  Object.keys(questions).forEach(id => {
+    const q = questions[id];
+    if (!isQuestionInTagCatalog(q, chapterKeys, pointChapter)) return;
+    validQuestions[id] = q;
+    chapterCounts.set(q.chapter, (chapterCounts.get(q.chapter) || 0) + 1);
+    q.points.forEach(k => pointCounts.set(k, (pointCounts.get(k) || 0) + 1));
+  });
+  const chapters = declaredChapters.filter(c => c && c.key && (chapterCounts.get(c.key) || 0) > 0);
+  const visibleChapters = new Set(chapters.map(c => c.key));
+  const points = declaredPoints.filter(p => p && p.key && visibleChapters.has(p.chapter)
+    && (pointCounts.get(p.key) || 0) > 0);
+  return {chapters, points, questions: validQuestions, chapterCounts, pointCounts};
+}
+// 当前科目派生后的有效标签目录；未加载标签数据时返回 null。
+function activeEffectiveTags() {
+  const data = activeTagData();
+  return data ? effectiveTagCatalog(data) : null;
+}
 // 取消某科目尚未完成的标签请求（切科时调用），并让迟到响应因 reqId 不匹配被丢弃。
 function cancelTagLoad(subject) {
   if (!subject) return;
@@ -1935,15 +2024,17 @@ function cancelTagLoad(subject) {
   ts.loading = false;
   ts.promise = null;
 }
-// 清理状态里不属于当前考纲目录的章节/知识点筛选，返回是否发生变化。
+// 清理状态里不属于当前有效考纲目录（隐藏 0 题项）的章节/知识点筛选，返回是否发生变化。
 function sanitizeSubjectTagState(rt) {
   if (!rt) return false;
   const ts = tagRuntime.get(rt.key);
   const data = ts && ts.data;
   if (!data) return false;
+  const eff = effectiveTagCatalog(data);
+  if (!eff) return false;
   const s = rt.st || normalizeState({});
-  const chapterKeys = new Set((data.chapters || []).map(c => c.key));
-  const pointChapter = new Map((data.points || []).map(p => [p.key, p.chapter]));
+  const chapterKeys = new Set(eff.chapters.map(c => c.key));
+  const pointChapter = new Map(eff.points.map(p => [p.key, p.chapter]));
   let changed = false;
   if (s.chapter && !chapterKeys.has(s.chapter)) { s.chapter = ''; changed = true; }
   const nextPoints = [];
@@ -2003,28 +2094,90 @@ function startTagLoad(rt) {
   return p;
 }
 
-// 渲染考纲标签筛选控件：无标签目录时隐藏；章节单选、知识点复选（选了章节只显示该章知识点）。
+// 清空知识点搜索词并同步输入框与清空按钮（切章/切科时调用）。
+function resetPointSearch() {
+  pointSearch = '';
+  const input = $('#pointSearch');
+  if (input) input.value = '';
+  const clear = $('#pointSearchClear');
+  if (clear) clear.hidden = true;
+}
+// 点击选择桶条目：加入/移出已选知识点，刷新桶与题库筛选。
+function setPointSelected(key, add) {
+  const eff = activeEffectiveTags();
+  if (!eff) return;
+  const point = eff.points.find(p => p.key === key);
+  if (!point || (st.chapter && point.chapter !== st.chapter)) return;
+  const cur = Array.isArray(st.points) ? st.points.slice() : [];
+  const next = add ? (cur.includes(key) ? cur : cur.concat([key])) : cur.filter(k => k !== key);
+  if (next.join(',') === cur.join(',')) return;
+  st.points = next;
+  renderPointBuckets();
+  resetView();
+  save();
+  render();
+}
+// 按当前章节/搜索词过滤左右两个知识点选择桶：左可选、右已选，搜索不改变已选状态。
+function renderPointBuckets() {
+  const eff = activeEffectiveTags();
+  const availEl = $('#pointAvailable'), selEl = $('#pointSelected');
+  if (!eff || !availEl || !selEl) return;
+  const chByKey = new Map(eff.chapters.map(c => [c.key, c.name || c.key]));
+  const needle = pointSearch.trim().toLowerCase();
+  const selected = new Set(Array.isArray(st.points) ? st.points : []);
+  const candidates = eff.points.filter(p => !st.chapter || p.chapter === st.chapter);
+  const matched = candidates.filter(p => {
+    if (!needle) return true;
+    const name = String(p.name || p.key).toLowerCase();
+    const chName = String(chByKey.get(p.chapter) || p.chapter || '').toLowerCase();
+    return name.includes(needle) || chName.includes(needle);
+  });
+  const available = matched.filter(p => !selected.has(p.key));
+  const selectedShown = matched.filter(p => selected.has(p.key));
+  const itemHtml = (p, action) => {
+    const op = action === 'add' ? '＋' : '－';
+    const title = action === 'add' ? '点击加入已选知识点' : '点击移回可选知识点';
+    return `<button type="button" class="point-item" data-point-key="${esc(p.key)}" data-point-action="${action}" title="${title}">`
+      + `<span class="pi-name">${esc(p.name || p.key)}</span><span class="pi-ch">${esc(chByKey.get(p.chapter) || p.chapter || '')}</span>`
+      + `<span class="pi-op" aria-hidden="true">${op}</span></button>`;
+  };
+  availEl.innerHTML = available.length ? available.map(p => itemHtml(p, 'add')).join('')
+    : `<span class="stat point-empty">${needle ? '没有匹配的可选知识点' : '可选知识点已全部选入'}</span>`;
+  selEl.innerHTML = selectedShown.length ? selectedShown.map(p => itemHtml(p, 'remove')).join('')
+    : `<span class="stat point-empty">${needle ? '没有匹配的已选知识点' : '点击左侧知识点加入已选'}</span>`;
+  const bind = (el, add) => {
+    if (!el.querySelectorAll) return;
+    Array.from(el.querySelectorAll('button[data-point-key]')).forEach(btn => {
+      btn.onclick = () => setPointSelected(btn.dataset.pointKey, add);
+    });
+  };
+  bind(availEl, true);
+  bind(selEl, false);
+  if ($('#pointAvailCount')) $('#pointAvailCount').textContent = available.length + ' 个';
+  if ($('#pointSelectedCount')) $('#pointSelectedCount').textContent = selectedShown.length + ' 个';
+}
+// 渲染考纲标签筛选控件：无有效考纲题目时隐藏；章节单选 + 搜索 + 左右知识点选择桶。
 function renderTagControls(){
   const wrap = $('#tagFilter');
   if (!wrap) return;
-  const data = activeTagData();
-  const chapters = data && Array.isArray(data.chapters) ? data.chapters : [];
-  if (!active || !data || !chapters.length) {
+  const eff = activeEffectiveTags();
+  if (!active || !eff || !eff.chapters.length) {
     wrap.hidden = true;
     return;
   }
   wrap.hidden = false;
   const sel = $('#chapter');
   if (sel) {
-    const cur = st.chapter && chapters.some(c => c.key === st.chapter) ? st.chapter : '';
-    sel.innerHTML = '<option value="">全部章节</option>' + chapters.map(c =>
+    const cur = st.chapter && eff.chapters.some(c => c.key === st.chapter) ? st.chapter : '';
+    sel.innerHTML = '<option value="">全部章节</option>' + eff.chapters.map(c =>
       `<option value="${esc(c.key)}">${esc(c.name || c.key)}</option>`).join('');
     sel.value = cur;
     sel.onchange = () => {
       st.chapter = sel.value || '';
-      // 切章后清除不属于新章节的已选知识点，并刷新知识点复选框列表。
+      // 切章清空搜索词并清除不属于新章节的已选知识点。
+      resetPointSearch();
       if (st.chapter) {
-        const pointChapter = new Map((activeTagData() && activeTagData().points || []).map(p => [p.key, p.chapter]));
+        const pointChapter = new Map(eff.points.map(p => [p.key, p.chapter]));
         st.points = (st.points || []).filter(k => pointChapter.get(k) === st.chapter);
       }
       renderTagControls();
@@ -2033,42 +2186,39 @@ function renderTagControls(){
       render();
     };
   }
-  const pointsEl = $('#points');
-  if (pointsEl) {
-    const allPoints = data.points || [];
-    const shown = st.chapter ? allPoints.filter(p => p.chapter === st.chapter) : allPoints;
-    const selected = new Set(st.points || []);
-    pointsEl.innerHTML = shown.length
-      ? shown.map(p => `<label class="chk"><input type="checkbox" class="point-cb" value="${esc(p.key)}" ${selected.has(p.key) ? 'checked' : ''}><span>${esc(p.name || p.key)}</span></label>`).join('')
-      : '<span class="stat">当前章节暂无知识点</span>';
-    pointsEl.querySelectorAll('input[type=checkbox]').forEach(cb => {
-      cb.onchange = () => {
-        const boxes = Array.from(pointsEl.querySelectorAll('input[type=checkbox]'));
-        st.points = boxes.filter(x => x.checked).map(x => x.value);
-        resetView();
-        save();
-        render();
-      };
-    });
+  const search = $('#pointSearch');
+  if (search) {
+    search.value = pointSearch;
+    search.oninput = () => {
+      pointSearch = search.value.trim();
+      if ($('#pointSearchClear')) $('#pointSearchClear').hidden = !pointSearch;
+      renderPointBuckets();
+    };
   }
+  const clear = $('#pointSearchClear');
+  if (clear) {
+    clear.hidden = !pointSearch;
+    clear.onclick = () => {
+      resetPointSearch();
+      renderPointBuckets();
+      if ($('#pointSearch')) $('#pointSearch').focus();
+    };
+  }
+  renderPointBuckets();
 }
 
-// 按章节统计当前科目：仅 attempts[id].total > 0 算已练，做对题数取 right 标记，无练习正确率为 null。
+// 按章节统计当前科目：只统计考纲内有效题目；attempts[id].total>0 算已练，right 标记算做对。
 function computeChapterStats(){
-  const data = activeTagData();
-  if (!data) return [];
+  const eff = activeEffectiveTags();
+  if (!eff) return [];
   const attempts = (st && st.attempts) || {};
   const right = (st && st.right) || {};
-  const questions = (data.questions && typeof data.questions === 'object') ? data.questions : {};
   const counts = new Map();
-  const bucket = key => {
-    if (!counts.has(key)) counts.set(key, {total: 0, practiced: 0, correct: 0});
-    return counts.get(key);
-  };
-  Object.keys(questions).forEach(id => {
-    const q = questions[id];
-    if (!q || typeof q.chapter !== 'string' || !q.chapter) return;
-    const c = bucket(q.chapter);
+  eff.chapters.forEach(ch => counts.set(ch.key, {total: 0, practiced: 0, correct: 0}));
+  Object.keys(eff.questions).forEach(id => {
+    const q = eff.questions[id];
+    const c = counts.get(q.chapter);
+    if (!c) return;
     c.total += 1;
     const a = attempts[id];
     if (a && +a.total > 0) {
@@ -2076,7 +2226,7 @@ function computeChapterStats(){
       if (right[id]) c.correct += 1;
     }
   });
-  return (data.chapters || []).map(ch => {
+  return eff.chapters.map(ch => {
     const c = counts.get(ch.key) || {total: 0, practiced: 0, correct: 0};
     return {
       key: ch.key, name: ch.name || ch.key, total: c.total, practiced: c.practiced, correct: c.correct,
@@ -2085,27 +2235,81 @@ function computeChapterStats(){
   });
 }
 
-// 渲染按章节正确率面板；无标签目录时隐藏。
-function renderChapterStats(){
-  const el = $('#chapterStats');
-  if (!el) return;
-  const stats = computeChapterStats();
-  if (!stats.length) {
-    el.hidden = true;
-    el.innerHTML = '';
-    return;
+// 汇总统计弹窗总览：有考纲章节时按章节合计，无标签时退回题库总数与本地作答。
+function computeStatsOverview(chapterStats){
+  const eff = activeEffectiveTags();
+  const attempts = (st && st.attempts) || {};
+  const right = (st && st.right) || {};
+  let total = 0, practiced = 0, correct = 0;
+  if (chapterStats && chapterStats.length) {
+    chapterStats.forEach(s => { total += s.total; practiced += s.practiced; correct += s.correct; });
+  } else {
+    total = Math.max(Number(bank.total) || 0, Number(active && active.subject && active.subject.questionCount) || 0);
+    const validIds = eff ? new Set(Object.keys(eff.questions)) : null;
+    Object.keys(attempts).forEach(id => {
+      const a = attempts[id];
+      if (!(a && +a.total > 0)) return;
+      if (validIds && validIds.size && !validIds.has(id)) return;
+      practiced += 1;
+      if (right[id]) correct += 1;
+    });
   }
-  const cards = stats.map(s => {
-    const rateLabel = s.rate === null ? '—' : s.rate + '%';
-    return `<div class="chapter-stat${st.chapter === s.key ? ' active' : ''}" data-chapter="${esc(s.key)}" data-total="${s.total}" data-practiced="${s.practiced}" data-correct="${s.correct}" data-rate="${s.rate === null ? '' : s.rate}">`
-      + `<span class="cs-name">${esc(s.name)}</span>`
-      + `<span class="cs-num">共 ${s.total} 题 · 已练 ${s.practiced} · 做对 ${s.correct}</span>`
-      + `<span class="cs-rate${s.rate === null ? ' none' : ''}">${rateLabel}</span></div>`;
-  }).join('');
-  el.innerHTML = `<div class="chapter-stats-card"><div class="chapter-stats-head"><b>按章节正确率</b>`
-    + `<span class="stat">做对题数 ÷ 已练题数（仅统计已作答题目）</span></div>`
-    + `<div class="chapter-stats-grid">${cards}</div></div>`;
-  el.hidden = false;
+  return {
+    total, practiced, correct,
+    rate: practiced > 0 ? Math.round(correct / practiced * 100) : null,
+    wrong: Object.keys((st && st.wrong) || {}).length,
+  };
+}
+// 生成统计弹窗内容：总览 + 按章节正确率（卡片统一两行，标题独占第一行）。
+function renderStatsModal(){
+  const body = $('#statsBody');
+  if (!body) return;
+  const stats = computeChapterStats();
+  const ov = computeStatsOverview(stats);
+  const ovCards = [
+    ['总题数', String(ov.total)],
+    ['已练', String(ov.practiced)],
+    ['做对', String(ov.correct)],
+    ['正确率', ov.rate === null ? '—' : ov.rate + '%'],
+    ['错题集', String(ov.wrong)],
+  ].map(([label, value]) => `<div class="stats-ov"><span class="stat">${label}</span><b>${value}</b></div>`).join('');
+  let html = `<div class="stats-overview">${ovCards}</div>`;
+  if (stats.length) {
+    const cards = stats.map(s => {
+      const rateLabel = s.rate === null ? '—' : s.rate + '%';
+      return `<div class="chapter-stat${st.chapter === s.key ? ' active' : ''}" data-chapter="${esc(s.key)}" data-total="${s.total}" data-practiced="${s.practiced}" data-correct="${s.correct}" data-rate="${s.rate === null ? '' : s.rate}">`
+        + `<div class="cs-top"><span class="cs-name">${esc(s.name)}</span></div>`
+        + `<div class="cs-bottom"><span class="cs-num">共 ${s.total} 题 · 已练 ${s.practiced} · 做对 ${s.correct}</span>`
+        + `<span class="cs-rate${s.rate === null ? ' none' : ''}">${rateLabel}</span></div></div>`;
+    }).join('');
+    html += `<div class="chapter-stats-head"><b>按章节正确率</b><span class="stat">做对题数 ÷ 已练题数（仅统计已作答题目）</span></div>`
+      + `<div class="chapter-stats-grid">${cards}</div>`;
+  } else {
+    html += `<p class="help-note">当前科目暂无考纲标签统计，以上为总体进度。</p>`;
+  }
+  body.innerHTML = html;
+}
+// 统计弹窗开关：打开前重新渲染最新本地统计，关闭只隐藏弹窗。
+function statsModalOpen(){
+  const modal = $('#statsModal');
+  return !!(modal && !modal.hidden);
+}
+function openStatsModal(){
+  const mm = $('#modeModal'), hm = $('#helpModal'), rm = $('#recordModal'), cm = $('#cloudConflictModal'), um = $('#uiModal');
+  if ((mm && !mm.hidden) || (hm && !hm.hidden) || (rm && !rm.hidden) || (cm && !cm.hidden) || (um && !um.hidden)) return;
+  const modal = $('#statsModal');
+  if (!modal) return;
+  closePcSettings();
+  closePcCloud();
+  renderStatsModal();
+  modal.hidden = false;
+  if ($('#statsClose')) $('#statsClose').focus();
+}
+function closeStatsModal(){
+  if ($('#statsModal')) $('#statsModal').hidden = true;
+}
+function statsAction(action){
+  if (action === 'close') closeStatsModal();
 }
 
 function lsKeyFor(subject) { return LS_PREFIX + subject.key; }
@@ -2195,6 +2399,7 @@ function applyCloudStateFor(rt, nextState) {
   if (!active || active.key !== rt.key) return;
   st = next;
   kw = st.kw || '';
+  resetPointSearch();
   heldId = 0;
   orderCache = {key: '', list: []};
   window.__v = null;
@@ -2288,6 +2493,7 @@ function setSubjectKey(key, opts) {
   active.st = st;
   if (sanitizeSubjectTagState(active)) active.adapter.save(st);
   kw = st.kw || '';
+  resetPointSearch();
   heldId = 0;
   window.__v = null;
   orderCache = {key: '', list: []};
@@ -2610,8 +2816,8 @@ function contextHtml(mode, count, extra){
   const typesCn = st.types.length ? st.types.map(v => (TYPE_DEFS.find(x => x[0] === v) || [v, v])[1]).join('、') : '全部题型';
   const tagParts = [];
   if (st.chapter) {
-    const data = activeTagData();
-    const ch = data && (data.chapters || []).find(c => c.key === st.chapter);
+    const eff = activeEffectiveTags();
+    const ch = eff && eff.chapters.find(c => c.key === st.chapter);
     tagParts.push('章节：' + (ch ? (ch.name || ch.key) : st.chapter));
   }
   if (st.points && st.points.length) tagParts.push('知识点 ' + st.points.length + ' 个');
@@ -2623,7 +2829,6 @@ function contextHtml(mode, count, extra){
 
 function render(){
   const m = ($('#mode') && $('#mode').value) || st.mode;
-  renderChapterStats();
   const isWrong = isWrongCollection(st.collection);
   if ($('#sortWrap')) $('#sortWrap').hidden = !isWrong;
   if ($('#wrongBar')) $('#wrongBar').hidden = !isWrong;
@@ -2725,16 +2930,16 @@ function ansText(q){
   }
   return esc(q.answer || noAnswerText(q));
 }
-// 题卡上的考纲标签：章节与知识点名称（需已加载当前科目标签目录）。
+// 题卡上的考纲标签：章节与知识点名称（只显示考纲内有效项）。
 function questionTagHtml(q){
   if (!q) return '';
-  const data = activeTagData();
-  if (!data) return '';
+  const eff = activeEffectiveTags();
+  if (!eff) return '';
   let h = '';
-  const ch = q.chapter && (data.chapters || []).find(c => c.key === q.chapter);
+  const ch = q.chapter && eff.chapters.find(c => c.key === q.chapter);
   if (ch) h += `<span class="tag chapter" data-tag-chapter="${esc(ch.key)}">${esc(ch.name || ch.key)}</span>`;
   if (Array.isArray(q.points) && q.points.length) {
-    const byKey = new Map((data.points || []).map(p => [p.key, p]));
+    const byKey = new Map(eff.points.map(p => [p.key, p]));
     q.points.forEach(k => {
       const p = byKey.get(k);
       if (p) h += `<span class="tag point" data-tag-point="${esc(p.key)}">${esc(p.name || p.key)}</span>`;
@@ -3382,8 +3587,8 @@ function modeModalAction(action){
   }
 }
 function openHelp(){
-  const mm = $('#modeModal');
-  if (mm && !mm.hidden) return;
+  const mm = $('#modeModal'), sm = $('#statsModal');
+  if ((mm && !mm.hidden) || (sm && !sm.hidden)) return;
   if ($('#helpModal')) $('#helpModal').hidden = false;
   if ($('#helpClose')) $('#helpClose').focus();
 }
@@ -3425,6 +3630,7 @@ function applyImportedState(nextState){
   active.st = st;
   sanitizeSubjectTagState(active);
   kw = st.kw || '';
+  resetPointSearch();
   heldId = 0;
   orderCache = {key: '', list: []};
   window.__v = null;
@@ -3446,8 +3652,8 @@ function setRecordMsg(text, cls){
   el.className = 'record-msg' + (cls ? ' ' + cls : '');
 }
 function openRecordModal(){
-  const mm = $('#modeModal'), hm = $('#helpModal');
-  if ((mm && !mm.hidden) || (hm && !hm.hidden)) return;
+  const mm = $('#modeModal'), hm = $('#helpModal'), sm = $('#statsModal');
+  if ((mm && !mm.hidden) || (hm && !hm.hidden) || (sm && !sm.hidden)) return;
   const rm = $('#recordModal');
   if (!rm) return;
   closePcSettings();
@@ -3526,8 +3732,8 @@ function lockBodyScroll(locked){
 }
 function openPanel(){
   if (!isNarrowViewport()) return;
-  const mm = $('#modeModal'), hm = $('#helpModal'), rm = $('#recordModal'), cm = $('#cloudConflictModal');
-  if ((mm && !mm.hidden) || (hm && !hm.hidden) || (rm && !rm.hidden) || (cm && !cm.hidden)) return;
+  const mm = $('#modeModal'), hm = $('#helpModal'), rm = $('#recordModal'), cm = $('#cloudConflictModal'), sm = $('#statsModal');
+  if ((mm && !mm.hidden) || (hm && !hm.hidden) || (rm && !rm.hidden) || (cm && !cm.hidden) || (sm && !sm.hidden)) return;
   const panel = $('#settingsPanel'), mask = $('#panelMask'), btn = $('#panelToggle');
   if (!panel || !panel.classList) return;
   panel.classList.add('open');
@@ -3556,8 +3762,10 @@ function initMobilePanel(){
     window.addEventListener('resize', () => {
       if (isNarrowViewport()) { closePcSettings(); closePcCloud(); }
       else closePanel();
+      if (pcCloudOpen()) positionPcCloud();
       applyUi();
     });
+    window.addEventListener('scroll', () => { if (pcCloudOpen()) positionPcCloud(); }, {passive: true});
   }
 }
 function pcSettingsOpen(){
@@ -3584,6 +3792,19 @@ function closePcSettings(){
 function togglePcSettings(){
   if (pcSettingsOpen()) closePcSettings(); else openPcSettings();
 }
+// 把桌面端云同步浮层锚定到齿轮按钮正下方，避免相对整个顶栏定位导致离按钮过远。
+function positionPcCloud(){
+  const fold = $('#cloudFold'), btn = $('#pcSettingsBtn');
+  if (!fold) return;
+  if (!btn || typeof btn.getBoundingClientRect !== 'function' || typeof window.innerWidth !== 'number') {
+    fold.style.top = '58px';
+    fold.style.right = '14px';
+    return;
+  }
+  const rect = btn.getBoundingClientRect();
+  fold.style.top = Math.round(rect.bottom + 6) + 'px';
+  fold.style.right = Math.max(10, Math.round(window.innerWidth - rect.right)) + 'px';
+}
 function openPcCloud(){
   if (isNarrowViewport()) return;
   const fold = $('#cloudFold'), entry = $('#pcCloudEntry');
@@ -3591,6 +3812,7 @@ function openPcCloud(){
   closePcSettings();
   fold.classList.add('pc-open');
   fold.open = true;
+  positionPcCloud();
   if (entry) entry.setAttribute('aria-expanded', 'true');
 }
 function closePcCloud(){
@@ -3651,6 +3873,13 @@ document.addEventListener('click', e => {
     else if (e.target === uiModal) closeUiModal();
     return;
   }
+  const statsModal = $('#statsModal');
+  if (statsModal && !statsModal.hidden) {
+    const sb = e.target.closest('[data-st]');
+    if (sb) { e.preventDefault(); statsAction(sb.dataset.st); }
+    else if (e.target === statsModal) closeStatsModal();
+    return;
+  }
   const pcBtn = e.target.closest('[data-pc]');
   if (pcBtn) {
     e.preventDefault();
@@ -3669,6 +3898,8 @@ document.addEventListener('click', e => {
     if (!e.target.closest('#settingsPanel')) return;
     const recInPanel = e.target.closest('[data-rec]');
     if (recInPanel && recInPanel.dataset.rec === 'open') { e.preventDefault(); closePanel(); openRecordAction(); return; }
+    const statsInPanel = e.target.closest('[data-st]');
+    if (statsInPanel && statsInPanel.dataset.st === 'open') { e.preventDefault(); closePanel(); openStatsModal(); return; }
     const helpInPanel = e.target.closest('[data-h]');
     if (helpInPanel && helpInPanel.dataset.h === 'open') { e.preventDefault(); closePanel(); openHelp(); return; }
     const wbInPanel = e.target.closest('[data-w]');
@@ -3679,6 +3910,8 @@ document.addEventListener('click', e => {
   if (uiBtn) { e.preventDefault(); closePcSettings(); uiAction(uiBtn.dataset.u); return; }
   const recBtn = e.target.closest('[data-rec]');
   if (recBtn && recBtn.dataset.rec === 'open') { e.preventDefault(); openRecordAction(); return; }
+  const statsBtn = e.target.closest('[data-st]');
+  if (statsBtn && statsBtn.dataset.st === 'open') { e.preventDefault(); openStatsModal(); return; }
   const helpBtn = e.target.closest('[data-h]');
   if (helpBtn && helpBtn.dataset.h === 'open') { e.preventDefault(); openHelp(); return; }
   const wb = e.target.closest('[data-w]');
@@ -3757,6 +3990,11 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Escape') { e.preventDefault(); closeUiModal(); }
     return;
   }
+  const statsModal = $('#statsModal');
+  if (statsModal && !statsModal.hidden) {
+    if (e.key === 'Escape') { e.preventDefault(); closeStatsModal(); }
+    return;
+  }
   const cloudConflictModal = $('#cloudConflictModal');
   if (cloudConflictModal && !cloudConflictModal.hidden) {
     if (e.key === 'Escape') { e.preventDefault(); if (window.QuizCloudUI) window.QuizCloudUI.conflictAction('cancel'); }
@@ -3774,7 +4012,8 @@ document.addEventListener('keydown', e => {
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT'
     || t.id === 'shortcutBtn' || t.id === 'recordBtn' || t.id === 'pcSettingsBtn'
     || t.id === 'pcUiEntry' || t.id === 'pcCloudEntry' || t.id === 'uiClose'
-    || t.id === 'panelToggle' || t.id === 'panelClose')) return;
+    || t.id === 'panelToggle' || t.id === 'panelClose'
+    || t.id === 'statsBtn' || t.id === 'statsClose' || t.id === 'pointSearchClear')) return;
   if (e.key === '?' || (e.shiftKey && e.key === '/')) { e.preventDefault(); openHelp(); return; }
   const m = ($('#mode') && $('#mode').value) || st.mode, k = (e.key || '').toLowerCase();
   if (m === 'exam') {
@@ -3853,6 +4092,7 @@ function initSpa(){
   active = ensureRuntime(initialSubject);
   st = active.st;
   kw = st.kw || '';
+  resetPointSearch();
   orderCache = {key: '', list: []};
   resetBankObject();
   examQuestions = new Map();
@@ -3913,7 +4153,9 @@ window.__api = {
   // 渲染与交互
   pool, basePool, render, buildTypes, syncControls, chooseKey, judge, markByKey, next, prev, reveal,
   recordAttempt, markMastered, markStar, wrongAction, card, card0, examPick, renderExam, examList,
-  renderTagControls, renderChapterStats, chapterStats: computeChapterStats, activeTagData,
+  renderTagControls, renderStatsModal, openStatsModal, closeStatsModal, statsAction, statsModalOpen,
+  chapterStats: computeChapterStats, activeTagData, effectiveTags: activeEffectiveTags,
+  setPointSelected, pointSearch: () => pointSearch, resetPointSearch,
   startTagLoad: () => startTagLoad(active), tagState: (key) => tagRuntime.get(key) || null,
   questionTagHtml, buildBankQuery, buildExamPayload,
   startExam, restoreExamQuestions, wrongStat, wrongSortList, optionOrder, displayOptions,
@@ -3922,7 +4164,7 @@ window.__api = {
   openHelp, closeHelp, buildRecordText, parseRecordText, applyImportedState,
   openRecordModal, closeRecordModal, recordAction, openRecordAction, showCloudToast,
   pcSettingsOpen, openPcSettings, closePcSettings, togglePcSettings, pcCloudOpen, openPcCloud, closePcCloud,
-  syncPcCloudEntry, openPanel, closePanel, panelAction, panelIsOpen, initMobilePanel,
+  positionPcCloud, syncPcCloudEntry, openPanel, closePanel, panelAction, panelIsOpen, initMobilePanel,
   applyUi, effectiveUi, setUiCompact, setUiModule, resetUi, openUiModal, closeUiModal, uiAction,
   uiConfig: () => UI_CONFIG,
   applyCloudState: (s) => applyCloudStateFor(active, s),

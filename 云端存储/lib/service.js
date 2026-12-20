@@ -298,6 +298,27 @@ function validateTagFilter(subject, opts) {
   }
 }
 
+// 从科目考纲目录生成题目可见范围；有章节列表时只允许目录内且标签完整的题。
+function buildTagScope(subject) {
+  const tags = subject && subject.tags;
+  if (!tags || typeof tags !== 'object' || Array.isArray(tags)) return null;
+  const chapters = Array.isArray(tags.chapters) ? tags.chapters : [];
+  const chapterKeys = chapters.map(c => c && c.key).filter(k => typeof k === 'string' && k);
+  if (!chapterKeys.length) return null;
+  const points = Array.isArray(tags.points) ? tags.points : [];
+  const pointKeys = points.map(p => p && p.key).filter(k => typeof k === 'string' && k);
+  return {chapters: chapterKeys, points: pointKeys};
+}
+
+// 判断题目的章节/知识点是否完整且都在考纲范围内（用于 tags 映射与列表口径一致）。
+function questionMatchesTagScope(q, scope) {
+  if (!scope) return true;
+  if (!q || typeof q.chapter !== 'string' || !scope.chapters.includes(q.chapter)) return false;
+  const pts = Array.isArray(q.points) ? q.points : [];
+  if (!pts.length) return false;
+  return pts.every(p => scope.points.includes(p));
+}
+
 // 对外返回的用户结构：永远不包含 password_hash / failed_login_count / locked_until_ms。
 function publicUser(user, usedBytes) {
   return {
@@ -586,7 +607,10 @@ export function createService(opts) {
     validateTagFilter(subject, opts);
     const offset = parseNonNegativeInt(query.offset, 0, 'invalid_offset');
     const limit = parsePageLimit(query.limit);
-    const {rows, total} = await repository.listQuestions(subjectKey, Object.assign({}, opts, {offset, limit}));
+    const tagScope = buildTagScope(subject);
+    const repoOpts = Object.assign({}, opts, {offset, limit});
+    if (tagScope) repoOpts.tagScope = tagScope;
+    const {rows, total} = await repository.listQuestions(subjectKey, repoOpts);
     const items = rows.map(publicQuestion);
     const nextOffset = offset + items.length;
     return {
@@ -609,7 +633,10 @@ export function createService(opts) {
     const subjectKey = subject.subject_key;
     const opts = parseQuestionQuery(input, subjectKey);
     validateTagFilter(subject, opts);
-    const rows = await repository.listExamPool(subjectKey, Object.assign({}, opts, {order: 'rand'}));
+    const tagScope = buildTagScope(subject);
+    const repoOpts = Object.assign({}, opts, {order: 'rand'});
+    if (tagScope) repoOpts.tagScope = tagScope;
+    const rows = await repository.listExamPool(subjectKey, repoOpts);
     const pick = (type, n) => rows.filter(r => r.type_group === type).slice(0, n);
     const singles = pick('single', 60);
     const multis = pick('multi', 5);
@@ -632,7 +659,13 @@ export function createService(opts) {
       ? subject.tags : null;
     const chapters = tags && Array.isArray(tags.chapters) ? tags.chapters : [];
     const points = tags && Array.isArray(tags.points) ? tags.points : [];
-    const questions = tags ? await repository.listQuestionTagMap(subjectKey) : {};
+    const tagScope = buildTagScope(subject);
+    const rawQuestions = tags ? await repository.listQuestionTagMap(subjectKey) : {};
+    const questions = {};
+    Object.keys(rawQuestions || {}).forEach(id => {
+      const q = rawQuestions[id];
+      if (questionMatchesTagScope(q, tagScope)) questions[id] = q;
+    });
     return {
       subjectKey,
       subjectName: subject.name,

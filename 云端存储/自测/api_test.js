@@ -1018,6 +1018,47 @@ try {
         && labMap2[sampleIds[1]].chapter === 'c2' && labMap2[sampleIds[1]].points[0] === 'c2-a',
         'label change updates question hash/tags and increments subject version');
 
+      // 考纲内标签保护：直接插入未打标/目录外/空知识点/目录外知识点题目，列表/模考/tags 映射都不应返回。
+      const badBase = {
+        subjectKey: 'lab', type: 'single', typeGroup: 'single', optionsJson: '[]',
+        answerLetters: 'A', answer: 'A', answerSource: '正确答案', hotCount: 1, sourcesJson: '[]',
+        explainText: '', explainSource: '', status: 'active', updatedAtMs: clock,
+      };
+      const addBadQuestion = (id, chapter, points) => tempRepo.upsertQuestion(Object.assign({}, badBase, {
+        questionId: id, uid: 'lab:' + id, seq: 100 + id, stem: '无效标签题' + id,
+        contentHash: 'bad-' + id, chapter, pointsJson: points === null ? null : JSON.stringify(points),
+      }));
+      await addBadQuestion(9001, '', null);
+      await addBadQuestion(9002, 'c9', ['c9-a']);
+      await addBadQuestion(9003, 'c1', []);
+      await addBadQuestion(9004, 'c1', ['c9-a']);
+      const validIds = sampleIds.slice().sort();
+      const scopedList = await tempService.listQuestions('lab', {limit: 200});
+      ok(scopedList.total === 2 && scopedList.items.map(q => String(q.id)).sort().join(',') === validIds.join(',')
+        && scopedList.items.every(q => q.chapter && Array.isArray(q.points) && q.points.length > 0),
+        'listQuestions hides untagged, out-of-catalog, empty-point and unknown-point questions');
+      const scopedChapter = await tempService.listQuestions('lab', {chapter: 'c1', limit: 200});
+      ok(scopedChapter.total === 1 && String(scopedChapter.items[0].id) === sampleIds[0],
+        'chapter filter still excludes invalid-tag questions inside catalog chapter');
+      const scopedTags = await tempService.getSubjectTags('lab');
+      ok(Object.keys(scopedTags.questions).sort().join(',') === validIds.join(','),
+        'getSubjectTags questions map only exposes valid in-catalog questions');
+      // 模考池只抽 single/multi/judge：临时 lab 样本前两题是填空题，额外插入两道合法客观题再验证组卷范围。
+      await tempRepo.upsertQuestion(Object.assign({}, badBase, {
+        questionId: 9101, uid: 'lab:9101', seq: 201, stem: '合法客观题9101',
+        contentHash: 'good-9101', chapter: 'c1', pointsJson: JSON.stringify(['c1-a']),
+      }));
+      await tempRepo.upsertQuestion(Object.assign({}, badBase, {
+        questionId: 9102, uid: 'lab:9102', seq: 202, stem: '合法客观题9102',
+        contentHash: 'good-9102', chapter: 'c2', pointsJson: JSON.stringify(['c2-a']),
+      }));
+      const examValidIds = ['9101', '9102'];
+      const scopedExam = await tempService.createExam('lab', {seed: 'scope-check'});
+      const scopedExamIds = scopedExam.items.map(q => String(q.id));
+      ok(scopedExamIds.length === 2 && scopedExamIds.slice().sort().join(',') === examValidIds.join(',')
+        && scopedExam.items.every(q => q.chapter && Array.isArray(q.points) && q.points.length > 0),
+        'createExam pool excludes invalid-tag questions');
+
       const badCross = clone(labelV2);
       badCross.questions[sampleIds[1]] = {chapter: 'c1', points: ['c2-a']};
       writeJson('lab/数据/_考纲标签.json', badCross);

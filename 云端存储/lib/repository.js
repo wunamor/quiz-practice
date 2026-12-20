@@ -98,6 +98,18 @@ function buildQuestionFilter(subjectKey, opts) {
     where.push('(' + opts.points.map(() => 'JSON_CONTAINS(points_json, ?)').join(' OR ') + ')');
     for (const point of opts.points) params.push(JSON.stringify(point));
   }
+  if (opts.tagScope) {
+    const scope = opts.tagScope;
+    where.push('chapter_key IN (' + scope.chapters.map(() => '?').join(',') + ')');
+    params.push(...scope.chapters);
+    where.push("points_json IS NOT NULL AND JSON_TYPE(points_json) = 'ARRAY' AND JSON_LENGTH(points_json) > 0");
+    if (scope.points.length) {
+      where.push('JSON_CONTAINS(?, points_json) = 1');
+      params.push(JSON.stringify(scope.points));
+    } else {
+      where.push('1 = 0');
+    }
+  }
   return {where, params};
 }
 
