@@ -77,9 +77,97 @@ def clean(s):
     return re.sub(r'[ \t]+', ' ', s).strip()
 
 
+# 只识别学习通富文本里常见的 HTML 标签，避免把代码中的 `<`、`>` 比较符当成标签删掉。
+HTML_BLOCK_TAGS = {
+    'p', 'div', 'li', 'ul', 'ol', 'dl', 'dt', 'dd', 'table', 'thead', 'tbody', 'tfoot',
+    'tr', 'td', 'th', 'caption', 'blockquote', 'pre', 'hr', 'section', 'article', 'header',
+    'footer', 'figure', 'figcaption', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'iframe',
+}
+HTML_INLINE_NO_ATTR = {
+    'b', 'strong', 'i', 'em', 'u', 's', 'del', 'ins', 'sup', 'sub', 'code', 'small',
+    'big', 'mark', 'q', 'cite', 'abbr', 'time', 'rt', 'rp',
+}
+HTML_TAGS = HTML_BLOCK_TAGS | HTML_INLINE_NO_ATTR | {
+    'br', 'span', 'a', 'img', 'font', 'center', 'label', 'wbr', 'meta', 'link',
+}
+RE_HTML_TAG = re.compile(r'<\s*(/?)\s*([A-Za-z][A-Za-z0-9]*)\b([^<>]*)>', re.S)
+RE_HTML_ATTRS = re.compile(
+    r'(?:[A-Za-z_:][-A-Za-z0-9_:.]*(?:\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s"\'=<>`]+))?)'
+    r'(?:\s+[A-Za-z_:][-A-Za-z0-9_:.]*(?:\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s"\'=<>`]+))?)*'
+)
+RE_HTML_IFRAME = re.compile(r'<iframe\b[^>]*>', re.I)
+
+
+def _iframe_attachment_text(tag):
+    """从学习通附件 iframe 的 filename 属性提取可读附件名。"""
+    m = re.search(r'\bfilename\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))', tag, re.I)
+    if not m:
+        return ''
+    raw = next((g for g in m.groups() if g is not None), '')
+    name = clean(html_mod.unescape(raw))
+    return f'附件：{name}' if name else ''
+
+
+def _html_tag_to_text(match):
+    """白名单标签转成换行或空串；不像合法 HTML 的 `<...>` 原样保留。"""
+    closing, name, attrs = match.groups()
+    lname = name.lower()
+    if lname not in HTML_TAGS:
+        return match.group(0)
+    attr_body = attrs.strip()
+    if attr_body.endswith('/'):
+        attr_body = attr_body[:-1].strip()
+    if attr_body:
+        # 粗体/斜体等单字母标签若带任意文本属性，很可能其实是代码里的比较表达式。
+        if lname in HTML_INLINE_NO_ATTR or not RE_HTML_ATTRS.fullmatch(attr_body):
+            return match.group(0)
+    if lname == 'br' or lname in HTML_BLOCK_TAGS:
+        return '\n'
+    return ''
+
+
+def html_to_text(s):
+    """把原始富文本清洗成纯文本：保留代码比较符、去除脚本样式与空段落。"""
+    if s is None:
+        return ''
+    s = str(s)
+    s = re.sub(r'<!--.*?-->', '', s, flags=re.S)
+    # 脚本/样式/矢量图整块移除，避免把内部 CSS/JS 当成题干。
+    s = re.sub(r'<(script|style|svg|noscript)\b[^>]*>.*?</\1\s*>', '', s, flags=re.I | re.S)
+    s = re.sub(r'</?(?:script|style|svg|noscript)\b[^>]*>', '', s, flags=re.I)
+    s = RE_HTML_IFRAME.sub(lambda m: '\n' + _iframe_attachment_text(m.group(0)) + '\n', s)
+    s = re.sub(r'</iframe\s*>', '\n', s, flags=re.I)
+    s = RE_HTML_TAG.sub(_html_tag_to_text, s)
+    s = html_mod.unescape(s)
+    s = s.replace('\r\n', '\n').replace('\r', '\n')
+    lines = []
+    for line in s.split('\n'):
+        line = line.replace('\u00a0', ' ').replace('\u3000', ' ').replace('\ufeff', '')
+        line = re.sub(r'[ \t]+', ' ', line).strip()
+        if line:
+            lines.append(line)
+    return '\n'.join(lines)
+
+
+def plain_text(s):
+    """按字段使用的纯文本规范化：HTML 清洗后折叠空行。"""
+    return html_to_text(s)
+
+
+def plain_question(q):
+    """返回一份去掉富文本标签的题目副本，供写入刷题页的 JSON 数据。"""
+    out = dict(q)
+    for key in ('stem', 'answer', 'myAnswer', 'correctAnswer', 'explain'):
+        if key in out and out[key] is not None:
+            out[key] = plain_text(out[key])
+    if isinstance(out.get('options'), list):
+        out['options'] = [dict(o, text=plain_text(o.get('text') or '')) for o in out['options']]
+    return out
+
+
 def norm_stem(s):
     """归一化题干，用于去重/统计出现次数。"""
-    s = clean(s).lower()
+    s = plain_text(s).lower()
     s = re.sub(r'^\s*(?:第\s*)?\d+\s*[题)）.、．]?\s*', '', s)
     s = re.sub(r'[【\[(（]?\s*(单选题?|多选题?|判断题?|填空题?|简答题?|不定项选择题?)\s*[】\])）]?', '', s)
     s = re.sub(r'[\s，。、；：！？“”"\'’‘（）()\[\]【】·…—\-_*#]+', '', s)
@@ -266,6 +354,13 @@ def parse_text(text, source=''):
         answer = correct or mine
         asrc = ('正确答案' if correct else ('我的答案' if mine else '未标注'))
 
+        # 题目各字段统一走纯文本规范化：清理原始 HTML/实体并去掉 iframe 空段落。
+        correct = plain_text(correct) if correct else ''
+        mine = plain_text(mine) if mine else ''
+        answer = correct or mine
+        expl = plain_text(expl)
+        opts = [(a, plain_text(b)) for a, b in opts]
+
         # 规范化答案字母
         letters = ''
         if answer and qtype in ('single', 'multi', 'judge'):
@@ -278,7 +373,7 @@ def parse_text(text, source=''):
             if letters and len(letters) > 1 and qtype == 'single':
                 letters = letters[0]
 
-        stem = clean(stem)
+        stem = plain_text(stem)
         if len(stem) < 4:
             continue
         results.append({
@@ -510,7 +605,8 @@ def discover_subjects(current_subject=None, root=None):
 def write_html(path, qs, out_dir, subject=None, subjects=None, preview=False, demo=None, static_mode=False):
     """写出单科刷题 HTML；首选本地小服务读写学习记录，纯静态部署时只写浏览器 localStorage。"""
     data = json.dumps([{k: q.get(k, '') for k in ('id', 'type', 'stem', 'options', 'answerLetters', 'answer',
-                                                   'answerSource', 'count', 'sources', 'explain')} for q in qs],
+                                                   'answerSource', 'count', 'sources', 'explain')}
+                       for q in (plain_question(q) for q in qs)],
                       ensure_ascii=False)
     # 输出目录本身就是科目目录（期末考试\题目\<科目>），不能再用父目录名，否则所有科目会共用一个标题/存储键。
     subject = subject or os.path.basename(os.path.normpath(os.path.abspath(out_dir)))

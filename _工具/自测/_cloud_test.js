@@ -518,8 +518,9 @@ const Core = env.QuizCore;
   ok(env.QuizBank.list.length === 2 && env.QuizBank.counts().single === 1 && env.QuizBank.counts().judge === 1
     && env.QuizBank.hotCount() === 1 && env.QuizBank.find(1).stem === '示例题' && env.QuizBank.find(99) === null,
     'QuizBank exposes list/find/counts/hotCount');
-  ok(env.QuizCloudUI && typeof env.QuizCloudUI.init === 'function' && typeof env.QuizCloudUI.conflictAction === 'function',
-    'QuizCloudUI exposes init/conflictAction');
+  ok(env.QuizCloudUI && typeof env.QuizCloudUI.init === 'function' && typeof env.QuizCloudUI.conflictAction === 'function'
+    && typeof env.QuizCloudUI.handleRecordAction === 'function',
+    'QuizCloudUI exposes init/conflictAction/handleRecordAction');
 
   section('7. Cloud UI self-service username/password');
   {
@@ -612,6 +613,80 @@ const Core = env.QuizCore;
       && confirms[1].includes('其他设备会被强制退出'),
       'self-service password change clears inputs and shows other-device reminder');
     ok(env.QuizCloudUI && env.QuizCloudUI.conflictAction, 'cloud UI keeps conflict action after account settings');
+  }
+
+  section('8. Cloud UI record button: direct sync/login fallback/toast/conflict');
+  {
+    // 独立沙箱，避免复用第 7 节已登录状态与事件监听。
+    const e2 = loadModules();
+    const mkEl = o => {
+      const classes = new Set();
+      const el = Object.assign({hidden: false, value: '', textContent: '', className: '', open: false}, o || {});
+      el.classList = {
+        add: c => classes.add(c),
+        remove: c => classes.delete(c),
+        contains: c => classes.has(c),
+        toggle: (c, force) => { const on = force === undefined ? !classes.has(c) : !!force; if (on) classes.add(c); else classes.delete(c); return on; },
+      };
+      return el;
+    };
+    const ids = ['cloudFold', 'cloudAuthBox', 'cloudUserBox', 'cloudAdminFold', 'cloudWho', 'cloudQuota',
+      'cloudStatus', 'cloudMsg', 'cloudAuthMsg', 'cloudTabLogin', 'cloudTabRegister', 'cloudInviteWrap',
+      'cloudAuthBtn', 'cloudNewUser', 'cloudCurPass', 'cloudNewPass', 'cloudConflictModal', 'cloudConflictText'];
+    const els = {};
+    ids.forEach(id => { els[id] = mkEl({hidden: id === 'cloudAdminFold' || id === 'cloudConflictModal'}); });
+    const docHandlers = {};
+    e2.document = {
+      querySelector: sel => (sel.startsWith('#') && sel.slice(1) in els) ? els[sel.slice(1)] : null,
+      addEventListener: (type, fn) => { (docHandlers[type] = docHandlers[type] || []).push(fn); },
+    };
+    const storage = createStorage({});
+    const state = {mode: 'quiz', attempts: {1: {total: 1, wrong: 0, lastWrongAt: 0, lastPick: 'A'}}};
+    const currentUser = {id: 21, username: 'record_user', role: 'user', quota_bytes: 5242880, used_bytes: 0};
+    let cloudRecord = null;
+    const adapter = {
+      async me() { return {user: clone(currentUser)}; },
+      async getRecord() { return {record: cloudRecord ? clone(cloudRecord) : null}; },
+      async putRecord(subject, payload) {
+        cloudRecord = {version: (cloudRecord ? cloudRecord.version : 0) + 1, state: clone(payload.state), size_bytes: 0};
+        return {record: clone(cloudRecord)};
+      },
+    };
+    const manager = e2.QuizHybrid.createSyncManager({
+      adapter, subject: 's', localKey: 'record-test', storage,
+      getState: () => state, applyState: s => { Object.assign(state, clone(s)); }, now: () => 1234,
+    });
+    const notifications = [];
+    e2.QuizCloudUI.init({
+      adapter, manager, getState: () => state,
+      confirmImpl: () => true,
+      notify: (text, cls) => notifications.push({text, cls}),
+    });
+    ok(e2.QuizCloudUI.handleRecordAction() === false && notifications.length === 0,
+      'record action returns false before login and shows no toast');
+    await new Promise(r => setTimeout(r, 0));
+    ok(els.cloudUserBox.hidden === false && els.cloudWho.textContent === 'record_user',
+      'record test environment restores logged-in session');
+    ok(e2.QuizCloudUI.handleRecordAction() === true,
+      'logged-in record action returns true synchronously');
+    await new Promise(r => setTimeout(r, 0));
+    await new Promise(r => setTimeout(r, 0));
+    ok(cloudRecord && cloudRecord.version === 1 && notifications.some(n => n.text.includes('正在同步'))
+      && notifications.some(n => n.text.includes('已上传到云端') && n.cls === 'ok')
+      && els.cloudMsg.textContent.includes('已上传到云端'),
+      'record action syncs and shows progress + success toast');
+    cloudRecord = {version: 2, state: {mode: 'quiz', attempts: {1: {total: 9, wrong: 0}}}, size_bytes: 10};
+    manager.markDirty();
+    const beforeConflictNotices = notifications.length;
+    ok(e2.QuizCloudUI.handleRecordAction() === true, 'logged-in record action handles another sync');
+    await new Promise(r => setTimeout(r, 0));
+    await new Promise(r => setTimeout(r, 0));
+    ok(els.cloudConflictModal.hidden === false
+      && notifications.slice(beforeConflictNotices).some(n => n.text.includes('冲突') || n.text.includes('更新'))
+      && els.cloudConflictText.textContent.includes('v2'),
+      'record action opens existing conflict modal and notifies user');
+    e2.QuizCloudUI.conflictAction('cancel');
+    ok(els.cloudConflictModal.hidden === true, 'conflict can still be cancelled after record action');
   }
 
   console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED');

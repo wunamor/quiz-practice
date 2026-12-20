@@ -63,6 +63,17 @@
     el.className = 'cloud-msg' + (cls ? ' ' + cls : '');
   }
 
+  // 页面级轻提示：记录备份按钮未打开云面板时也能看到同步结果。
+  function notify(text, cls) {
+    if (deps && typeof deps.notify === 'function') deps.notify(text || '', cls || '');
+  }
+
+  // 同时更新面板消息；记录按钮触发的操作额外弹轻提示。
+  function feedback(text, cls, source) {
+    setMsg(text, cls);
+    if (source === 'record') notify(text, cls);
+  }
+
   // 更新登录 / 注册表单的提示文字。
   function setAuthMsg(text, cls) {
     const el = $('cloudAuthMsg');
@@ -155,10 +166,14 @@
     setAuthMsg('登录已过期，请重新登录。', 'warn');
   }
 
-  // 统一处理同步 / 下载 / 上传等已登录操作抛出的错误。
-  function handleActionError(err) {
-    if (err && err.status === 401) { sessionExpired(); return; }
-    setMsg(friendlyError(err), 'warn');
+  // 统一处理同步 / 下载 / 上传等已登录操作抛出的错误；记录按钮入口同时弹轻提示。
+  function handleActionError(err, source) {
+    if (err && err.status === 401) {
+      sessionExpired();
+      feedback('登录已过期，请重新登录。', 'warn', source);
+      return;
+    }
+    feedback(friendlyError(err), 'warn', source);
   }
 
   // 同步结果对应的提示文字。
@@ -231,18 +246,30 @@
     } catch (err) { handleActionError(err); } finally { busy = false; }
   }
 
-  // 智能同步：自动判断上传 / 下载 / 已是最新 / 冲突。
-  async function runSync() {
+  // 智能同步：自动判断上传 / 下载 / 已是最新 / 冲突；source=record 时同步结果弹轻提示。
+  async function runSync(source) {
     if (!me || busy) return;
     busy = true;
-    setMsg('正在同步…', '');
+    feedback('正在同步…', '', source);
     try {
       const res = await deps.manager.sync();
-      if (res.status === 'conflict') { openConflict(res.cloudRecord); return; }
-      setMsg(syncResultText(res), 'ok');
+      if (res.status === 'conflict') {
+        openConflict(res.cloudRecord);
+        feedback('云端记录有更新，请选择冲突处理方式。', 'warn', source);
+        return;
+      }
+      feedback(syncResultText(res), 'ok', source);
       renderSyncStatus();
       await refreshMe();
-    } catch (err) { handleActionError(err); } finally { busy = false; }
+    } catch (err) { handleActionError(err, source); } finally { busy = false; }
+  }
+
+  // 顶栏「记录备份」在已登录且云端可用时改为直接同步；未登录返回 false 让页面照旧打开备份弹窗。
+  function handleRecordAction() {
+    if (!me) return false;
+    if (busy) { notify('正在同步，请稍候…', ''); return true; }
+    runSync('record');
+    return true;
   }
 
   // 强制上传：确认后用本机记录覆盖云端。
@@ -543,5 +570,5 @@
     restoreSession();
   }
 
-  global.QuizCloudUI = { init, conflictAction };
+  global.QuizCloudUI = { init, conflictAction, handleRecordAction };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -70,6 +70,10 @@ function createEnv(sharedStore, opts) {
     '#recordDownload': mkEl({}), '#recordImport': mkEl({}),
     '#uiBtn': mkEl({}), '#uiModal': mkEl({ hidden: true }), '#uiClose': mkEl({}),
     '#uiCompact': mkEl({ checked: false }), '#uiModules': mkEl({}),
+    '#pcSettingsBtn': mkEl({}), '#pcSettingsMenu': mkEl({ hidden: true }),
+    '#pcUiEntry': mkEl({}), '#pcCloudEntry': mkEl({ hidden: true }),
+    '#pcCloudUnavailable': mkEl({}), '#cloudFold': mkEl({ hidden: true, open: false }),
+    '#cloudToast': mkEl({ hidden: true }),
     '#filterFold': mkEl({ open: true }), '#foldSummary': mkEl({}),
     '#settingsPanel': mkEl({}), '#panelToggle': mkEl({}), '#panelMask': mkEl({ hidden: true }),
     '#panelClose': mkEl({}),
@@ -674,6 +678,97 @@ const wrongDisp = (q) => api.displayOptions(q).map((o) => o.key).find((k) => !co
   env.api.resetUi();
   ok(getSt().ui === null && env.api.effectiveUi().compact === true && env.document.body.classList.contains('ui-compact'),
     '恢复默认清掉用户覆盖并回到页面默认配置');
+
+  console.log('\n[19] 桌面端设置齿轮：合并入口 / 云同步浮层 / 回退备份 / 记录按钮分流');
+  reset();
+  const clickTarget = (dataset, insideSel) => ({
+    tagName: 'BUTTON',
+    dataset: dataset || {},
+    closest(s) {
+      if (s === '[data-pc]' && 'pc' in (dataset || {})) return {dataset};
+      if (s === '[data-u]' && 'u' in (dataset || {})) return {dataset};
+      if (s === '[data-rec]' && 'rec' in (dataset || {})) return {dataset};
+      if (insideSel && s === insideSel) return els[s] || true;
+      return null;
+    },
+  });
+  const clickPc = (pc) => fire('click', { target: clickTarget({pc}), preventDefault() {} });
+  const clickUiEntry = () => fire('click', {
+    target: clickTarget({u: 'open'}, '#pcSettingsMenu'), preventDefault() {},
+  });
+  const clickOutside = () => fire('click', { target: clickTarget({}), preventDefault() {} });
+  const clickRecord = () => fire('click', { target: clickTarget({rec: 'open'}), preventDefault() {} });
+
+  clickPc('toggle');
+  ok(!els['#pcSettingsMenu'].hidden && els['#pcSettingsBtn'].getAttribute('aria-expanded') === 'true'
+    && els['#pcCloudEntry'].hidden === true && els['#pcCloudUnavailable'].hidden === false,
+    '桌面齿轮打开设置菜单；云端不可用时隐藏云同步入口并显示不可用说明');
+  fire('keydown', { key: 'Escape' });
+  ok(els['#pcSettingsMenu'].hidden === true && els['#pcSettingsBtn'].getAttribute('aria-expanded') === 'false',
+    '按 Esc 收起桌面设置菜单');
+  clickPc('toggle');
+  clickUiEntry();
+  ok(els['#pcSettingsMenu'].hidden === true && els['#uiModal'].hidden === false,
+    '设置菜单点“界面显示”收起菜单并打开原界面弹层');
+  fire('keydown', { key: 'Escape' });
+  ok(els['#uiModal'].hidden === true, 'Esc 关闭界面显示弹层');
+
+  els['#cloudFold'].hidden = false;
+  env.api.syncPcCloudEntry();
+  ok(els['#pcCloudEntry'].hidden === false && els['#pcCloudUnavailable'].hidden === true,
+    '云端可用时显示设置菜单里的“云同步（可选）”入口');
+  clickPc('toggle');
+  clickPc('cloud');
+  ok(els['#pcSettingsMenu'].hidden === true && els['#cloudFold'].classList.contains('pc-open')
+    && els['#cloudFold'].open === true && els['#pcCloudEntry'].getAttribute('aria-expanded') === 'true',
+    '点云同步入口复用 #cloudFold 作为桌面右上角浮层并互斥菜单');
+  fire('keydown', { key: 'Escape' });
+  ok(!els['#cloudFold'].classList.contains('pc-open')
+    && els['#pcCloudEntry'].getAttribute('aria-expanded') === 'false',
+    'Esc 收起桌面云同步浮层');
+  clickPc('cloud');
+  clickOutside();
+  ok(!els['#cloudFold'].classList.contains('pc-open'), '点击浮层外部收起桌面云同步浮层');
+  clickPc('cloud');
+  env.api.setUiModule('cloud', false);
+  ok(els['#cloudFold'].classList.contains('pc-open') === false && els['#pcCloudEntry'].hidden === true
+    && els['#pcCloudUnavailable'].hidden === false
+    && els['#pcCloudUnavailable'].textContent.includes('界面显示'), '关闭云同步模块后隐藏入口并收起浮层');
+  env.api.resetUi();
+  ok(els['#pcCloudEntry'].hidden === false, '恢复默认界面配置后云同步入口重新显示');
+
+  env.api.openRecordModal();
+  env.api.closeRecordModal();
+  clickRecord();
+  ok(els['#recordModal'].hidden === false, '桌面未登录（handleRecordAction 返回 false）点记录按钮仍打开备份弹窗');
+  env.api.closeRecordModal();
+  const realCloudUI = win.QuizCloudUI;
+  let recordSyncCalls = 0;
+  win.QuizCloudUI = {handleRecordAction: () => { recordSyncCalls++; return true; }};
+  clickRecord();
+  ok(recordSyncCalls === 1 && els['#recordModal'].hidden === true,
+    '桌面已登录时点记录按钮直接触发现有同步逻辑，不再弹备份弹窗');
+  win.QuizCloudUI = {handleRecordAction: () => { recordSyncCalls++; return false; }};
+  clickRecord();
+  ok(recordSyncCalls === 2 && els['#recordModal'].hidden === false,
+    '桌面直接同步逻辑返回 false 时回退打开备份弹窗');
+  env.api.closeRecordModal();
+  win.QuizCloudUI = realCloudUI;
+  env.api.showCloudToast('已同步 v3', 'ok');
+  ok(els['#cloudToast'].hidden === false && els['#cloudToast'].textContent === '已同步 v3'
+    && els['#cloudToast'].className.includes('ok'), '同步结果轻提示显示文字与成功样式');
+  env.api.showCloudToast('', '');
+  ok(els['#cloudToast'].hidden === true, '清空提示文字会隐藏轻提示');
+
+  const envMobile = createEnv({}, {window: {matchMedia: (q) => ({matches: /max-width:\s*760px/.test(q), media: q})}});
+  let mobileRecordSyncCalls = 0;
+  envMobile.window.QuizCloudUI = {handleRecordAction: () => { mobileRecordSyncCalls++; return true; }};
+  envMobile.fire('click', {
+    target: {tagName: 'BUTTON', dataset: {rec: 'open'}, closest: (s) => s === '[data-rec]' ? {dataset: {rec: 'open'}} : null},
+    preventDefault() {},
+  });
+  ok(mobileRecordSyncCalls === 0 && envMobile.els['#recordModal'].hidden === false,
+    '手机端点记录按钮保持打开备份弹窗，不走桌面直接同步');
 
   console.log(fails ? `\n${fails} 项失败` : '\n全部通过');
   process.exit(fails ? 1 : 0);
