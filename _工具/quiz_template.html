@@ -54,9 +54,10 @@ main{max-width:980px;margin:0 auto;padding:14px}
 .opt.right{border-color:var(--ok);background:#122a1c}
 .opt.wrong{border-color:var(--no);background:#2c1416}
 .opt.mine{box-shadow:inset 0 0 0 1px var(--no)}
-.ans{margin-top:7px;padding:7px 10px;border-radius:9px;background:#111820;border:1px solid var(--bd);white-space:pre-wrap;word-break:break-word;line-height:1.5}
+.ans{margin-top:7px;padding:7px 10px;border-radius:9px;background:#111820;border:1px solid var(--bd);word-break:break-word;line-height:1.5}
 .ans b{color:var(--ok)}
-.ans-answer,.ans-explain,.ans-source,.ans-note{margin:0;line-height:1.5}
+/* 只在实际文本块保留换行，容器不再继承 pre-wrap，避免子元素间空白被渲染成空行。 */
+.ans-answer,.ans-explain,.ans-source,.ans-note{margin:0;line-height:1.5;white-space:pre-wrap;word-break:break-word}
 .ans>.ans-explain,.ans>.ans-source,.ans>.ans-note{margin-top:2px}
 .ans .stat{line-height:1.5}
 .bar{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
@@ -1222,6 +1223,15 @@ function render(){
   $('#box').innerHTML = card(cur, m);
 }
 
+// 答案区按需拼接成连续 HTML，不夹带模板换行/缩进：避免隐藏模块或容器空白把答案框撑空。
+function buildAnsBlock(q, visible){
+  const parts = [`<div class="ans-answer"><b>答案：</b>${ansText(q)}</div>`];
+  if (q.explain) parts.push(`<div class="ans-explain" data-ui="explain"><span class="stat">解析：${esc(q.explain)}</span></div>`);
+  parts.push(`<div class="ans-source" data-ui="source"><span class="stat">来源：${esc((q.sources || []).join(' , '))}</span></div>`);
+  if (q.answerSource !== '正确答案') parts.push('<div class="ans-note" data-ui="answerNote"><span class="stat">⚠ 该答案取自作业作答记录，若作业被判错请以课本为准</span></div>');
+  return `<div class="ans" style="display:${visible ? 'block' : 'none'}">${parts.join('')}</div>`;
+}
+
 function card(q, m){
   const v = window.__v;
   const mem = m === 'mem';
@@ -1256,12 +1266,7 @@ function card(q, m){
     h += `<div class="verdict ${v.ok ? 'ok' : (v.ok === null ? '' : 'no')}" data-ui="verdict">${v.ok === true ? '✔ 正确，自动进入下一题' : v.ok === false ? '✘ 答错了 —— 已加入错题集，看完解析再下一题' : '⚠ 这道题老师没标注答案，按作业答案对照'}`
       + `<span>你选：${esc(pickedText || '（未选）')}　正确：${esc(ansDisp)}</span></div>`;
   }
-  h += `<div class="ans" style="display:${(showAns || done) ? 'block' : 'none'}">
-        <div class="ans-answer"><b>答案：</b>${ansText(q)}</div>
-        ${q.explain ? '<div class="ans-explain" data-ui="explain"><span class="stat">解析：' + esc(q.explain) + '</span></div>' : ''}
-        <div class="ans-source" data-ui="source"><span class="stat">来源：${esc((q.sources || []).join(' , '))}</span></div>
-        ${q.answerSource !== '正确答案' ? '<div class="ans-note" data-ui="answerNote"><span class="stat">⚠ 该答案取自作业作答记录，若作业被判错请以课本为准</span></div>' : ''}
-      </div>`;
+  h += buildAnsBlock(q, showAns || done);
   const btns = [];
   const verdictShown = !!(v && v.id === q.id);
   if (!mem) {

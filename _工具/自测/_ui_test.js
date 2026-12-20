@@ -770,6 +770,22 @@ const wrongDisp = (q) => api.displayOptions(q).map((o) => o.key).find((k) => !co
   ok(mobileRecordSyncCalls === 0 && envMobile.els['#recordModal'].hidden === false,
     '手机端点记录按钮保持打开备份弹窗，不走桌面直接同步');
 
+  console.log('\n[20] 背题模式答案区：模板不夹带空白空行');
+  const ansProbe = {
+    id: 999001, type: 'single', stem: '测试题干',
+    options: [{key: 'A', text: '甲'}, {key: 'B', text: '乙'}],
+    answerLetters: 'A', answerSource: '正确答案', count: 1, sources: ['自测'], explain: '测试解析',
+  };
+  const ansCard = api.card(ansProbe, 'mem');
+  const ansStart = ansCard.indexOf('<div class="ans"');
+  const ansEnd = ansCard.indexOf('<div class="bar"', ansStart);
+  const ansHtml = ansCard.slice(ansStart, ansEnd);
+  ok(ansCard.includes('<div class="ans" style="display:block"><div class="ans-answer">'),
+    '答案区容器与答案块之间没有模板换行/缩进');
+  ok(ansHtml.endsWith('</div></div>') && /<\/div><div class="ans-explain"/.test(ansHtml)
+    && /<\/div><div class="ans-source"/.test(ansHtml) && !/[\r\n]/.test(ansHtml),
+    '答案/解析/来源块连续拼接，答案区不含换行空行');
+
   console.log(fails ? `\n${fails} 项失败` : '\n全部通过');
   process.exit(fails ? 1 : 0);
 })();
