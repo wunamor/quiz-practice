@@ -1,0 +1,342 @@
+{
+  "说明": "人工校对规则：由 build_quiz.py 自动读取。exclude 剔除不在期末简答考纲的题目；overrides 修正原页缺少官方答案或解析的题目；idAliases 保留旧题号。",
+  "idAliases": {
+    "作业-06-59114850::214438082": 120
+  },
+  "exclude": {
+    "作业-10-57292721::214438085": {
+      "reason": "文件操作实验报告，非简答题，且不在三套卷阅读程序考点内",
+      "basis": "《00-考试要求与复习指南.md》第二节：简答只考三套卷的 15 个阅读程序考点（函数/循环/字符串/pandas/正则/绘图），未包含文件流与随机访问"
+    },
+    "作业-03-56565949::214438088": {
+      "reason": "类与继承实验报告，非简答题，且不在三套卷阅读程序考点内",
+      "basis": "《00-考试要求与复习指南.md》第二节：三套卷考纲未包含面向对象、类定义与继承"
+    },
+    "作业-10-55892443::214438077": {
+      "reason": "Python 基础实验报告要求，非简答题，不在三套卷阅读程序考点内",
+      "basis": "《00-考试要求与复习指南.md》第一节、第二节：简答题型为阅读程序写结果；考纲未列实验报告"
+    },
+    "作业-06-57651426::214438081": {
+      "reason": "程序调试与异常处理实验报告，非简答题，不在三套卷阅读程序考点内",
+      "basis": "《00-考试要求与复习指南.md》第二节：三套卷考纲未包含异常处理与调试实验报告"
+    },
+    "作业-01-59362157::214438084": {
+      "reason": "机器学习实验报告，考纲明确不考机器学习，且非简答题",
+      "basis": "《00-考试要求与复习指南.md》第二节：考纲里没有机器学习，项目12实验十二优先级最低/直接跳过"
+    },
+    "作业-01-58114288::214580066": {
+      "reason": "文件写入操作简答题，不在三套卷阅读程序考点内",
+      "basis": "《00-考试要求与复习指南.md》第二节：三套卷考纲未包含文件写入（open/write）"
+    },
+    "作业-08-58694821::214648488": {
+      "reason": "DataFrame 基础操作题（展示前5行），不在三套卷阅读程序考点内",
+      "basis": "《00-考试要求与复习指南.md》第二节：pandas 仅考创建与赋值、groupby/agg/idxmax、逻辑切片、sort_values、replace、astype、向量化运算与 np.where"
+    },
+    "作业-08-58694821::214648491": {
+      "reason": "DataFrame 统计信息题（describe），不在三套卷阅读程序考点内",
+      "basis": "《00-考试要求与复习指南.md》第二节：pandas 阅读程序考点清单未包含 describe/统计信息"
+    },
+    "作业-08-58694821::214648490": {
+      "reason": "DataFrame 数据类型查看题（dtypes），不在三套卷阅读程序考点内",
+      "basis": "《00-考试要求与复习指南.md》第二节：pandas 阅读程序考点清单未包含 dtypes"
+    },
+    "作业-08-58694821::214648489": {
+      "reason": "DataFrame 行列数查看题（shape），不在三套卷阅读程序考点内",
+      "basis": "《00-考试要求与复习指南.md》第二节：pandas 阅读程序考点清单未包含 shape"
+    },
+    "作业-08-58694821::214648492": {
+      "reason": "DataFrame 与 Series 区别的概念简答，不是阅读程序题",
+      "basis": "《00-考试要求与复习指南.md》第一节：简答题为阅读以下 Python 程序、注释含义并写运行结果"
+    },
+    "作业-01-56619389::214538611": {
+      "reason": "全局变量概念简答，不是阅读程序题，且不在三套卷考点内",
+      "basis": "《00-考试要求与复习指南.md》第一节、第二节：简答题型为阅读程序写结果，考点清单未列全局变量概念"
+    },
+    "作业-12-56889207::214438078": {
+      "reason": "Python 容器实验报告，非简答题，不在三套卷阅读程序考点内",
+      "basis": "《00-考试要求与复习指南.md》第一节、第二节：简答题型为阅读程序写结果；考纲未列容器实验报告"
+    }
+  },
+  "overrides": {
+    "作业-02-59362105::214648443": {
+      "answer": "C",
+      "answerSource": "人工校对",
+      "explain": "scatter() 用于绘制散点图；plot() 默认画折线图，bar() 画柱状图。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 C",
+      "basis": "matplotlib.pyplot.scatter 绘制散点图"
+    },
+    "作业-02-59362105::214648444": {
+      "answer": "C",
+      "answerSource": "人工校对",
+      "explain": "pie() 用于绘制饼图，展示各部分占整体的比例。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 C",
+      "basis": "matplotlib.pyplot.pie 绘制饼图"
+    },
+    "作业-02-59362105::214648445": {
+      "answer": "A",
+      "answerSource": "人工校对",
+      "explain": "xlabel() 设置 x 轴名称；ylabel() 设置 y 轴名称，xticks()/yticks() 设置刻度。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 A",
+      "basis": "matplotlib.pyplot.xlabel 设置 x 轴标签"
+    },
+    "作业-02-59362105::214648446": {
+      "answer": "C",
+      "answerSource": "人工校对",
+      "explain": "matplotlib 没有 font.type 配置项；中文字体通过 font.sans-serif 等参数设置。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 C",
+      "basis": "matplotlib rcParams 使用 font.family/font.sans-serif，不存在 font.type"
+    },
+    "作业-02-59362105::214648447": {
+      "answer": "B",
+      "answerSource": "人工校对",
+      "explain": "Matplotlib 常用 plt.plot() 等函数绘图，plt.draw() 只是重绘当前画布，不是主要绘图方法。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 B",
+      "basis": "matplotlib.pyplot.plot 绘图；draw 仅重新绘制"
+    },
+    "作业-02-59362105::214648448": {
+      "answer": "B",
+      "answerSource": "人工校对",
+      "explain": "饼图适合展示数据的构成，即各部分占整体的比例。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 B",
+      "basis": "饼图用于展示构成/占比"
+    },
+    "作业-02-59362105::214648449": {
+      "answer": "A",
+      "answerSource": "人工校对",
+      "explain": "柱状图适合比较多个分类数据的数值大小。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 A",
+      "basis": "柱状图用于分类数据比较"
+    },
+    "作业-02-59362105::214648450": {
+      "answer": "C",
+      "answerSource": "人工校对",
+      "explain": "箱线图通过四分位数和离群点展示数据的离散程度。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 C",
+      "basis": "箱线图展示数据离散程度"
+    },
+    "作业-02-59362105::214648451": {
+      "answer": "A",
+      "answerSource": "人工校对",
+      "explain": "直方图用连续区间统计频数，适合展示数据的分布情况。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 A",
+      "basis": "直方图展示连续数据分布"
+    },
+    "作业-02-59362105::214648452": {
+      "answer": "C",
+      "answerSource": "人工校对",
+      "explain": "marker 参数设置数据点标记样式；color/linestyle/linewidth 分别控制颜色、线型和线宽。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 C",
+      "basis": "matplotlib plot 的 marker 参数指定数据点标记"
+    },
+    "作业-02-59362105::214648461": {
+      "answer": "B",
+      "answerSource": "人工校对",
+      "explain": "bar() 用于绘制柱状图；scatter() 画散点图，plot() 默认画折线图。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 B",
+      "basis": "matplotlib.pyplot.bar 绘制柱状图"
+    },
+    "作业-02-59362105::214648462": {
+      "answer": "A",
+      "answerSource": "人工校对",
+      "explain": "subplot() 用于创建或选择子图；plot()/bar()/scatter() 都是具体图形绘制函数。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 A",
+      "basis": "matplotlib.pyplot.subplot 创建子图"
+    },
+    "作业-02-59362105::214648463": {
+      "answer": "D",
+      "answerSource": "人工校对",
+      "explain": "data['a'] 含 A、B、C 三个分类，plt.bar 以 data['b'] 为高度画出 3 根柱，因此是带 3 个数据的柱状图。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 D",
+      "basis": "代码 plt.bar(x, height) 中 x=data['a'] 有 3 行、height=data['b']"
+    },
+    "作业-02-59362105::214648464": {
+      "answer": "C",
+      "answerSource": "人工校对",
+      "explain": "matplotlib 是 Python 常用的绘图与数据可视化库。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 C",
+      "basis": "matplotlib 主要用于数据可视化"
+    },
+    "作业-02-59362105::214648465": {
+      "answer": "D",
+      "answerSource": "人工校对",
+      "explain": "plt.figure() 用于创建新的图形（画布）；plot() 绘图，show() 显示图形。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 D",
+      "basis": "matplotlib.pyplot.figure 创建图形"
+    },
+    "作业-02-59362105::214648466": {
+      "answer": "B",
+      "answerSource": "人工校对",
+      "explain": "plt.title() 设置图表标题；xlabel() 设置 x 轴标签。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 B",
+      "basis": "matplotlib.pyplot.title 设置标题"
+    },
+    "作业-02-59362105::214648467": {
+      "answer": "A",
+      "answerSource": "人工校对",
+      "explain": "plt.savefig('filename.png') 将当前图形保存为 PNG 文件。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 A",
+      "basis": "matplotlib.pyplot.savefig 保存当前图形"
+    },
+    "作业-02-59362105::214648468": {
+      "answer": "D",
+      "answerSource": "人工校对",
+      "explain": "pie() 绘制饼图；bar()/barh() 画柱状/条形图，hist() 画直方图。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 D",
+      "basis": "matplotlib.pyplot.pie 绘制饼图"
+    },
+    "作业-02-59362105::214648469": {
+      "answer": "B",
+      "answerSource": "人工校对",
+      "explain": "图例应在绘制图形之后添加，否则可能没有可对应的图形对象；坐标轴标签可在绘图前后设置。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 B",
+      "basis": "matplotlib legend 依赖已绘制的带 label 的图元，通常在 plot 之后调用"
+    },
+    "作业-02-59362105::214648470": {
+      "answer": "B",
+      "answerSource": "人工校对",
+      "explain": "broken_barh() 用于绘制间断条形图（分段水平条形图）。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 B",
+      "basis": "matplotlib.pyplot.broken_barh 绘制间断条形图"
+    },
+    "作业-02-59362105::214648471": {
+      "answer": "D",
+      "answerSource": "人工校对",
+      "explain": "\"r*:\" 中 r 表示红色、* 表示五角星标记、: 表示短虚线（点线）。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 D",
+      "basis": "matplotlib 格式字符串：颜色 r、标记 *、线型 :"
+    },
+    "作业-02-59362105::214648472": {
+      "answer": "D",
+      "answerSource": "人工校对",
+      "explain": "折线图以时间为横轴展示数据变化趋势，最常用于时间序列。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 D",
+      "basis": "折线图用于展示数据随时间的变化趋势"
+    },
+    "作业-02-59362105::214648473": {
+      "answer": "A",
+      "answerSource": "人工校对",
+      "explain": "plt.grid() 用于开启或关闭图形网格线。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 A",
+      "basis": "matplotlib.pyplot.grid 设置网格线"
+    },
+    "作业-02-59362105::214648474": {
+      "answer": "A",
+      "answerSource": "人工校对",
+      "explain": "坐标轴标签的 rotation 属性用于设置文字旋转角度。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 A",
+      "basis": "matplotlib Text 的 rotation 参数设置旋转角度"
+    },
+    "作业-02-59362105::214648453": {
+      "answer": "ACD",
+      "answerSource": "人工校对",
+      "explain": "柱状图可比较各组、散点图可比较两个变量、折线图可比较变化趋势；饼图只展示构成比例。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 ACD",
+      "basis": "分组比较可用柱状图、散点图、折线图；饼图用于构成占比"
+    },
+    "作业-02-59362105::214648454": {
+      "answer": "CD",
+      "answerSource": "人工校对",
+      "explain": "散点图可观察两个变量的相关关系，折线图可展示两个指标随同一序列的变化联系。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 CD",
+      "basis": "散点图与折线图用于展示变量之间联系"
+    },
+    "作业-02-59362105::214648455": {
+      "answer": "C",
+      "answerSource": "人工校对",
+      "explain": "散点图用于观察两个变量之间的相关性。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 C",
+      "basis": "散点图展示两个变量的相关性"
+    },
+    "作业-02-59362105::214648456": {
+      "answer": "CD",
+      "answerSource": "人工校对",
+      "explain": "plt.subplot() 与 plt.subplots() 都可创建子图；plt.add_subplot() 不存在，plt.sub_plot() 也不是有效函数。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认选 CD",
+      "basis": "matplotlib.pyplot 提供 subplot 和 subplots"
+    },
+    "作业-02-59362105::214648458": {
+      "answer": "对",
+      "answerSource": "人工校对",
+      "explain": "plt.xlim() 和 plt.ylim() 分别用于设置 x 轴、y 轴的显示范围。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认判断为对",
+      "basis": "matplotlib.pyplot.xlim/ylim 设置坐标轴范围"
+    },
+    "作业-02-59362105::214648459": {
+      "answer": "对",
+      "answerSource": "人工校对",
+      "explain": "plt.savefig() 可将当前 matplotlib 图形保存为图片等文件。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认判断为对",
+      "basis": "matplotlib.pyplot.savefig 保存图形文件"
+    },
+    "作业-02-59362105::214648475": {
+      "answer": "对",
+      "answerSource": "人工校对",
+      "explain": "plt.xticks() 用于设置 x 轴刻度位置，并可同时指定刻度标签。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认判断为对",
+      "basis": "matplotlib.pyplot.xticks 设置刻度与标签"
+    },
+    "作业-02-59362105::214648476": {
+      "answer": "对",
+      "answerSource": "人工校对",
+      "explain": "plt.subplots(2, 2) 创建 2 行 2 列、共 4 个子图的网格。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认判断为对",
+      "basis": "matplotlib.pyplot.subplots(nrows=2, ncols=2) 创建 2×2 子图"
+    },
+    "作业-02-59362105::214648477": {
+      "answer": "对",
+      "answerSource": "人工校对",
+      "explain": "plt.figure(figsize=(宽, 高)) 可在创建图形时设置尺寸。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认判断为对",
+      "basis": "matplotlib.pyplot.figure 的 figsize 参数设置图形尺寸"
+    },
+    "作业-02-59362105::214648478": {
+      "answer": "对",
+      "answerSource": "人工校对",
+      "explain": "plt.xlabel() 用于设置 x 轴标签。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认判断为对",
+      "basis": "matplotlib.pyplot.xlabel 设置 x 轴标签"
+    },
+    "作业-02-59362105::214648479": {
+      "answer": "错",
+      "answerSource": "人工校对",
+      "explain": "图形精度取决于数据质量、绘图方式和分辨率等，数据量越大并不等于图形越精确。",
+      "explainSource": "人工补充",
+      "reason": "原页仅存隐藏的作业作答记录，无教师正确答案，人工确认判断为错",
+      "basis": "数据量与图形精确度无必然正比关系"
+    }
+  }
+}
