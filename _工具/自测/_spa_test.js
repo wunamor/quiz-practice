@@ -81,6 +81,42 @@ const BANKS = {
 };
 const TYPE_GROUP = t => (t === 'single' || t === 'multi' || t === 'judge') ? t : 'short';
 
+// ---- 考纲标签 mock：大数据 3 章 4 个知识点；英语无标签目录（兼容空目录） ----
+const TAG_CATALOGS = {
+  bigdata: {
+    tagsVersion: 1,
+    chapters: [
+      {key: 'p1', name: '掌握Python编程基础'},
+      {key: 'p2', name: '组织程序和项目文件'},
+      {key: 'p3', name: '面向对象的程序设计'},
+    ],
+    points: [
+      {key: 'p1-a', name: '变量与数据类型', chapter: 'p1'},
+      {key: 'p1-b', name: '流程控制', chapter: 'p1'},
+      {key: 'p2-a', name: '函数与模块', chapter: 'p2'},
+      {key: 'p3-a', name: '类与对象', chapter: 'p3'},
+    ],
+  },
+  english: {tagsVersion: 0, chapters: [], points: []},
+};
+(function assignQuestionTags() {
+  const chapters = ['p1', 'p2', 'p3'];
+  const pointsByChapter = {p1: ['p1-a', 'p1-b'], p2: ['p2-a'], p3: ['p3-a']};
+  const map = {};
+  BANKS.bigdata.forEach((q, i) => {
+    const chapter = chapters[i % chapters.length];
+    const list = pointsByChapter[chapter];
+    const points = [list[i % list.length]];
+    q.chapter = chapter;
+    q.points = points;
+    map[String(q.id)] = {chapter, points: points.slice()};
+  });
+  TAG_CATALOGS.bigdata.questions = map;
+})();
+const expectedChapterCount = (key, chapter) => BANKS[key].filter(q => q.chapter === chapter).length;
+const expectedPointsCount = (key, points) => BANKS[key]
+  .filter(q => Array.isArray(q.points) && q.points.some(p => points.includes(p))).length;
+
 function hash32(str) {
   let h = 2166136261 >>> 0;
   for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
@@ -140,6 +176,12 @@ function createServer(options) {
     if (types.length) arr = arr.filter(q => types.includes(TYPE_GROUP(q.type)));
     const kw = String(query.kw || '').trim().toLowerCase();
     if (kw) arr = arr.filter(q => q.stem.toLowerCase().includes(kw));
+    const chapter = String(query.chapter || '').trim();
+    if (chapter) arr = arr.filter(q => q.chapter === chapter);
+    const pointTokens = Array.isArray(query.points)
+      ? query.points.map(String)
+      : String(query.points || '').split(',').map(s => s.trim()).filter(Boolean);
+    if (pointTokens.length) arr = arr.filter(q => Array.isArray(q.points) && q.points.some(p => pointTokens.includes(p)));
     const ids = parseIdTokens(query.ids, key);
     if (ids) { const want = new Set(ids); arr = arr.filter(q => want.has(q.id)); }
     const exclude = parseIdTokens(query.exclude, key);
@@ -171,7 +213,21 @@ function createServer(options) {
     if (req.path === '/subjects' && req.method === 'GET') {
       return resp(200, {subjects: clone(CATALOG), version: 3});
     }
-    let m = req.path.match(/^\/subjects\/([^/]+)\/questions$/);
+    let m = req.path.match(/^\/subjects\/([^/]+)\/tags$/);
+    if (m && req.method === 'GET') {
+      const key = decodeURIComponent(m[1]);
+      const subject = CATALOG.find(s => s.key === key);
+      if (!subject) return resp(404, {error: 'subject_not_found', message: '科目不存在或未开放'});
+      const cat = TAG_CATALOGS[key];
+      return resp(200, {
+        subjectKey: key, subjectName: subject.name, version: 3,
+        tagsVersion: cat ? cat.tagsVersion : 0,
+        chapters: cat ? clone(cat.chapters) : [],
+        points: cat ? clone(cat.points) : [],
+        questions: cat && cat.questions ? clone(cat.questions) : {},
+      });
+    }
+    m = req.path.match(/^\/subjects\/([^/]+)\/questions$/);
     if (m && req.method === 'GET') {
       const key = decodeURIComponent(m[1]);
       const subject = CATALOG.find(s => s.key === key);
@@ -259,6 +315,7 @@ function createServer(options) {
   };
   api.questionReqs = () => requests.filter(r => /\/questions$/.test(r.path));
   api.examReqs = () => requests.filter(r => /\/exam$/.test(r.path));
+  api.tagReqs = () => requests.filter(r => /\/tags$/.test(r.path));
   api.lastReq = () => requests[requests.length - 1];
   return api;
 }
@@ -305,6 +362,7 @@ const EL_DEFAULTS = {
   cloudAdminFold: {hidden: true}, cloudUserBox: {hidden: true}, sortWrap: {hidden: true}, wrongBar: {hidden: true},
   kwClear: {hidden: true}, settingsPanel: {}, uiCompact: {checked: false}, prog: {style: {width: ''}},
   order: {value: 'seq'}, collection: {value: 'all'}, sort: {value: 'wrong'}, mode: {value: ''},
+  chapter: {value: ''}, tagFilter: {hidden: true}, points: {}, chapterStats: {hidden: true},
 };
 
 function createSpaEnv(opts) {
@@ -441,6 +499,33 @@ function installTypeBoxes(env, checked) {
   env.els['#types'].querySelectorAll = () => boxes;
   env.api.buildTypes();
   return boxes;
+}
+// 假 DOM 的知识点复选框：每次查询按当前 innerHTML 重建（保留模板绑定的 onchange 与测试改过的 checked）。
+function installPointBoxes(env) {
+  const el = env.els['#points'];
+  let lastHtml = null;
+  let boxes = [];
+  el.querySelectorAll = () => {
+    if (el.innerHTML !== lastHtml) {
+      lastHtml = el.innerHTML;
+      const found = [];
+      const re = /<input type="checkbox" class="point-cb" value="([^"]+)"([^>]*)>/g;
+      let m;
+      while ((m = re.exec(el.innerHTML))) found.push({value: m[1], checked: /\bchecked\b/.test(m[2]), onchange: null});
+      boxes = found;
+    }
+    return boxes;
+  };
+  return el;
+}
+function pointBoxes(env) {
+  return env.els['#points'].querySelectorAll('input[type=checkbox]');
+}
+function togglePoint(env, key, checked) {
+  const box = pointBoxes(env).find(b => b.value === key);
+  if (!box) throw new Error('找不到知识点复选框：' + key);
+  box.checked = checked;
+  if (box.onchange) box.onchange();
 }
 function lastQuestionReq(env) {
   const list = env.server.questionReqs();
@@ -1902,6 +1987,217 @@ function lastExamReq(env) {
       && env.els['#box'].innerHTML.includes('大数据分析 第1题')
       && env.els['#stat'].textContent.includes('第 1 / 100 题'),
       '网络恢复后点击重试成功加载首屏 30 题并渲染第 1 题');
+  }
+
+  section('14. 考纲标签：目录、章节/知识点筛选、题卡标签、按章统计、模考与备份');
+  {
+    const server = createServer();
+    const env = createSpaEnv({server, search: '?subject=bigdata'});
+    await settle(env);
+    const api = env.api;
+    installPointBoxes(env);
+    api.renderTagControls();
+    const tagReq = server.tagReqs()[0];
+    ok(server.tagReqs().length === 1 && tagReq.path === '/subjects/bigdata/tags' && tagReq.method === 'GET',
+      '/tags 请求当前科目考纲标签目录');
+    ok(env.els['#tagFilter'].hidden === false
+      && env.els['#chapter'].innerHTML.includes('全部章节')
+      && env.els['#chapter'].innerHTML.includes('value="p1"')
+      && env.els['#chapter'].innerHTML.includes('掌握Python编程基础'),
+      '标签目录返回后显示章节下拉（全部章节 + 目录章节）');
+    ok(pointBoxes(env).map(b => b.value).join(',') === 'p1-a,p1-b,p2-a,p3-a',
+      '未选章节时显示全部知识点复选框');
+    ok(env.els['#box'].innerHTML.includes('data-tag-chapter="p1"')
+      && env.els['#box'].innerHTML.includes('掌握Python编程基础')
+      && env.els['#box'].innerHTML.includes('data-tag-point="p1-a"')
+      && env.els['#box'].innerHTML.includes('变量与数据类型'),
+      '题卡展示章节与知识点名称标签');
+
+    // 按章统计：初始未练习显示 —
+    const stats0 = api.chapterStats();
+    const p1s0 = stats0.find(s => s.key === 'p1');
+    ok(env.els['#chapterStats'].hidden === false && stats0.length === 3
+      && p1s0.total === expectedChapterCount('bigdata', 'p1')
+      && p1s0.practiced === 0 && p1s0.correct === 0 && p1s0.rate === null
+      && env.els['#chapterStats'].innerHTML.includes('掌握Python编程基础')
+      && env.els['#chapterStats'].innerHTML.includes('—'),
+      '按章统计初始：总题数正确、未练习显示 —');
+
+    // 选择章节：请求 chapter=p1，并只显示本章知识点
+    env.els['#chapter'].value = 'p1';
+    env.els['#chapter'].onchange();
+    await settle(env);
+    ok(api.st().chapter === 'p1' && api.st().points.length === 0
+      && lastQuestionReq(env).query.chapter === 'p1' && !('points' in lastQuestionReq(env).query)
+      && api.bankState().total === expectedChapterCount('bigdata', 'p1')
+      && pointBoxes(env).map(b => b.value).join(',') === 'p1-a,p1-b',
+      '选择章节发送 chapter=p1、总题数正确，知识点只显示本章');
+
+    // 选择知识点：chapter=p1&points=p1-a
+    togglePoint(env, 'p1-a', true);
+    await settle(env);
+    ok(api.st().points.join(',') === 'p1-a'
+      && lastQuestionReq(env).query.chapter === 'p1' && lastQuestionReq(env).query.points === 'p1-a'
+      && api.bankState().total === expectedPointsCount('bigdata', ['p1-a'])
+      && api.pool().every(q => q.chapter === 'p1' && q.points.includes('p1-a')),
+      '知识点筛选按 chapter + points 组合请求并过滤题库');
+
+    // 切章清除跨章知识点并刷新复选框列表
+    env.els['#chapter'].value = 'p2';
+    env.els['#chapter'].onchange();
+    await settle(env);
+    ok(api.st().chapter === 'p2' && api.st().points.length === 0
+      && lastQuestionReq(env).query.chapter === 'p2' && !('points' in lastQuestionReq(env).query)
+      && pointBoxes(env).map(b => b.value).join(',') === 'p2-a',
+      '切章清除不属于新章节的已选知识点并刷新复选框');
+    togglePoint(env, 'p2-a', true);
+    await settle(env);
+    ok(api.st().points.join(',') === 'p2-a' && lastQuestionReq(env).query.points === 'p2-a',
+      '新章节下选择知识点按 chapter=p2&points=p2-a 请求');
+
+    // 清空章节后多选知识点：points 为 OR 语义
+    env.els['#chapter'].value = '';
+    env.els['#chapter'].onchange();
+    togglePoint(env, 'p1-a', true);
+    await settle(env);
+    const orPoints = ['p1-a', 'p2-a'];
+    ok(api.st().chapter === '' && api.st().points.join(',') === 'p1-a,p2-a'
+      && !('chapter' in lastQuestionReq(env).query)
+      && lastQuestionReq(env).query.points === 'p1-a,p2-a'
+      && api.bankState().total === expectedPointsCount('bigdata', orPoints)
+      && api.pool().every(q => q.points.some(p => orPoints.includes(p))),
+      '知识点多选按 OR 条件请求 points=p1-a,p2-a');
+
+    // 标签与题型/关键词组合
+    api.setState({chapter: 'p1', points: ['p1-a'], types: ['single'], kw: '关键词1'});
+    api.renderTagControls();
+    api.render();
+    await settle(env);
+    const comboReq = lastQuestionReq(env);
+    const comboExpected = BANKS.bigdata.filter(q => q.chapter === 'p1' && q.points.includes('p1-a')
+      && q.type === 'single' && q.stem.includes('关键词1')).length;
+    ok(comboReq.query.chapter === 'p1' && comboReq.query.points === 'p1-a'
+      && comboReq.query.types === 'single' && comboReq.query.kw === '关键词1'
+      && api.bankState().total === comboExpected,
+      '标签筛选与题型/关键词条件同时交给后端');
+
+    // 按章统计：attempts.total>0 才算已练，total=0 不计入
+    api.setState({
+      attempts: {
+        1: {total: 1, wrong: 0, lastWrongAt: 0, lastPick: 'A'},
+        2: {total: 2, wrong: 1, lastWrongAt: 1, lastPick: 'B'},
+        3: {total: 0, wrong: 0, lastWrongAt: 0, lastPick: ''},
+      },
+      right: {1: 1},
+    });
+    api.render();
+    const stats1 = api.chapterStats();
+    const p1s1 = stats1.find(s => s.key === 'p1');
+    const p2s1 = stats1.find(s => s.key === 'p2');
+    const p3s1 = stats1.find(s => s.key === 'p3');
+    ok(p1s1.practiced === 1 && p1s1.correct === 1 && p1s1.rate === 100
+      && p2s1.practiced === 1 && p2s1.correct === 0 && p2s1.rate === 0
+      && p3s1.practiced === 0 && p3s1.correct === 0 && p3s1.rate === null,
+      '按章统计：正确数/已练数与百分比正确，attempts.total=0 不算已练');
+    ok(env.els['#chapterStats'].innerHTML.includes('data-chapter="p1"')
+      && env.els['#chapterStats'].innerHTML.includes('data-rate="100"')
+      && env.els['#chapterStats'].innerHTML.includes('100%')
+      && env.els['#chapterStats'].innerHTML.includes('data-rate="0"')
+      && env.els['#chapterStats'].innerHTML.includes('data-rate=""'),
+      '按章统计面板输出各章 data 属性与正确率文本');
+
+    // 真实作答后统计即时更新
+    api.setState({});
+    api.applyModeSwitch('quiz');
+    await settle(env);
+    const q1 = api.pool().find(q => q.id === 1);
+    api.chooseKey(q1, displayKeyForCanon(api, q1, 'A'));
+    await settle(env);
+    const p1live = api.chapterStats().find(s => s.key === 'p1');
+    ok(api.st().attempts[1] && api.st().attempts[1].total === 1 && api.st().right[1] === 1
+      && p1live.practiced === 1 && p1live.correct === 1 && p1live.rate === 100,
+      '真实作答后按章统计立即更新');
+
+    // 备份导出/导入 chapter/points，旧备份缺省为空
+    api.setState({chapter: 'p2', points: ['p2-a'], mode: 'quiz'});
+    api.renderTagControls();
+    const exported = JSON.parse(api.buildRecordText());
+    ok(exported.state.chapter === 'p2' && exported.state.points.join(',') === 'p2-a',
+      '记录备份导出包含 chapter/points');
+    const imported = api.parseRecordText(JSON.stringify({
+      app: 'xxtquiz-record', version: 1, subjectKey: 'bigdata',
+      state: {chapter: 'p3', points: ['p3-a'], attempts: {}},
+    }));
+    ok(!imported.error && imported.state.chapter === 'p3' && imported.state.points.join(',') === 'p3-a',
+      '记录备份导入解析 chapter/points');
+    api.applyImportedState(imported.state);
+    await settle(env);
+    ok(api.st().chapter === 'p3' && api.st().points.join(',') === 'p3-a'
+      && env.els['#chapter'].value === 'p3' && pointBoxes(env).map(b => b.value).join(',') === 'p3-a',
+      '导入后同步章节/知识点筛选控件');
+    const legacy = api.parseRecordText(JSON.stringify({
+      app: 'xxtquiz-record', version: 1, subjectKey: 'bigdata',
+      state: {attempts: {1: {total: 1, wrong: 0, lastWrongAt: 0, lastPick: 'A'}}},
+    }));
+    ok(!legacy.error && legacy.state.chapter === '' && legacy.state.points.length === 0,
+      '旧备份没有标签字段时默认为空筛选');
+    const badImport = api.parseRecordText(JSON.stringify({
+      app: 'xxtquiz-record', version: 1, subjectKey: 'bigdata',
+      state: {chapter: 'p9', points: ['p9-a']},
+    }));
+    api.applyImportedState(badImport.state);
+    await settle(env);
+    ok(api.st().chapter === '' && api.st().points.length === 0
+      && env.els['#tagFilter'].hidden === false,
+      '导入目录中不存在的章节/知识点时自动清理');
+
+    // 模考 payload 携带标签筛选
+    api.setState({chapter: 'p1', points: ['p1-a'], types: [], kw: ''});
+    api.renderTagControls();
+    api.render();
+    await settle(env);
+    api.applyModeSwitch('exam');
+    await settle(env);
+    const examReq = lastExamReq(env);
+    ok(examReq.body.chapter === 'p1' && Array.isArray(examReq.body.points)
+      && examReq.body.points.join(',') === 'p1-a'
+      && api.examList().every(q => q.chapter === 'p1' && q.points.includes('p1-a')),
+      '模考 POST body 携带 chapter/points，后端只组该标签题目');
+  }
+
+  {
+    // 切科时挂起的 /tags 请求被 abort；即使不理会 abort，迟到响应也不能污染当前科目。
+    const server = createServer({honorAbort: false});
+    const hold = server.holdNext(req => /\/tags$/.test(req.path));
+    const env = createSpaEnv({server, search: '?subject=bigdata'});
+    const api = env.api;
+    api.switchSubject('english');
+    await settle(env);
+    const engBox = env.els['#box'].innerHTML;
+    ok(api.subjectKey() === 'english' && server.tagReqs().length === 2
+      && server.tagReqs()[1].path === '/subjects/english/tags'
+      && env.els['#tagFilter'].hidden === true && env.els['#chapterStats'].hidden === true,
+      '切科后英语 /tags 返回空目录并隐藏标签筛选与按章统计');
+    hold.release();
+    await settle(env);
+    ok(api.subjectKey() === 'english' && api.tagState('bigdata').data === null
+      && env.els['#box'].innerHTML === engBox && env.els['#tagFilter'].hidden === true,
+      '迟到的大数据 /tags 响应被丢弃，不污染当前英语页面');
+  }
+
+  {
+    // 标签接口失败：静默降级为无标签界面，题库本身照常可用。
+    const server = createServer();
+    server.failNext(req => /\/tags$/.test(req.path), 500,
+      {error: 'internal_error', message: '标签服务不可用'}, 'GET');
+    const env = createSpaEnv({server, search: '?subject=bigdata'});
+    await settle(env);
+    const api = env.api;
+    ok(server.tagReqs().length === 1 && api.tagState('bigdata').error
+      && env.els['#tagFilter'].hidden === true && env.els['#chapterStats'].hidden === true
+      && api.bankState().items.length === 30 && api.bankState().total === 100
+      && env.els['#box'].innerHTML.includes('data-id="1"'),
+      '标签请求失败时静默降级：隐藏标签控件，题库与答题照常');
   }
 
   if (fails) {

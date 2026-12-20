@@ -15,7 +15,10 @@ const COURSE_ROOT = path.resolve(CLOUD_ROOT, '..');
 const REGISTRY_PATH = path.join(COURSE_ROOT, '题目', '_科目索引.json');
 const QUESTIONS_ROOT = path.join(COURSE_ROOT, '题目');
 const KEY_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const CHAPTER_KEY_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const TAG_KEY_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const TYPE_GROUPS = ['single', 'multi', 'judge'];
+const LABEL_FILE = '_考纲标签.json';
 
 // 极简 .env 读取：只补齐尚未设置的环境变量，便于本地直接运行脚本。
 function loadDotEnv(file) {
@@ -39,11 +42,12 @@ function typeGroupOf(type) {
   return TYPE_GROUPS.includes(type) ? type : 'short';
 }
 
-// 稳定内容 hash：只取影响题目内容/答案/解析的字段，顺序固定。
+// 稳定内容 hash：只取影响题目内容/答案/解析/标签的字段，顺序固定。
 function contentHashOf(row) {
   const payload = JSON.stringify([
     row.type, row.stem, row.optionsJson, row.answerLetters, row.answer,
     row.answerSource, row.hotCount, row.sourcesJson, row.explainText, row.explainSource,
+    row.chapter || '', row.pointsJson || '',
   ]);
   return createHash('sha256').update(payload, 'utf8').digest('hex');
 }
@@ -81,6 +85,8 @@ function buildQuestionRow(subjectKey, raw, index, nowMs) {
     sourcesJson: JSON.stringify(sources),
     explainText: String(raw.explain || ''),
     explainSource: String(raw.explainSource || ''),
+    chapter: '',
+    pointsJson: null,
     contentHash: '',
     status: 'active',
     updatedAtMs: nowMs,
@@ -89,9 +95,103 @@ function buildQuestionRow(subjectKey, raw, index, nowMs) {
   return row;
 }
 
+// 读取并校验 `<科目目录>/数据/_考纲标签.json`；不存在返回 null。
+// 校验项：subjectKey 一致、章节/知识点 key 合法且不重复、知识点属于声明章节、
+// questions 与有效题目一一对应、每题 points 非空且都属于主章节。
+function readLabels(subject, rows, questionsRoot) {
+  const file = path.join(questionsRoot, subject.dir, '数据', LABEL_FILE);
+  if (!fs.existsSync(file)) return null;
+  let raw;
+  try {
+    raw = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  } catch (err) {
+    throw new Error(`${subject.key} 读取考纲标签失败：${file}：${err.message}`);
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`${subject.key} 考纲标签顶层需为 JSON 对象`);
+  }
+  if (raw.subjectKey !== subject.key) {
+    throw new Error(`${subject.key} 考纲标签 subjectKey 不一致：${JSON.stringify(raw.subjectKey)}`);
+  }
+  const version = Number.isInteger(raw.version) && raw.version > 0 ? raw.version : 1;
+  const rawChapters = Array.isArray(raw.chapters) ? raw.chapters : [];
+  const chapterKeys = new Set();
+  const chapters = [];
+  for (let i = 0; i < rawChapters.length; i++) {
+    const item = rawChapters[i] && typeof rawChapters[i] === 'object' ? rawChapters[i] : {};
+    const key = typeof item.key === 'string' ? item.key.trim() : '';
+    const name = typeof item.name === 'string' ? item.name.trim() : '';
+    if (!CHAPTER_KEY_RE.test(key) || !name) {
+      throw new Error(`${subject.key} 考纲标签章节第 ${i + 1} 项不合法`);
+    }
+    if (chapterKeys.has(key)) throw new Error(`${subject.key} 考纲标签章节 key 重复：${key}`);
+    chapterKeys.add(key);
+    const order = Number.isFinite(Number(item.order)) ? Number(item.order) : chapters.length + 1;
+    chapters.push({key, name, order});
+  }
+  if (!chapters.length) throw new Error(`${subject.key} 考纲标签缺少有效章节`);
+  const rawPoints = Array.isArray(raw.points) ? raw.points : [];
+  const pointChapter = new Map();
+  const points = [];
+  for (let i = 0; i < rawPoints.length; i++) {
+    const item = rawPoints[i] && typeof rawPoints[i] === 'object' ? rawPoints[i] : {};
+    const key = typeof item.key === 'string' ? item.key.trim() : '';
+    const name = typeof item.name === 'string' ? item.name.trim() : '';
+    const chapter = typeof item.chapter === 'string' ? item.chapter.trim() : '';
+    if (!TAG_KEY_RE.test(key) || !name) {
+      throw new Error(`${subject.key} 考纲标签知识点第 ${i + 1} 项不合法`);
+    }
+    if (pointChapter.has(key)) throw new Error(`${subject.key} 考纲标签知识点 key 重复：${key}`);
+    if (!chapterKeys.has(chapter)) {
+      throw new Error(`${subject.key} 考纲标签知识点 ${key} 所属章节不存在：${chapter}`);
+    }
+    pointChapter.set(key, chapter);
+    points.push({key, name, chapter});
+  }
+  if (!points.length) throw new Error(`${subject.key} 考纲标签缺少有效知识点`);
+
+  const qmap = raw.questions;
+  if (!qmap || typeof qmap !== 'object' || Array.isArray(qmap)) {
+    throw new Error(`${subject.key} 考纲标签 questions 需为以题号为键的对象`);
+  }
+  const ids = rows.map(row => String(row.questionId));
+  const idSet = new Set(ids);
+  const missing = ids.filter(id => !(id in qmap));
+  const extra = Object.keys(qmap).filter(id => !idSet.has(id));
+  if (missing.length) throw new Error(`${subject.key} 考纲标签缺少题目映射：${missing.slice(0, 20).join(', ')}`);
+  if (extra.length) throw new Error(`${subject.key} 考纲标签存在多余题目映射：${extra.slice(0, 20).join(', ')}`);
+  const tagsById = new Map();
+  for (const id of ids) {
+    const item = qmap[id];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error(`${subject.key} 题 ${id} 的考纲标签映射需为对象`);
+    }
+    const chapter = typeof item.chapter === 'string' ? item.chapter.trim() : '';
+    if (!chapterKeys.has(chapter)) {
+      throw new Error(`${subject.key} 题 ${id} 引用了未知章节：${chapter}`);
+    }
+    if (!Array.isArray(item.points) || !item.points.length) {
+      throw new Error(`${subject.key} 题 ${id} 缺少知识点`);
+    }
+    const seen = [];
+    for (const rawPoint of item.points) {
+      const point = typeof rawPoint === 'string' ? rawPoint.trim() : '';
+      if (!pointChapter.has(point)) throw new Error(`${subject.key} 题 ${id} 引用了未知知识点：${rawPoint}`);
+      if (pointChapter.get(point) !== chapter) {
+        throw new Error(`${subject.key} 题 ${id} 的知识点 ${point} 不属于章节 ${chapter}`);
+      }
+      if (seen.includes(point)) throw new Error(`${subject.key} 题 ${id} 的知识点重复：${point}`);
+      seen.push(point);
+    }
+    tagsById.set(id, {chapter, points: seen});
+  }
+  return {catalog: {version, chapters, points}, byId: tagsById};
+}
+
 // 读取某科题库；文件不存在时返回 null（planned 科目或尚未构建的科目）。
-function readBank(subject, nowMs) {
-  const file = path.join(QUESTIONS_ROOT, subject.dir, '数据', 'questions.json');
+function readBank(subject, nowMs, questionsRoot) {
+  questionsRoot = questionsRoot || QUESTIONS_ROOT;
+  const file = path.join(questionsRoot, subject.dir, '数据', 'questions.json');
   if (!fs.existsSync(file)) return null;
   let obj;
   try {
@@ -100,7 +200,7 @@ function readBank(subject, nowMs) {
     throw new Error(`读取题库失败 ${file}：${err.message}`);
   }
   const questions = Array.isArray(obj && obj.questions) ? obj.questions : [];
-  if (!questions.length) return [];
+  if (!questions.length) return {rows: [], tags: null};
   const seen = new Set();
   const rows = questions.map((raw, index) => {
     const row = buildQuestionRow(subject.key, raw, index, nowMs);
@@ -108,13 +208,23 @@ function readBank(subject, nowMs) {
     seen.add(row.questionId);
     return row;
   });
-  return rows;
+  const labels = readLabels(subject, rows, questionsRoot);
+  if (labels) {
+    for (const row of rows) {
+      const tag = labels.byId.get(String(row.questionId));
+      row.chapter = tag.chapter;
+      row.pointsJson = JSON.stringify(tag.points);
+      row.contentHash = contentHashOf(row);
+    }
+  }
+  return {rows, tags: labels ? labels.catalog : null};
 }
 
 // 可注入 repository 的导入主流程（测试用内存仓库，线上脚本用 MySQL 仓库）。
 export async function importBanks(opts) {
   const repository = opts.repository;
   const registryPath = opts.registryPath || REGISTRY_PATH;
+  const questionsRoot = opts.questionsRoot || QUESTIONS_ROOT;
   const now = opts.now || (() => Date.now());
   const log = opts.log || (() => {});
   if (!fs.existsSync(registryPath)) throw new Error(`缺少科目注册表：${registryPath}`);
@@ -134,8 +244,9 @@ export async function importBanks(opts) {
       if (!KEY_RE.test(key) || !name || !dir || /[\\/]|\.\./.test(dir)) {
         throw new Error(`科目注册表第 ${i + 1} 条不合法：${JSON.stringify(item)}`);
       }
-      const rows = status === 'active' ? readBank({key, name, dir}, nowMs) : null;
-      const activeRows = rows || [];
+      const bank = status === 'active' ? readBank({key, name, dir}, nowMs, questionsRoot) : null;
+      const activeRows = bank ? bank.rows : [];
+      const bankTags = bank ? bank.tags : null;
       const existingRows = await tx.listQuestionsForImport(key);
       const existingById = new Map(existingRows.map(r => [r.question_id, r]));
       const existingSubject = await tx.getSubject(key);
@@ -145,7 +256,7 @@ export async function importBanks(opts) {
         await tx.upsertSubject({
           subjectKey: key, name, dirName: dir, sortOrder: order, status,
           questionCount: 0, singleCount: 0, multiCount: 0, judgeCount: 0, shortCount: 0, hotCount: 0,
-          version: 0, updatedAtMs: nowMs,
+          version: 0, tags: null, updatedAtMs: nowMs,
         });
       }
 
@@ -171,13 +282,17 @@ export async function importBanks(opts) {
         if (row.hotCount > 1) hotCount += 1;
       }
       const changed = inserted + updated + archived > 0;
+      const tagsChanged = JSON.stringify(existingSubject ? existingSubject.tags || null : null)
+        !== JSON.stringify(bankTags);
       const summaryRow = {
         subjectKey: key, name, dirName: dir, sortOrder: order, status,
         questionCount: activeRows.length,
         singleCount: counts.single, multiCount: counts.multi,
         judgeCount: counts.judge, shortCount: counts.short,
         hotCount,
-        version: (existingSubject ? existingSubject.version : 0) + (changed || !existingSubject ? 1 : 0),
+        version: (existingSubject ? existingSubject.version : 0)
+          + (changed || tagsChanged || !existingSubject ? 1 : 0),
+        tags: bankTags,
         updatedAtMs: nowMs,
       };
       const metaChanged = !existingSubject
@@ -190,7 +305,8 @@ export async function importBanks(opts) {
         || existingSubject.multi_count !== summaryRow.multiCount
         || existingSubject.judge_count !== summaryRow.judgeCount
         || existingSubject.short_count !== summaryRow.shortCount
-        || existingSubject.hot_count !== summaryRow.hotCount;
+        || existingSubject.hot_count !== summaryRow.hotCount
+        || tagsChanged;
       if (changed || metaChanged) {
         await tx.upsertSubject(summaryRow);
       } else {
@@ -205,12 +321,15 @@ export async function importBanks(opts) {
         recordDeleted = migration.deleted;
       }
       summary.push({
-        key, name, status, bankFound: rows !== null, total: activeRows.length,
+        key, name, status, bankFound: bank !== null, total: activeRows.length,
         inserted, updated, skipped, archived, version: summaryRow.version,
+        tagChapters: bankTags ? bankTags.chapters.length : 0,
+        tagPoints: bankTags ? bankTags.points.length : 0,
         recordMoved, recordDeleted,
       });
       log(`[${key}] ${name}：active=${status === 'active' ? '是' : '否'} 题库 ${activeRows.length} 题，`
         + `新增 ${inserted} / 更新 ${updated} / 跳过 ${skipped} / 归档 ${archived}，`
+        + `标签 ${bankTags ? `${bankTags.chapters.length} 章 ${bankTags.points.length} 知识点` : '无'}，`
         + `version=${summaryRow.version}，旧记录迁移 ${recordMoved} 条（清理冲突 ${recordDeleted} 条）`);
     }
   });

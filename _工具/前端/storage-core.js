@@ -3,6 +3,9 @@
 (function (global) {
   'use strict';
   const TYPE_DEFS = [['single', '单选'], ['multi', '多选'], ['judge', '判断'], ['short', '简答/其他']];
+  // 考纲标签 key 格式：与服务端/导入校验保持一致；只接受合法章节与知识点标识。
+  const CHAPTER_KEY_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+  const POINT_KEY_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
   // 桌面端可配置模块的稳定 ID；模板负责文案与 DOM 标记，这里负责存档校验与同步合并。
   const UI_MODULE_KEYS = [
     'search', 'saveState', 'record', 'cloud', 'progress',
@@ -45,6 +48,11 @@
       collection: ['all', 'remain', 'wrong', 'wrongRemain', 'hot'].includes(src.collection) ? src.collection : 'all',
       mode: ['mem', 'quiz', 'exam'].includes(src.mode) ? src.mode : 'mem',
       kw: typeof src.kw === 'string' ? src.kw : '',
+      // 章节筛选为单值；知识点筛选为多选数组，过滤非法 key 并去重（顺序保留）。
+      chapter: typeof src.chapter === 'string' && CHAPTER_KEY_RE.test(src.chapter) ? src.chapter : '',
+      points: Array.isArray(src.points)
+        ? Array.from(new Set(src.points.filter(p => typeof p === 'string' && POINT_KEY_RE.test(p))))
+        : [],
       modeTipDismissed: !!src.modeTipDismissed,
       idx: Number.isFinite(+src.idx) ? Math.max(0, +src.idx) : 0,
       picks: objCopy(src.picks),

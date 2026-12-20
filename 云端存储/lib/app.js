@@ -271,6 +271,11 @@ export function createApp(opts = {}) {
         sendJson(res, 200, await service.listQuestions(segments[1], query));
         return;
       }
+      // 公开：科目考纲标签目录与题目标签映射（供章节/知识点筛选与按章正确率统计）。
+      if (head === 'subjects' && segments.length === 3 && segments[2] === 'tags' && method === 'GET') {
+        sendJson(res, 200, await service.getSubjectTags(segments[1]));
+        return;
+      }
       // 公开：全真模考由后端按当前筛选池组卷。
       if (head === 'subjects' && segments.length === 3 && segments[2] === 'exam' && method === 'POST') {
         sendJson(res, 200, await service.createExam(segments[1], body));

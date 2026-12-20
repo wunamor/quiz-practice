@@ -72,6 +72,9 @@
       putRecord: (subject, payload) => request('PUT', '/records/' + encodeURIComponent(subject), payload),
       // 统一题库公开接口：科目清单、分页题目与后端组卷模考。
       getSubjects: (options) => request('GET', '/subjects', undefined, undefined, options),
+      // 科目考纲标签目录与逐题映射（章节/知识点筛选与按章正确率统计共用）。
+      getTags: (subjectKey, options) =>
+        request('GET', '/subjects/' + encodeURIComponent(subjectKey) + '/tags', undefined, undefined, options),
       getQuestions: (subjectKey, query, options) =>
         request('GET', '/subjects/' + encodeURIComponent(subjectKey) + '/questions', undefined, query, options),
       createExam: (subjectKey, payload, options) =>

@@ -29,6 +29,11 @@ function matchesQuestion(row, subjectKey, opts) {
   if (Array.isArray(opts.ids) && !opts.ids.includes(row.question_id)) return false;
   if (Array.isArray(opts.excludeIds) && opts.excludeIds.includes(row.question_id)) return false;
   if (opts.hotOnly && !(row.hot_count > 1)) return false;
+  if (opts.chapter && row.chapter !== opts.chapter) return false;
+  if (Array.isArray(opts.points) && opts.points.length) {
+    const pts = Array.isArray(row.points) ? row.points : [];
+    if (!opts.points.some(p => pts.includes(p))) return false;
+  }
   return true;
 }
 
@@ -289,6 +294,7 @@ export function createMemoryRepository() {
           short_count: subject.shortCount,
           hot_count: subject.hotCount,
           version: subject.version,
+          tags: subject.tags == null ? null : clone(subject.tags),
           updated_at_ms: subject.updatedAtMs,
         });
       },
@@ -307,6 +313,20 @@ export function createMemoryRepository() {
         const filtered = Array.from(state.questions.values()).filter(row =>
           matchesQuestion(row, subjectKey, opts) && ['single', 'multi', 'judge'].includes(row.type_group));
         return sortQuestions(filtered, Object.assign({}, opts, {order: 'rand'})).map(clone);
+      },
+
+      async listQuestionTagMap(subjectKey) {
+        const out = {};
+        const rows = Array.from(state.questions.values())
+          .filter(row => row.subject_key === subjectKey && row.status === 'active')
+          .sort((a, b) => (a.seq - b.seq) || (a.question_id - b.question_id));
+        for (const row of rows) {
+          out[String(row.question_id)] = {
+            chapter: row.chapter || '',
+            points: Array.isArray(row.points) ? row.points.slice() : [],
+          };
+        }
+        return out;
       },
 
       async listQuestionsForImport(subjectKey) {
@@ -342,6 +362,8 @@ export function createMemoryRepository() {
           explain_text: q.explainText,
           explain_source: q.explainSource,
           content_hash: q.contentHash,
+          chapter: q.chapter || '',
+          points: q.pointsJson ? JSON.parse(q.pointsJson) : [],
           status: q.status,
           updated_at_ms: q.updatedAtMs,
         });

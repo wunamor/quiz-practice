@@ -1,6 +1,10 @@
 // 云端存储后端接口自测：内存仓库 + 真实 HTTP 端口，不连接 MySQL。
 // 用法：node 自测/api_test.js
 import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createApp } from '../lib/app.js';
 import { loadConfig, createService, MAX_STATE_BYTES } from '../lib/service.js';
 import { createMemoryRepository } from './memory-repository.js';
@@ -831,6 +835,221 @@ try {
       && await repository.getRecord(bobId, '大数据分析') === null
       && (await repository.getRecord(bobId, 'bigdata')).version === 3,
       'import script migrates remaining legacy cloud records');
+  }
+
+  section('13. exam tags (catalog + chapter/points filters + exam + import validation)');
+  {
+    const examClient = createClient();
+    const tagsRes = await rawHttp('GET', '/subjects/bigdata/tags', {});
+    const tags = tagsRes.json || {};
+    const qmap = tags.questions || {};
+    const entries = Object.entries(qmap);
+    ok(tagsRes.status === 200 && tags.subjectKey === 'bigdata' && tags.subjectName === '大数据分析'
+      && tags.tagsVersion === 1 && Array.isArray(tags.chapters) && tags.chapters.length === 12
+      && Array.isArray(tags.points) && tags.points.length === 62 && entries.length === 337,
+      'GET tags returns 12 chapters / 62 points / 337 question mappings');
+    ok(tags.chapters[0] && tags.chapters[0].key === 'p1' && tags.chapters[0].name === '掌握Python编程基础'
+      && tags.points[0] && tags.points[0].key === 'p1-env' && tags.points[0].chapter === 'p1',
+      'tags catalog exposes ordered chapter and point metadata');
+    ok(qmap['1'] && qmap['1'].chapter === 'p9' && Array.isArray(qmap['1'].points)
+      && qmap['1'].points.includes('p9-modify'), 'tags questions map exposes per-question chapter and points');
+    const subjectsWithTags = await rawHttp('GET', '/subjects', {});
+    const bigSub = subjectsWithTags.json && subjectsWithTags.json.subjects && subjectsWithTags.json.subjects[0];
+    ok(bigSub && bigSub.tagsVersion === 1 && (await repository.getSubject('bigdata')).tags.version === 1,
+      'subjects expose tagsVersion and store tags catalog');
+
+    const countByChapter = key => entries.filter(([, t]) => t.chapter === key).length;
+    const countByPoint = key => entries.filter(([, t]) => t.points.includes(key)).length;
+
+    const ch9 = await rawHttp('GET', '/subjects/bigdata/questions?chapter=p9&limit=200', {});
+    ok(ch9.status === 200 && ch9.json.total === countByChapter('p9') && ch9.json.total === 43
+      && ch9.json.items.length === 43 && ch9.json.items.every(q => q.chapter === 'p9'
+        && Array.isArray(q.points) && q.points.every(p => qmap[String(q.id)].points.includes(p))),
+      'chapter filter returns whole chapter and public questions carry tags');
+    const ch7 = await rawHttp('GET', '/subjects/bigdata/questions?chapter=p7&limit=200', {});
+    ok(ch7.status === 200 && ch7.json.total === 0 && ch7.json.items.length === 0,
+      'empty chapter filter returns zero without error');
+
+    const pOp = await rawHttp('GET', '/subjects/bigdata/questions?points=p1-op&limit=200', {});
+    ok(pOp.status === 200 && pOp.json.total === countByPoint('p1-op') && pOp.json.total > 0
+      && pOp.json.items.every(q => q.points.includes('p1-op')),
+      'points filter matches questions containing the knowledge point');
+    const pDedup = await rawHttp('GET', '/subjects/bigdata/questions?points=p1-op,p1-op&limit=200', {});
+    ok(pDedup.status === 200 && pDedup.json.total === pOp.json.total,
+      'points filter deduplicates repeated keys');
+    const pOr = await rawHttp('GET', '/subjects/bigdata/questions?points=p1-op,p1-flow&limit=200', {});
+    const expectedOr = entries.filter(([, t]) => t.points.includes('p1-op') || t.points.includes('p1-flow')).length;
+    ok(pOr.status === 200 && pOr.json.total === expectedOr && pOr.json.total > pOp.json.total
+      && pOr.json.items.every(q => q.points.includes('p1-op') || q.points.includes('p1-flow')),
+      'multiple points use OR semantics');
+
+    const chPoint = await rawHttp('GET', '/subjects/bigdata/questions?chapter=p1&points=p1-op&types=single&limit=200', {});
+    const expectedCombo = entries.filter(([, t]) => t.chapter === 'p1'
+      && t.points.includes('p1-op')).length;
+    ok(chPoint.status === 200 && chPoint.json.items.length > 0
+      && chPoint.json.items.every(q => q.chapter === 'p1' && q.points.includes('p1-op') && q.type === 'single')
+      && chPoint.json.total === chPoint.json.items.length && chPoint.json.total <= expectedCombo,
+      'chapter + points + types combine with AND semantics');
+    const chOtherPoint = await rawHttp('GET', '/subjects/bigdata/questions?chapter=p4&points=p1-op', {});
+    ok(chOtherPoint.status === 200 && chOtherPoint.json.total === 0,
+      'chapter and point from different chapters yields empty intersection');
+    const chKw = await rawHttp('GET', '/subjects/bigdata/questions?chapter=p9&kw=' + encodeURIComponent(ch9.json.items[0].stem.slice(0, 4)), {});
+    ok(chKw.status === 200 && chKw.json.items.every(q => q.chapter === 'p9' && q.stem.toLowerCase()
+      .includes(ch9.json.items[0].stem.slice(0, 4).toLowerCase())),
+      'chapter filter combines with keyword search');
+    const chExcl = await rawHttp('GET', '/subjects/bigdata/questions?chapter=p9&limit=200&exclude='
+      + ch9.json.items.slice(0, 2).map(q => q.uid).join(','), {});
+    ok(chExcl.status === 200 && chExcl.json.total === 41
+      && !chExcl.json.items.some(q => q.id === ch9.json.items[0].id || q.id === ch9.json.items[1].id),
+      'chapter filter combines with exclude');
+
+    const badChapterFmt = await rawHttp('GET', '/subjects/bigdata/questions?chapter=P9', {});
+    const badChapterMulti = await rawHttp('GET', '/subjects/bigdata/questions?chapter=p1,p2', {});
+    const badChapterUnknown = await rawHttp('GET', '/subjects/bigdata/questions?chapter=p99', {});
+    ok(badChapterFmt.status === 400 && badChapterFmt.json.error === 'invalid_chapter'
+      && badChapterMulti.status === 400 && badChapterMulti.json.error === 'invalid_chapter'
+      && badChapterUnknown.status === 400 && badChapterUnknown.json.error === 'invalid_chapter',
+      'invalid, multi-value or unknown chapter returns 400 invalid_chapter');
+    const badPointFmt = await rawHttp('GET', '/subjects/bigdata/questions?points=BadPoint', {});
+    const badPointUnknown = await rawHttp('GET', '/subjects/bigdata/questions?points=p99-x', {});
+    const tooManyPoints = Array.from({length: 65}, (_, i) => 'p1-x' + i).join(',');
+    const badPointCount = await rawHttp('GET', '/subjects/bigdata/questions?points=' + tooManyPoints, {});
+    ok(badPointFmt.status === 400 && badPointFmt.json.error === 'invalid_points'
+      && badPointUnknown.status === 400 && badPointUnknown.json.error === 'invalid_points'
+      && badPointCount.status === 400 && badPointCount.json.error === 'invalid_points',
+      'invalid, unknown or >64 points returns 400 invalid_points');
+
+    const examChapter = await examClient.req('POST', '/subjects/bigdata/exam', {
+      body: {chapter: 'p9', types: ['judge'], seed: 'exam-tag-ch'},
+    });
+    ok(examChapter.status === 200 && examChapter.json.items.length > 0
+      && examChapter.json.items.every(q => q.chapter === 'p9' && q.type === 'judge')
+      && examChapter.json.counts.single === 0 && examChapter.json.counts.multi === 0,
+      'exam respects chapter filter');
+    const examPoints = await examClient.req('POST', '/subjects/bigdata/exam', {
+      body: {points: ['p1-op', 'p4-list'], seed: 'exam-tag-pt'},
+    });
+    ok(examPoints.status === 200 && examPoints.json.items.length > 0
+      && examPoints.json.items.every(q => q.points.includes('p1-op') || q.points.includes('p4-list'))
+      && examPoints.json.items.length === examPoints.json.counts.single + examPoints.json.counts.multi
+        + examPoints.json.counts.judge,
+      'exam respects points OR filter');
+    const examBadChapter = await examClient.req('POST', '/subjects/bigdata/exam', {body: {chapter: 'p99', seed: 'x'}});
+    const examBadPoint = await examClient.req('POST', '/subjects/bigdata/exam', {body: {points: ['p99-x'], seed: 'x'}});
+    ok(examBadChapter.status === 400 && examBadChapter.json.error === 'invalid_chapter'
+      && examBadPoint.status === 400 && examBadPoint.json.error === 'invalid_points',
+      'exam rejects unknown chapter/points');
+
+    // 临时目录导入：验证标签校验、无标签兼容、标签变化触发更新与版本递增。
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'quiz-tags-'));
+    try {
+      const realBank = JSON.parse(fs.readFileSync(
+        fileURLToPath(new URL('../../题目/大数据分析/数据/questions.json', import.meta.url)), 'utf8'
+      ).replace(/^\uFEFF/, ''));
+      const sample = realBank.questions.slice(0, 2).map(q => Object.assign({}, q, {uid: 'lab:' + q.id}));
+      const sampleIds = sample.map(q => String(q.id));
+      const writeJson = (rel, obj) => {
+        const file = path.join(tmpRoot, rel);
+        fs.mkdirSync(path.dirname(file), {recursive: true});
+        fs.writeFileSync(file, JSON.stringify(obj));
+      };
+      writeJson('lab/数据/questions.json', {questions: sample});
+      const plainSample = realBank.questions.slice(2, 3).map(q => Object.assign({}, q, {uid: 'plain:' + q.id}));
+      writeJson('plain/数据/questions.json', {questions: plainSample});
+      writeJson('registry.json', {
+        subjects: [
+          {key: 'lab', name: '标签测试', dir: 'lab', order: 10, status: 'active'},
+          {key: 'plain', name: '无标签科目', dir: 'plain', order: 20, status: 'active'},
+        ],
+      });
+      const labelV1 = {
+        version: 1, subjectKey: 'lab',
+        chapters: [{key: 'c1', name: '第一章', order: 1}, {key: 'c2', name: '第二章', order: 2}],
+        points: [
+          {key: 'c1-a', name: '点A', chapter: 'c1'},
+          {key: 'c2-a', name: '点B', chapter: 'c2'},
+        ],
+        questions: {
+          [sampleIds[0]]: {chapter: 'c1', points: ['c1-a']},
+          [sampleIds[1]]: {chapter: 'c1', points: ['c1-a']},
+        },
+      };
+      writeJson('lab/数据/_考纲标签.json', labelV1);
+
+      const tempRepo = createMemoryRepository();
+      const tempOpts = {repository: tempRepo, registryPath: path.join(tmpRoot, 'registry.json'),
+        questionsRoot: tmpRoot, now: () => clock};
+      const first = await importBanks(tempOpts);
+      const lab1 = first.summary.find(s => s.key === 'lab');
+      const labSub1 = await tempRepo.getSubject('lab');
+      ok(lab1 && lab1.inserted === 2 && lab1.version === 1 && lab1.tagChapters === 2 && lab1.tagPoints === 2
+        && labSub1 && labSub1.tags && labSub1.tags.version === 1 && labSub1.tags.chapters.length === 2,
+        'import reads label catalog and stores it on subject');
+      const labMap = await tempRepo.listQuestionTagMap('lab');
+      ok(labMap[sampleIds[0]].chapter === 'c1' && labMap[sampleIds[1]].points[0] === 'c1-a',
+        'import applies per-question chapter and points labels');
+      const tempService = createService({repository: tempRepo, config, now: () => clock});
+      const labQuestions = await tempService.listQuestions('lab', {chapter: 'c1'});
+      ok(labQuestions.items.length === 2 && labQuestions.items.every(q => q.chapter === 'c1'
+        && q.points.includes('c1-a')), 'temp service filters imported questions by chapter/points');
+      const plainTags = await tempService.getSubjectTags('plain');
+      const plainQuestions = await tempService.listQuestions('plain', {});
+      ok(plainTags.chapters.length === 0 && plainTags.points.length === 0
+        && Object.keys(plainTags.questions).length === 0 && plainTags.tagsVersion === 0
+        && plainQuestions.items.length === 1 && plainQuestions.items[0].chapter === ''
+        && Array.isArray(plainQuestions.items[0].points) && plainQuestions.items[0].points.length === 0,
+        'subject without label file stays compatible with empty tags');
+
+      const againTmp = await importBanks(tempOpts);
+      const labAgain = againTmp.summary.find(s => s.key === 'lab');
+      ok(labAgain.skipped === 2 && labAgain.updated === 0 && labAgain.version === 1,
+        're-import with unchanged labels skips and keeps version');
+
+      const labelV2 = clone(labelV1);
+      labelV2.version = 2;
+      labelV2.questions[sampleIds[1]] = {chapter: 'c2', points: ['c2-a']};
+      writeJson('lab/数据/_考纲标签.json', labelV2);
+      const changed = await importBanks(tempOpts);
+      const labChanged = changed.summary.find(s => s.key === 'lab');
+      const labSub2 = await tempRepo.getSubject('lab');
+      const labMap2 = await tempRepo.listQuestionTagMap('lab');
+      ok(labChanged.updated === 1 && labChanged.skipped === 1 && labChanged.version === 2
+        && labSub2.version === 2 && labSub2.tags.version === 2
+        && labMap2[sampleIds[1]].chapter === 'c2' && labMap2[sampleIds[1]].points[0] === 'c2-a',
+        'label change updates question hash/tags and increments subject version');
+
+      const badCross = clone(labelV2);
+      badCross.questions[sampleIds[1]] = {chapter: 'c1', points: ['c2-a']};
+      writeJson('lab/数据/_考纲标签.json', badCross);
+      let crossErr = null;
+      try { await importBanks(tempOpts); } catch (e) { crossErr = e; }
+      ok(crossErr && /不属于章节/.test(crossErr.message)
+        && (await tempRepo.getSubject('lab')).version === 2,
+        'import rejects point not belonging to declared chapter and rolls back');
+
+      const badMissing = clone(labelV2);
+      delete badMissing.questions[sampleIds[0]];
+      writeJson('lab/数据/_考纲标签.json', badMissing);
+      let missingErr = null;
+      try { await importBanks(tempOpts); } catch (e) { missingErr = e; }
+      ok(missingErr && /缺少题目映射/.test(missingErr.message), 'import rejects label missing question mapping');
+
+      const badSubject = clone(labelV2);
+      badSubject.subjectKey = 'other';
+      writeJson('lab/数据/_考纲标签.json', badSubject);
+      let subjectErr = null;
+      try { await importBanks(tempOpts); } catch (e) { subjectErr = e; }
+      ok(subjectErr && /subjectKey 不一致/.test(subjectErr.message), 'import rejects mismatched label subjectKey');
+
+      const badPoints = clone(labelV2);
+      badPoints.questions[sampleIds[0]] = {chapter: 'c1', points: []};
+      writeJson('lab/数据/_考纲标签.json', badPoints);
+      let emptyPointsErr = null;
+      try { await importBanks(tempOpts); } catch (e) { emptyPointsErr = e; }
+      ok(emptyPointsErr && /缺少知识点/.test(emptyPointsErr.message), 'import rejects empty question points');
+    } finally {
+      fs.rmSync(tmpRoot, {recursive: true, force: true});
+    }
   }
 } catch (err) {
   failed++;

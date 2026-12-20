@@ -13,6 +13,9 @@ const USERNAME_RE = /^[a-z0-9_]{3,32}$/;
 const DAY_MS = 86400000;
 const SUBJECT_KEY_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const TYPE_GROUPS = ['single', 'multi', 'judge', 'short'];
+const CHAPTER_KEY_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const POINT_KEY_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const MAX_FILTER_POINTS = 64;
 const DEFAULT_PAGE_LIMIT = 30;
 export const MAX_PAGE_LIMIT = 200;
 const MAX_FILTER_IDS = 1000;
@@ -125,6 +128,7 @@ function publicSubject(subject) {
     },
     hotCount: subject.hot_count,
     version: subject.version,
+    tagsVersion: subject.tags && Number.isFinite(Number(subject.tags.version)) ? Number(subject.tags.version) : 0,
     updatedAtMs: subject.updated_at_ms,
   };
 }
@@ -144,6 +148,8 @@ function publicQuestion(q) {
     sources: q.sources || [],
     explain: q.explain_text || '',
     explainSource: q.explain_source || '',
+    chapter: q.chapter || '',
+    points: Array.isArray(q.points) ? q.points : [],
   };
 }
 
@@ -228,6 +234,35 @@ function parseIdList(value, subjectKey, code) {
   return out;
 }
 
+// 章节筛选：只接受单值（字符串），为空表示不筛选；格式与考纲章节 key 一致。
+function parseChapter(value) {
+  if (value === undefined || value === null || value === '') return '';
+  if (Array.isArray(value) || typeof value === 'object') {
+    throw badRequest('章节筛选只支持单值', 'invalid_chapter');
+  }
+  const chapter = String(value).trim();
+  if (!chapter) return '';
+  if (!CHAPTER_KEY_RE.test(chapter)) throw badRequest('章节筛选不合法', 'invalid_chapter');
+  return chapter;
+}
+
+// 知识点筛选：支持逗号串或数组，多选语义为 OR；去重且最多 64 个。
+function parsePoints(value) {
+  if (value === undefined || value === null || value === '') return [];
+  const tokens = Array.isArray(value) ? value : String(value).split(',');
+  const out = [];
+  for (const raw of tokens) {
+    if (raw === undefined || raw === null) continue;
+    if (typeof raw === 'object') throw badRequest('知识点筛选不合法', 'invalid_points');
+    const point = String(raw).trim();
+    if (!point) continue;
+    if (!POINT_KEY_RE.test(point)) throw badRequest('知识点筛选不合法', 'invalid_points');
+    if (!out.includes(point)) out.push(point);
+  }
+  if (out.length > MAX_FILTER_POINTS) throw badRequest('一次最多筛选 64 个知识点', 'invalid_points');
+  return out;
+}
+
 // 解析题目查询参数（列表接口与模考组卷共用）。
 function parseQuestionQuery(query, subjectKey) {
   query = query || {};
@@ -242,7 +277,25 @@ function parseQuestionQuery(query, subjectKey) {
     ids,
     excludeIds: parseIdList(query.exclude, subjectKey, 'invalid_exclude'),
     hotOnly: query.hot === true || query.hot === '1' || query.hot === 'true',
+    chapter: parseChapter(query.chapter),
+    points: parsePoints(query.points),
   };
+}
+
+// 校验 chapter/points 是否在科目已导入的考纲目录中；无标签目录时不限制（兼容未导标签科目）。
+function validateTagFilter(subject, opts) {
+  const tags = subject && subject.tags;
+  if (!tags || typeof tags !== 'object' || Array.isArray(tags)) return;
+  const chapters = Array.isArray(tags.chapters) ? tags.chapters : [];
+  const points = Array.isArray(tags.points) ? tags.points : [];
+  const chapterKeys = new Set(chapters.map(c => c && c.key).filter(Boolean));
+  const pointKeys = new Set(points.map(p => p && p.key).filter(Boolean));
+  if (opts.chapter && !chapterKeys.has(opts.chapter)) {
+    throw badRequest('章节不在考纲标签目录中', 'invalid_chapter');
+  }
+  for (const point of opts.points || []) {
+    if (!pointKeys.has(point)) throw badRequest('知识点不在考纲标签目录中', 'invalid_points');
+  }
 }
 
 // 对外返回的用户结构：永远不包含 password_hash / failed_login_count / locked_until_ms。
@@ -530,6 +583,7 @@ export function createService(opts) {
     const subject = await requireActiveSubject(rawKey);
     const subjectKey = subject.subject_key;
     const opts = parseQuestionQuery(query, subjectKey);
+    validateTagFilter(subject, opts);
     const offset = parseNonNegativeInt(query.offset, 0, 'invalid_offset');
     const limit = parsePageLimit(query.limit);
     const {rows, total} = await repository.listQuestions(subjectKey, Object.assign({}, opts, {offset, limit}));
@@ -554,6 +608,7 @@ export function createService(opts) {
     const subject = await requireActiveSubject(rawKey);
     const subjectKey = subject.subject_key;
     const opts = parseQuestionQuery(input, subjectKey);
+    validateTagFilter(subject, opts);
     const rows = await repository.listExamPool(subjectKey, Object.assign({}, opts, {order: 'rand'}));
     const pick = (type, n) => rows.filter(r => r.type_group === type).slice(0, n);
     const singles = pick('single', 60);
@@ -566,6 +621,26 @@ export function createService(opts) {
       seed: opts.seed,
       items: singles.concat(multis, judges).map(publicQuestion),
       counts: {single: singles.length, multi: multis.length, judge: judges.length},
+    };
+  }
+
+  // 公开：某科目考纲标签目录 + 全部在用题目的章节/知识点映射；无标签时返回空目录与空映射。
+  async function getSubjectTags(rawKey) {
+    const subject = await requireActiveSubject(rawKey);
+    const subjectKey = subject.subject_key;
+    const tags = subject.tags && typeof subject.tags === 'object' && !Array.isArray(subject.tags)
+      ? subject.tags : null;
+    const chapters = tags && Array.isArray(tags.chapters) ? tags.chapters : [];
+    const points = tags && Array.isArray(tags.points) ? tags.points : [];
+    const questions = tags ? await repository.listQuestionTagMap(subjectKey) : {};
+    return {
+      subjectKey,
+      subjectName: subject.name,
+      version: subject.version,
+      tagsVersion: tags ? (Number(tags.version) || 0) : 0,
+      chapters,
+      points,
+      questions: questions || {},
     };
   }
 
@@ -698,7 +773,7 @@ export function createService(opts) {
   return {
     setup, register, login, authenticate, logout, me, updateUsername, updatePassword,
     getRecord, putRecord,
-    listSubjects, listQuestions, createExam,
+    listSubjects, listQuestions, createExam, getSubjectTags,
     listUsers, adminCreateUser, adminUpdateUser,
     listInvites, createInvite, revokeInvite,
   };

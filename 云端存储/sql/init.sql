@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS subjects (
   short_count INT UNSIGNED NOT NULL DEFAULT 0,
   hot_count INT UNSIGNED NOT NULL DEFAULT 0,
   version INT UNSIGNED NOT NULL DEFAULT 0,
+  tags_json MEDIUMTEXT NULL COMMENT '考纲章节与知识点目录 JSON',
   updated_at_ms BIGINT NOT NULL DEFAULT 0,
   PRIMARY KEY (subject_key),
   KEY idx_subjects_status_order (status, sort_order)
@@ -88,10 +89,13 @@ CREATE TABLE IF NOT EXISTS questions (
   explain_text MEDIUMTEXT NOT NULL,
   explain_source VARCHAR(32) NOT NULL DEFAULT '',
   content_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  chapter_key VARCHAR(32) NOT NULL DEFAULT '' COMMENT '考纲主章节 key',
+  points_json MEDIUMTEXT NULL COMMENT '考纲知识点 key 数组 JSON',
   status ENUM('active', 'archived') NOT NULL DEFAULT 'active',
   updated_at_ms BIGINT NOT NULL DEFAULT 0,
   PRIMARY KEY (subject_key, question_id),
   UNIQUE KEY uk_questions_uid (uid),
   KEY idx_questions_subject_group (subject_key, status, type_group, seq),
+  KEY idx_questions_subject_chapter (subject_key, status, chapter_key),
   CONSTRAINT fk_questions_subject FOREIGN KEY (subject_key) REFERENCES subjects (subject_key) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='统一题库题目（导入时解析入库，运行时不再解析原始 HTML）';

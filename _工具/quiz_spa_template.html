@@ -48,6 +48,24 @@ main{max-width:980px;margin:0 auto;padding:14px}
 .tag.hot{background:#3a2a12;color:var(--warn)}
 .tag.err{background:#33161a;color:#ff8f9a}
 .tag.ok{background:#12301f;color:#7ef0a8}
+.tag.chapter{background:#1d2c44;color:#8fc0ff}
+.tag.point{background:#222a36;color:#c7d3e3}
+/* 考纲标签筛选：章节单选 + 知识点多选，跟在题型/右侧筛选控件之后独占一行。 */
+.tag-filter{display:flex;flex-wrap:wrap;gap:6px;align-items:center;width:100%;margin-top:4px}
+.chapter-select-wrap{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--mut);white-space:nowrap}
+.chapter-select-wrap select{max-width:220px}
+.tag-filter .points{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+/* 按章节正确率面板：数据来自本地 attempts/right 与后端标签映射。 */
+.chapter-stats{margin:0 0 12px}
+.chapter-stats-card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:10px 12px}
+.chapter-stats-head{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline;margin-bottom:8px;font-size:13px}
+.chapter-stats-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:6px}
+.chapter-stat{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;border:1px solid var(--bd);border-radius:8px;padding:6px 8px;font-size:12px;background:#111820}
+.chapter-stat.active{border-color:var(--ac)}
+.chapter-stat .cs-name{font-weight:600;color:var(--fg)}
+.chapter-stat .cs-num{color:var(--mut)}
+.chapter-stat .cs-rate{margin-left:auto;color:#7ef0a8}
+.chapter-stat .cs-rate.none{color:var(--mut)}
 .stem{font-size:16px;margin:8px 0 14px;white-space:pre-wrap;word-break:break-word}
 .opt{display:flex;gap:10px;padding:9px 12px;border:1px solid var(--bd);border-radius:9px;margin:7px 0;cursor:pointer;transition:.12s}
 .opt:hover{border-color:var(--ac)}
@@ -227,6 +245,11 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
   .right-ctls{display:grid;grid-template-columns:1fr 1fr;gap:10px 8px;width:100%;font-size:13px}
   .right-ctls label{flex-direction:column;align-items:stretch;gap:4px;min-width:0}
   .right-ctls select,.right-ctls button{width:100%;min-height:44px;font-size:16px}
+  .tag-filter{flex-direction:column;align-items:stretch;margin-top:0}
+  .chapter-select-wrap{flex-direction:column;align-items:stretch;gap:4px}
+  .chapter-select-wrap select{max-width:none;width:100%;min-height:44px;font-size:16px}
+  .tag-filter .points{gap:8px}
+  .chapter-stats-grid{grid-template-columns:1fr}
   .shuffle-wrap{display:flex;flex-direction:column;gap:4px;min-width:0}
   /* 无字占位标签：只撑出与左侧“顺序”等标签相同的一行高度，让按钮与下拉框底部对齐。 */
   .shuffle-label{display:block;visibility:hidden;font-size:13px;line-height:inherit;margin:0}
@@ -326,6 +349,12 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
             <button id="shuffle" type="button" title="重新随机排列">重排</button>
           </div>
           </div>
+          <div id="tagFilter" class="tag-filter" hidden>
+            <label class="chapter-select-wrap" title="按章节筛选（单选）">章节
+              <select id="chapter" aria-label="章节筛选"></select>
+            </label>
+            <div id="points" class="points" role="group" aria-label="知识点（可多选，不选=全部）"></div>
+          </div>
         </div>
       </details>
       <details id="cloudFold" class="cloud-fold" data-ui="cloud" hidden>
@@ -415,6 +444,7 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
 <div id="panelMask" class="panel-mask" hidden></div>
 <main>
   <div id="context" class="context"></div>
+  <div id="chapterStats" class="chapter-stats" hidden></div>
   <div id="box"></div>
 </main>
 <div id="modeModal" class="modal-mask" role="dialog" aria-modal="true" aria-labelledby="modeModalTitle" hidden>
@@ -741,6 +771,220 @@ let kw = '';
 let heldId = 0;
 const runtimes = new Map();
 
+// ---- 考纲标签目录：按科目缓存，异步加载失败时退回无标签筛选 ----
+const tagRuntime = new Map();
+function tagStateFor(key) {
+  if (!tagRuntime.has(key)) {
+    tagRuntime.set(key, {data: null, loading: false, error: null, reqId: 0, controller: null, promise: null});
+  }
+  return tagRuntime.get(key);
+}
+// 当前科目的标签目录（包含 chapters / points / questions 映射）；未加载时返回 null。
+function activeTagData() {
+  if (!active) return null;
+  const ts = tagRuntime.get(active.key);
+  return ts && ts.data ? ts.data : null;
+}
+// 归一化后端返回的标签目录结构，缺字段时退化为空数组/空映射。
+function normalizeTagCatalog(raw) {
+  const chapters = Array.isArray(raw && raw.chapters)
+    ? raw.chapters.filter(c => c && typeof c.key === 'string' && c.key) : [];
+  const points = Array.isArray(raw && raw.points)
+    ? raw.points.filter(p => p && typeof p.key === 'string' && p.key) : [];
+  const questions = (raw && raw.questions && typeof raw.questions === 'object' && !Array.isArray(raw.questions))
+    ? raw.questions : {};
+  return {
+    chapters, points, questions,
+    tagsVersion: Number(raw && raw.tagsVersion) || 0,
+    version: Number(raw && raw.version) || 0,
+  };
+}
+// 取消某科目尚未完成的标签请求（切科时调用），并让迟到响应因 reqId 不匹配被丢弃。
+function cancelTagLoad(subject) {
+  if (!subject) return;
+  const ts = tagRuntime.get(subject.key);
+  if (!ts) return;
+  ts.reqId += 1;
+  if (ts.controller) {
+    try { ts.controller.abort(); } catch (e) {}
+    ts.controller = null;
+  }
+  ts.loading = false;
+  ts.promise = null;
+}
+// 清理状态里不属于当前考纲目录的章节/知识点筛选，返回是否发生变化。
+function sanitizeSubjectTagState(rt) {
+  if (!rt) return false;
+  const ts = tagRuntime.get(rt.key);
+  const data = ts && ts.data;
+  if (!data) return false;
+  const s = rt.st || normalizeState({});
+  const chapterKeys = new Set((data.chapters || []).map(c => c.key));
+  const pointChapter = new Map((data.points || []).map(p => [p.key, p.chapter]));
+  let changed = false;
+  if (s.chapter && !chapterKeys.has(s.chapter)) { s.chapter = ''; changed = true; }
+  const nextPoints = [];
+  (Array.isArray(s.points) ? s.points : []).forEach(key => {
+    if (!pointChapter.has(key)) { changed = true; return; }
+    if (s.chapter && pointChapter.get(key) !== s.chapter) { changed = true; return; }
+    if (!nextPoints.includes(key)) nextPoints.push(key);
+  });
+  if (nextPoints.join(',') !== (Array.isArray(s.points) ? s.points.join(',') : '')) {
+    s.points = nextPoints;
+    changed = true;
+  }
+  return changed;
+}
+// 标签目录加载完成后应用到原科目：清理失效筛选；若该科仍是当前科目再更新界面。
+function applyTagDataFor(rt) {
+  if (!rt) return;
+  const changed = sanitizeSubjectTagState(rt);
+  if (changed) rt.adapter.save(rt.st);
+  if (!active || rt !== active) return;
+  if (changed) {
+    resetView();
+    save();
+  }
+  renderTagControls();
+  render();
+}
+// 请求指定科目的考纲标签目录；已有缓存或正在加载时复用，失败静默保留无标签界面。
+function startTagLoad(rt) {
+  if (!rt) return Promise.resolve();
+  const ts = tagStateFor(rt.key);
+  if (ts.data || ts.loading) return ts.promise || Promise.resolve();
+  if (!apiAdapter || !canFetch) return Promise.resolve();
+  ts.loading = true;
+  ts.error = null;
+  const reqId = ++ts.reqId;
+  const controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  ts.controller = controller;
+  const p = apiAdapter.getTags(rt.key, controller ? {signal: controller.signal} : undefined)
+    .then(data => {
+      if (reqId !== ts.reqId) return;
+      ts.loading = false;
+      ts.controller = null;
+      ts.data = normalizeTagCatalog(data);
+      ts.promise = null;
+      applyTagDataFor(rt);
+    }, err => {
+      if (reqId !== ts.reqId) return;
+      if (err && err.name === 'AbortError') return;
+      ts.loading = false;
+      ts.controller = null;
+      ts.error = err || new Error('标签加载失败');
+      ts.promise = null;
+      if (rt === active) renderTagControls();
+    });
+  ts.promise = p;
+  return p;
+}
+
+// 渲染考纲标签筛选控件：无标签目录时隐藏；章节单选、知识点复选（选了章节只显示该章知识点）。
+function renderTagControls(){
+  const wrap = $('#tagFilter');
+  if (!wrap) return;
+  const data = activeTagData();
+  const chapters = data && Array.isArray(data.chapters) ? data.chapters : [];
+  if (!active || !data || !chapters.length) {
+    wrap.hidden = true;
+    return;
+  }
+  wrap.hidden = false;
+  const sel = $('#chapter');
+  if (sel) {
+    const cur = st.chapter && chapters.some(c => c.key === st.chapter) ? st.chapter : '';
+    sel.innerHTML = '<option value="">全部章节</option>' + chapters.map(c =>
+      `<option value="${esc(c.key)}">${esc(c.name || c.key)}</option>`).join('');
+    sel.value = cur;
+    sel.onchange = () => {
+      st.chapter = sel.value || '';
+      // 切章后清除不属于新章节的已选知识点，并刷新知识点复选框列表。
+      if (st.chapter) {
+        const pointChapter = new Map((activeTagData() && activeTagData().points || []).map(p => [p.key, p.chapter]));
+        st.points = (st.points || []).filter(k => pointChapter.get(k) === st.chapter);
+      }
+      renderTagControls();
+      resetView();
+      save();
+      render();
+    };
+  }
+  const pointsEl = $('#points');
+  if (pointsEl) {
+    const allPoints = data.points || [];
+    const shown = st.chapter ? allPoints.filter(p => p.chapter === st.chapter) : allPoints;
+    const selected = new Set(st.points || []);
+    pointsEl.innerHTML = shown.length
+      ? shown.map(p => `<label class="chk"><input type="checkbox" class="point-cb" value="${esc(p.key)}" ${selected.has(p.key) ? 'checked' : ''}><span>${esc(p.name || p.key)}</span></label>`).join('')
+      : '<span class="stat">当前章节暂无知识点</span>';
+    pointsEl.querySelectorAll('input[type=checkbox]').forEach(cb => {
+      cb.onchange = () => {
+        const boxes = Array.from(pointsEl.querySelectorAll('input[type=checkbox]'));
+        st.points = boxes.filter(x => x.checked).map(x => x.value);
+        resetView();
+        save();
+        render();
+      };
+    });
+  }
+}
+
+// 按章节统计当前科目：仅 attempts[id].total > 0 算已练，做对题数取 right 标记，无练习正确率为 null。
+function computeChapterStats(){
+  const data = activeTagData();
+  if (!data) return [];
+  const attempts = (st && st.attempts) || {};
+  const right = (st && st.right) || {};
+  const questions = (data.questions && typeof data.questions === 'object') ? data.questions : {};
+  const counts = new Map();
+  const bucket = key => {
+    if (!counts.has(key)) counts.set(key, {total: 0, practiced: 0, correct: 0});
+    return counts.get(key);
+  };
+  Object.keys(questions).forEach(id => {
+    const q = questions[id];
+    if (!q || typeof q.chapter !== 'string' || !q.chapter) return;
+    const c = bucket(q.chapter);
+    c.total += 1;
+    const a = attempts[id];
+    if (a && +a.total > 0) {
+      c.practiced += 1;
+      if (right[id]) c.correct += 1;
+    }
+  });
+  return (data.chapters || []).map(ch => {
+    const c = counts.get(ch.key) || {total: 0, practiced: 0, correct: 0};
+    return {
+      key: ch.key, name: ch.name || ch.key, total: c.total, practiced: c.practiced, correct: c.correct,
+      rate: c.practiced > 0 ? Math.round(c.correct / c.practiced * 100) : null,
+    };
+  });
+}
+
+// 渲染按章节正确率面板；无标签目录时隐藏。
+function renderChapterStats(){
+  const el = $('#chapterStats');
+  if (!el) return;
+  const stats = computeChapterStats();
+  if (!stats.length) {
+    el.hidden = true;
+    el.innerHTML = '';
+    return;
+  }
+  const cards = stats.map(s => {
+    const rateLabel = s.rate === null ? '—' : s.rate + '%';
+    return `<div class="chapter-stat${st.chapter === s.key ? ' active' : ''}" data-chapter="${esc(s.key)}" data-total="${s.total}" data-practiced="${s.practiced}" data-correct="${s.correct}" data-rate="${s.rate === null ? '' : s.rate}">`
+      + `<span class="cs-name">${esc(s.name)}</span>`
+      + `<span class="cs-num">共 ${s.total} 题 · 已练 ${s.practiced} · 做对 ${s.correct}</span>`
+      + `<span class="cs-rate${s.rate === null ? ' none' : ''}">${rateLabel}</span></div>`;
+  }).join('');
+  el.innerHTML = `<div class="chapter-stats-card"><div class="chapter-stats-head"><b>按章节正确率</b>`
+    + `<span class="stat">做对题数 ÷ 已练题数（仅统计已作答题目）</span></div>`
+    + `<div class="chapter-stats-grid">${cards}</div></div>`;
+  el.hidden = false;
+}
+
 function lsKeyFor(subject) { return LS_PREFIX + subject.key; }
 function legacyLocalKeys(subject) {
   const keys = [LS_PREFIX + subject.name + ' · 期末刷题'];
@@ -823,6 +1067,8 @@ function applyCloudStateFor(rt, nextState) {
   const next = normalizeState(nextState);
   rt.st = next;
   rt.adapter.save(next);
+  // 清理不属于当前考纲目录的标签筛选（只改原科目存档，不触碰 DOM）。
+  if (sanitizeSubjectTagState(rt)) rt.adapter.save(rt.st);
   if (!active || active.key !== rt.key) return;
   st = next;
   kw = st.kw || '';
@@ -831,6 +1077,7 @@ function applyCloudStateFor(rt, nextState) {
   window.__v = null;
   syncControls();
   buildTypes();
+  renderTagControls();
   cancelExamLoad();
   examQuestions = new Map();
   bank.needReload = true;
@@ -909,11 +1156,14 @@ function setSubjectKey(key, opts) {
     if (!opts.history) writeSubjectUrl(subject.key, false);
     return true;
   }
+  // 切走前中止旧科目尚未完成的标签请求，并递增 reqId 让迟到响应被丢弃。
+  if (active) cancelTagLoad(active);
   cancelBankLoad();
   cancelExamLoad();
   active = ensureRuntime(subject);
   st = active.st;
   active.st = st;
+  if (sanitizeSubjectTagState(active)) active.adapter.save(st);
   kw = st.kw || '';
   heldId = 0;
   window.__v = null;
@@ -925,6 +1175,8 @@ function setSubjectKey(key, opts) {
   writeSubjectUrl(subject.key, !!opts.history);
   syncControls();
   buildTypes();
+  renderTagControls();
+  startTagLoad(active);
   applyUi();
   if (cloudAvailable && window.QuizCloudUI) {
     window.QuizCloudUI.refresh({
@@ -977,6 +1229,9 @@ function normalizeQuestion(raw, subjectKey) {
     sources: Array.isArray(raw && raw.sources) ? raw.sources.map(String) : [],
     explain: (raw && raw.explain) || '',
     explainSource: (raw && raw.explainSource) || '',
+    // 考纲标签：每题一个主章节，知识点可多个。
+    chapter: typeof (raw && raw.chapter) === 'string' ? raw.chapter : '',
+    points: Array.isArray(raw && raw.points) ? raw.points.filter(p => typeof p === 'string' && p) : [],
   };
 }
 function friendlyBankError(err) {
@@ -1006,21 +1261,27 @@ function wrongIdsFor(collection) {
 }
 function buildBankQuery() {
   const coll = st.collection;
+  // 标签筛选与其它条件并行传给后端：chapter 单值；points 多选为 OR，排序后拼接保证缓存 key 稳定。
+  const chapter = st.chapter || '';
+  const points = Array.isArray(st.points) ? st.points.slice().sort() : [];
   const desc = {
     subjectKey: active.key, collection: coll, types: (st.types || []).slice().sort(),
-    kw: kw || '', order: st.order === 'rand' ? 'rand' : 'seq', seed: '', ids: [], exclude: [],
+    kw: kw || '', chapter, points,
+    order: st.order === 'rand' ? 'rand' : 'seq', seed: '', ids: [], exclude: [],
     hot: coll === 'hot', empty: false, emptyReason: '', limit: PAGE_SIZE,
   };
   const params = {limit: PAGE_SIZE};
   if (desc.types.length) params.types = desc.types.join(',');
   if (desc.kw) params.kw = desc.kw;
+  if (desc.chapter) params.chapter = desc.chapter;
+  if (desc.points.length) params.points = desc.points.join(',');
   if (coll === 'wrong' || coll === 'wrongRemain') {
     const ids = wrongIdsFor(coll);
     desc.ids = ids;
     if (!ids.length) {
       desc.empty = true;
       desc.emptyReason = coll;
-      desc.sig = JSON.stringify([active.key, coll, desc.types, desc.kw, 'empty', ids, PAGE_SIZE]);
+      desc.sig = JSON.stringify([active.key, coll, desc.types, desc.kw, desc.chapter, desc.points, 'empty', ids, PAGE_SIZE]);
       return {params: null, desc};
     }
     desc.order = 'ids';
@@ -1042,7 +1303,7 @@ function buildBankQuery() {
     }
   }
   desc.sig = JSON.stringify([
-    active.key, coll, desc.types, desc.kw, desc.order, desc.seed, desc.ids, desc.exclude, desc.hot, PAGE_SIZE,
+    active.key, coll, desc.types, desc.kw, desc.chapter, desc.points, desc.order, desc.seed, desc.ids, desc.exclude, desc.hot, PAGE_SIZE,
   ]);
   return {params, desc};
 }
@@ -1178,6 +1439,11 @@ function isMastered(q){ return !!st.right[q.id]; }
 function basePool(){
   let a = bank.items.slice();
   if (st.types.length) a = a.filter(q => st.types.includes(typeGroup(q)));
+  if (st.chapter) a = a.filter(q => q.chapter === st.chapter);
+  if (st.points && st.points.length) {
+    const sel = st.points;
+    a = a.filter(q => Array.isArray(q.points) && q.points.some(k => sel.includes(k)));
+  }
   if (st.collection !== 'all') {
     const dynamic = isDynamicCollection(st.collection);
     a = a.filter(q => inCollection(q, st.collection) || (dynamic && q.id === heldId));
@@ -1190,7 +1456,7 @@ function basePool(){
 }
 function pool(){ return basePool(); }
 function orderKey(){
-  return JSON.stringify([st.types.slice().sort(), st.collection, st.wrongSort, kw, $('#order') ? $('#order').value : st.order, st.shuffleNonce]);
+  return JSON.stringify([st.types.slice().sort(), st.collection, st.wrongSort, kw, st.chapter || '', (st.points || []).slice().sort(), $('#order') ? $('#order').value : st.order, st.shuffleNonce]);
 }
 
 function ensureBankQuery() {
@@ -1219,7 +1485,14 @@ function wrongSortList(arr){
 // ---- 页面渲染 ----
 function contextHtml(mode, count, extra){
   const typesCn = st.types.length ? st.types.map(v => (TYPE_DEFS.find(x => x[0] === v) || [v, v])[1]).join('、') : '全部题型';
-  const sub = [typesCn, (isWrongCollection(st.collection) ? SORT_NAME[st.wrongSort] || '' : '')].filter(Boolean).join(' · ');
+  const tagParts = [];
+  if (st.chapter) {
+    const data = activeTagData();
+    const ch = data && (data.chapters || []).find(c => c.key === st.chapter);
+    tagParts.push('章节：' + (ch ? (ch.name || ch.key) : st.chapter));
+  }
+  if (st.points && st.points.length) tagParts.push('知识点 ' + st.points.length + ' 个');
+  const sub = [typesCn, (isWrongCollection(st.collection) ? SORT_NAME[st.wrongSort] || '' : ''), ...tagParts].filter(Boolean).join(' · ');
   const pos = extra || (count + ' 题');
   return `<span class="ctx-badge" data-ui="contextBadges">${esc(COLL_NAME[st.collection])}</span><span class="ctx-mode" data-ui="contextBadges">${esc(MODE_NAME[mode] || mode)}</span>`
     + `<span class="ctx-sub"><span class="ctx-pos">${esc(pos)}</span><span class="ctx-filter" data-ui="contextFilter"> · ${esc(sub)}</span></span>`;
@@ -1227,6 +1500,7 @@ function contextHtml(mode, count, extra){
 
 function render(){
   const m = ($('#mode') && $('#mode').value) || st.mode;
+  renderChapterStats();
   const isWrong = isWrongCollection(st.collection);
   if ($('#sortWrap')) $('#sortWrap').hidden = !isWrong;
   if ($('#wrongBar')) $('#wrongBar').hidden = !isWrong;
@@ -1328,6 +1602,23 @@ function ansText(q){
   }
   return esc(q.answer || noAnswerText(q));
 }
+// 题卡上的考纲标签：章节与知识点名称（需已加载当前科目标签目录）。
+function questionTagHtml(q){
+  if (!q) return '';
+  const data = activeTagData();
+  if (!data) return '';
+  let h = '';
+  const ch = q.chapter && (data.chapters || []).find(c => c.key === q.chapter);
+  if (ch) h += `<span class="tag chapter" data-tag-chapter="${esc(ch.key)}">${esc(ch.name || ch.key)}</span>`;
+  if (Array.isArray(q.points) && q.points.length) {
+    const byKey = new Map((data.points || []).map(p => [p.key, p]));
+    q.points.forEach(k => {
+      const p = byKey.get(k);
+      if (p) h += `<span class="tag point" data-tag-point="${esc(p.key)}">${esc(p.name || p.key)}</span>`;
+    });
+  }
+  return h;
+}
 function card(q, m){
   const v = window.__v;
   const mem = m === 'mem';
@@ -1345,7 +1636,7 @@ function card(q, m){
     const hot = q.answerSource === '我的答案' || q.answerSource === '原页无答案' ? ' hot' : '';
     h += `<span class="tag${hot}">答案依据:${esc(q.answerSource)}</span>`;
   }
-  h += `</div><div class="stem">${esc(q.stem)}</div>`;
+  h += questionTagHtml(q) + `</div><div class="stem">${esc(q.stem)}</div>`;
   if (q.options && q.options.length) {
     displayOptions(q).forEach(o => {
       let cls = 'opt' + (mem ? ' readonly' : '');
@@ -1646,6 +1937,8 @@ function buildExamPayload(seed) {
   const desc = {collection: coll, empty: false};
   if (st.types.length) payload.types = st.types.slice().sort();
   if (kw) payload.kw = kw;
+  if (st.chapter) payload.chapter = st.chapter;
+  if (st.points && st.points.length) payload.points = st.points.slice().sort();
   if (coll === 'wrong' || coll === 'wrongRemain') {
     const ids = wrongIdsFor(coll);
     if (!ids.length) { desc.empty = true; return {payload: null, desc}; }
@@ -1821,7 +2114,8 @@ function renderExam(){
 }
 function card0(q){
   const p = (st.exam && st.exam.picks[q.id]) || [];
-  let h = `<div class="card"><div class="stem">${esc(q.stem)}</div>`;
+  const tagHtml = questionTagHtml(q);
+  let h = `<div class="card">${tagHtml ? `<div class="card-tags" data-ui="cardTags">${tagHtml}</div>` : ''}<div class="stem">${esc(q.stem)}</div>`;
   displayOptions(q).forEach(o => {
     h += `<div class="opt ${p.includes(o.canon) ? 'sel' : ''}" data-e-k="${o.key}" data-e-id="${q.id}"><span class="k">${o.key}</span><span>${esc(o.text)}</span></div>`;
   });
@@ -1849,6 +2143,7 @@ function syncControls(){
   if ($('#order')) $('#order').value = st.order;
   if ($('#sort')) $('#sort').value = st.wrongSort;
   if ($('#kw')) $('#kw').value = st.kw || '';
+  if ($('#chapter')) $('#chapter').value = st.chapter || '';
   if ($('#kwClear')) $('#kwClear').hidden = !(st.kw || '');
   if ($('#appTitle')) $('#appTitle').textContent = active.subject.name + ' · 期末刷题';
   try { document.title = active.subject.name + ' · 期末刷题'; } catch (e) {}
@@ -1998,13 +2293,14 @@ function parseRecordText(text){
     return {error: `这份备份属于「${obj.subject}」，当前页面是「${active.subject.name}」`};
   }
   const raw = (obj.state && typeof obj.state === 'object' && !Array.isArray(obj.state)) ? obj.state : obj;
-  const known = ['attempts', 'wrong', 'right', 'done', 'revealed', 'picks', 'types', 'collection', 'mode', 'idx', 'order', 'wrongSort', 'kw', 'exam', 'ui'];
+  const known = ['attempts', 'wrong', 'right', 'done', 'revealed', 'picks', 'types', 'collection', 'mode', 'idx', 'order', 'wrongSort', 'kw', 'chapter', 'points', 'exam', 'ui'];
   if (!known.some(k => k in raw)) return {error: '文本里没有刷题学习记录字段'};
   return {state: normalizeState(raw)};
 }
 function applyImportedState(nextState){
   st = normalizeState(nextState);
   active.st = st;
+  sanitizeSubjectTagState(active);
   kw = st.kw || '';
   heldId = 0;
   orderCache = {key: '', list: []};
@@ -2016,6 +2312,7 @@ function applyImportedState(nextState){
   bank.needReload = true;
   syncControls();
   buildTypes();
+  renderTagControls();
   save();
   render();
 }
@@ -2446,6 +2743,8 @@ function initSpa(){
   }
   syncControls();
   buildTypes();
+  renderTagControls();
+  startTagLoad(active);
   bindControls();
   applyUi();
   setSaveHint('记录保存在本机浏览器', 'ok');
@@ -2453,17 +2752,21 @@ function initSpa(){
   initCloud();
 }
 
-// 等异步题库/组卷与自动跳题定时器收尾，供假 DOM 回归测试使用。
+// 等异步题库/组卷/标签请求与自动跳题定时器收尾，供假 DOM 回归测试使用。
 async function whenIdle() {
   for (let i = 0; i < 100; i++) {
+    const ts = active ? tagRuntime.get(active.key) : null;
+    const tagLoading = !!(ts && ts.loading);
     const pending = [];
     if (bank.firstPromise) pending.push(bank.firstPromise);
     if (bank.morePromise) pending.push(bank.morePromise);
     if (examState.promise) pending.push(examState.promise);
+    if (ts && ts.promise) pending.push(ts.promise);
     if (pending.length) await Promise.all(pending.map(p => Promise.resolve(p).catch(() => {})));
-    if (!bank.loading && !bank.loadingMore && !examState.loading) {
+    if (!bank.loading && !bank.loadingMore && !examState.loading && !tagLoading) {
       await new Promise(r => setTimeout(r, 0));
-      if (!bank.loading && !bank.loadingMore && !examState.loading) break;
+      const ts2 = active ? tagRuntime.get(active.key) : null;
+      if (!bank.loading && !bank.loadingMore && !examState.loading && !(ts2 && ts2.loading)) break;
     } else {
       await new Promise(r => setTimeout(r, 0));
     }
@@ -2487,6 +2790,9 @@ window.__api = {
   // 渲染与交互
   pool, basePool, render, buildTypes, syncControls, chooseKey, judge, markByKey, next, prev, reveal,
   recordAttempt, markMastered, markStar, wrongAction, card, card0, examPick, renderExam, examList,
+  renderTagControls, renderChapterStats, chapterStats: computeChapterStats, activeTagData,
+  startTagLoad: () => startTagLoad(active), tagState: (key) => tagRuntime.get(key) || null,
+  questionTagHtml, buildBankQuery, buildExamPayload,
   startExam, restoreExamQuestions, wrongStat, wrongSortList, optionOrder, displayOptions,
   canonicalToDisplay, displayToCanonical, normalizeQuestion,
   hasModeProgress, applyModeSwitch, requestModeSwitch, modeModalAction,

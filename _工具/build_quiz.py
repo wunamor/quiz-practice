@@ -452,6 +452,114 @@ def load_manual_rules(data_dir):
     }
 
 
+LABEL_FILE = '_考纲标签.json'
+TAG_KEY_RE = re.compile(r'^[a-z0-9][a-z0-9_-]{0,63}$')
+CHAPTER_KEY_RE = re.compile(r'^[a-z0-9][a-z0-9_-]{0,31}$')
+
+
+def _parse_label_catalog(raw, errors):
+    """校验章节与知识点目录，返回 (chapters, points)；points 记录每个知识点所属章节。"""
+    chapters = {}
+    raw_chapters = raw.get('chapters') if isinstance(raw.get('chapters'), list) else []
+    for i, item in enumerate(raw_chapters):
+        key = str(item.get('key') or '').strip() if isinstance(item, dict) else ''
+        name = str(item.get('name') or '').strip() if isinstance(item, dict) else ''
+        if not CHAPTER_KEY_RE.fullmatch(key) or not name:
+            errors.append(f'章节第 {i + 1} 项 key 或 name 不合法')
+        elif key in chapters:
+            errors.append(f'章节 key 重复：{key}')
+        else:
+            chapters[key] = name
+    if not chapters:
+        errors.append('缺少有效章节定义')
+    points = {}
+    raw_points = raw.get('points') if isinstance(raw.get('points'), list) else []
+    for i, item in enumerate(raw_points):
+        key = str(item.get('key') or '').strip() if isinstance(item, dict) else ''
+        name = str(item.get('name') or '').strip() if isinstance(item, dict) else ''
+        chapter = str(item.get('chapter') or '').strip() if isinstance(item, dict) else ''
+        if not TAG_KEY_RE.fullmatch(key) or not name or chapter not in chapters:
+            errors.append(f'知识点第 {i + 1} 项 key、name 或所属章节不合法')
+        elif key in points:
+            errors.append(f'知识点 key 重复：{key}')
+        else:
+            points[key] = chapter
+    if not points:
+        errors.append('缺少有效知识点定义')
+    return chapters, points
+
+
+def _read_label_file(path):
+    """读取 UTF-8（可带 BOM）标签 JSON；解析失败转成清晰的校验错误。"""
+    try:
+        with open(path, encoding='utf-8-sig') as f:
+            return json.load(f)
+    except Exception as e:
+        raise ValueError(f'读取考纲标签失败：{path}：{e}')
+
+
+def _validate_label_questions(raw, qs, chapters, points, errors):
+    """逐题校验章节与知识点映射，返回按字符串题号索引的规范化结果。"""
+    qmap = raw.get('questions')
+    if not isinstance(qmap, dict):
+        errors.append('questions 需为以题号为键的对象')
+        qmap = {}
+    expected = {str(q['id']) for q in qs}
+    sort_key = lambda x: int(x) if x.isdigit() else x
+    missing = sorted(expected - set(qmap), key=sort_key)
+    extra = sorted(set(qmap) - expected, key=sort_key)
+    if missing:
+        errors.append('缺少题目映射：' + ', '.join(missing[:20]))
+    if extra:
+        errors.append('存在多余题目映射：' + ', '.join(extra[:20]))
+    normalized = {}
+    for qid_s in sorted(expected & set(qmap), key=sort_key):
+        item = qmap.get(qid_s)
+        if not isinstance(item, dict):
+            errors.append(f'题目 {qid_s} 映射需为对象')
+            continue
+        chapter = str(item.get('chapter') or '').strip()
+        if chapter not in chapters:
+            errors.append(f'题目 {qid_s} 引用了未知章节：{chapter!r}')
+            continue
+        raw_points = item.get('points')
+        if not isinstance(raw_points, list) or not raw_points:
+            errors.append(f'题目 {qid_s} 缺少知识点')
+            continue
+        seen = []
+        for p in raw_points:
+            p = str(p or '').strip()
+            if p not in points:
+                errors.append(f'题目 {qid_s} 引用了未知知识点：{p!r}')
+            elif points[p] != chapter:
+                errors.append(f'题目 {qid_s} 的知识点 {p} 不属于章节 {chapter}')
+            elif p in seen:
+                errors.append(f'题目 {qid_s} 的知识点重复：{p}')
+            else:
+                seen.append(p)
+        if seen:
+            normalized[qid_s] = {'chapter': chapter, 'points': seen}
+    return normalized
+
+
+def load_exam_labels(data_dir, subject_key, qs):
+    """读取并校验 _考纲标签.json；无标签文件返回 None，有文件时要求逐题唯一映射且知识点属于主章节。"""
+    path = os.path.join(data_dir, LABEL_FILE)
+    if not os.path.isfile(path):
+        return None
+    raw = _read_label_file(path)
+    if not isinstance(raw, dict):
+        raise ValueError('考纲标签顶层需为 JSON 对象')
+    if raw.get('subjectKey') != subject_key:
+        raise ValueError(f"考纲标签 subjectKey={raw.get('subjectKey')!r} 与当前科目 {subject_key!r} 不一致")
+    errors = []
+    chapters, points = _parse_label_catalog(raw, errors)
+    normalized = _validate_label_questions(raw, qs, chapters, points, errors)
+    if errors:
+        raise ValueError('考纲标签校验失败：\n  ' + '\n  '.join(errors[:30]))
+    return {'chapters': chapters, 'points': points, 'questions': normalized}
+
+
 def _registry_path(root=None):
     root = root or os.path.normpath(os.path.join(HERE, '..', '题目'))
     return os.path.join(root, REGISTRY_FILE)
@@ -806,6 +914,12 @@ def build(data_dir, out_dir, verbose=True):
     meta = resolve_subject_meta(out_dir)
     for q in qs:
         q['uid'] = f"{meta['key']}:{q['id']}"
+    labels = load_exam_labels(data_dir, meta['key'], qs)
+    if labels:
+        for q in qs:
+            tag = labels['questions'][str(q['id'])]
+            q['chapter'] = tag['chapter']
+            q['points'] = tag['points']
     counts = Counter(q['type'] for q in qs)
     if verbose:
         print('\n题库统计（去重后）：')
@@ -815,6 +929,10 @@ def build(data_dir, out_dir, verbose=True):
         print('  答案来源：' + '，'.join(f'{k} {v}' for k, v in src_counts.items()))
         exp_counts = Counter(q.get('explainSource') or '无解析' for q in qs)
         print('  解析来源：' + '，'.join(f'{k} {v}' for k, v in exp_counts.items()))
+        if labels:
+            ch_counts = Counter(q['chapter'] for q in qs)
+            used_chapters = [k for k in labels['chapters'] if ch_counts.get(k)]
+            print(f"  考纲标签：已覆盖 {len(qs)} 题（{len(labels['chapters'])} 章，其中 {len(used_chapters)} 章有题）")
         noans = sum(1 for q in qs if not q['answerLetters'] and q['type'] in ('single', 'multi', 'judge'))
         if noans:
             print(f'  ⚠ 其中 {noans} 道客观题仍无有效答案')

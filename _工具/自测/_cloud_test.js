@@ -103,6 +103,14 @@ const Core = env.QuizCore;
   const fresh = Core.normalizeState({});
   ok(fresh.version === 2 && fresh.mode === 'mem' && fresh.kw === '' && fresh.collection === 'all'
     && Array.isArray(fresh.types) && fresh.types.length === 0, 'empty state gets defaults');
+  ok(fresh.chapter === '' && Array.isArray(fresh.points) && fresh.points.length === 0,
+    'tag filters default to empty chapter and empty points');
+  const tagNorm = Core.normalizeState({chapter: 'p1', points: ['p1-a', 'bad key', 'p1-b', 'p1-a', 7, 'p2-a']});
+  ok(tagNorm.chapter === 'p1' && tagNorm.points.join(',') === 'p1-a,p1-b,p2-a',
+    'normalizeState keeps valid chapter, filters/dedups points and preserves order');
+  const badTag = Core.normalizeState({chapter: 'Bad Key!', points: 'p1-a'});
+  ok(badTag.chapter === '' && badTag.points.length === 0,
+    'normalizeState drops invalid chapter and non-array points');
   ok(Core.normalizeState({collection: 'wrongRemain', idx: -5}).collection === 'wrongRemain'
     && Core.normalizeState({idx: -5}).idx === 0, 'known collection kept, negative idx clamped');
   ok(Core.utf8ByteLength('abc') === 3 && Core.utf8ByteLength('中文') === 6
@@ -168,6 +176,12 @@ const Core = env.QuizCore;
   );
   ok(mergedUiLocal.ui.compact === false && mergedUiLocal.ui.modules.stat === true && mergedUiLocal.ui.updatedAt === 300,
     'mergeStates keeps local ui config when local updatedAt is newer');
+  const mergedTags = Core.mergeStates(
+    {chapter: 'p2', points: ['p2-a', 'p2-b']},
+    {chapter: 'p9', points: ['p9-a']},
+  );
+  ok(mergedTags.chapter === 'p2' && mergedTags.points.join(',') === 'p2-a,p2-b',
+    'mergeStates keeps local chapter/points filters');
 
   section('2. Local adapter');
   const store = createStorage();
@@ -275,6 +289,16 @@ const Core = env.QuizCore;
     && qReq.url.includes('kw=' + encodeURIComponent('数据 分析')) && qReq.url.includes('hot=1')
     && !qReq.url.includes('ids=') && qReq.init.method === 'GET' && qReq.init.signal === signal,
     'getQuestions builds encoded query, skips empty params and forwards AbortSignal');
+  await bankAdapter.getQuestions('bigdata', {limit: 30, chapter: 'p1', points: 'p1-a,p1-b'});
+  const tagQReq = requests[requests.length - 1];
+  ok(tagQReq.url.includes('chapter=p1') && tagQReq.url.includes('points=p1-a%2Cp1-b'),
+    'getQuestions forwards chapter and points filter params');
+  const tagSignal = {aborted: false};
+  await bankAdapter.getTags('big data', {signal: tagSignal});
+  const tagReq = requests[requests.length - 1];
+  ok(tagReq.url === 'https://api.774822.xyz/api/cloud/subjects/big%20data/tags'
+    && tagReq.init.method === 'GET' && tagReq.init.signal === tagSignal,
+    'getTags GETs encoded /subjects/:key/tags and forwards AbortSignal');
   await bankAdapter.createExam('bigdata', {seed: 'bigdata:exam:1', types: ['single', 'judge']}, {signal});
   const examReq = requests[requests.length - 1];
   ok(examReq.url === 'https://api.774822.xyz/api/cloud/subjects/bigdata/exam' && examReq.init.method === 'POST'

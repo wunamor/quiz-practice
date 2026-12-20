@@ -6,9 +6,12 @@ function num(value) {
   return Number(value) || 0;
 }
 
-// 把数据库 subjects 行转换为 Service 使用的字段。
+// 把数据库 subjects 行转换为 Service 使用的字段；tags_json 解析失败时退化为 null。
 function mapSubject(row) {
   if (!row) return null;
+  let tags = null;
+  try { tags = row.tags_json ? JSON.parse(row.tags_json) : null; } catch (e) { tags = null; }
+  if (!tags || typeof tags !== 'object' || Array.isArray(tags)) tags = null;
   return {
     subject_key: row.subject_key,
     name: row.name,
@@ -22,6 +25,7 @@ function mapSubject(row) {
     short_count: num(row.short_count),
     hot_count: num(row.hot_count),
     version: num(row.version),
+    tags,
     updated_at_ms: num(row.updated_at_ms),
   };
 }
@@ -31,8 +35,11 @@ function mapQuestion(row) {
   if (!row) return null;
   let options = [];
   let sources = [];
+  let points = [];
   try { options = JSON.parse(row.options_json) || []; } catch (e) { options = []; }
   try { sources = JSON.parse(row.sources_json) || []; } catch (e) { sources = []; }
+  try { points = row.points_json ? JSON.parse(row.points_json) || [] : []; } catch (e) { points = []; }
+  if (!Array.isArray(points)) points = [];
   return {
     subject_key: row.subject_key,
     question_id: num(row.question_id),
@@ -50,6 +57,8 @@ function mapQuestion(row) {
     explain_text: row.explain_text || '',
     explain_source: row.explain_source || '',
     content_hash: row.content_hash || '',
+    chapter: row.chapter_key || '',
+    points,
     status: row.status,
     updated_at_ms: num(row.updated_at_ms),
   };
@@ -81,6 +90,14 @@ function buildQuestionFilter(subjectKey, opts) {
     params.push(...opts.excludeIds);
   }
   if (opts.hotOnly) where.push('hot_count > 1');
+  if (opts.chapter) {
+    where.push('chapter_key = ?');
+    params.push(opts.chapter);
+  }
+  if (Array.isArray(opts.points) && opts.points.length) {
+    where.push('(' + opts.points.map(() => 'JSON_CONTAINS(points_json, ?)').join(' OR ') + ')');
+    for (const point of opts.points) params.push(JSON.stringify(point));
+  }
   return {where, params};
 }
 
@@ -345,7 +362,7 @@ export function createMySqlRepository(db) {
     async listSubjects() {
       const [rows] = await db.execute(
         'SELECT subject_key, name, dir_name, sort_order, status, question_count, single_count, '
-        + 'multi_count, judge_count, short_count, hot_count, version, updated_at_ms '
+        + 'multi_count, judge_count, short_count, hot_count, version, tags_json, updated_at_ms '
         + 'FROM subjects ORDER BY sort_order ASC, subject_key ASC'
       );
       return rows.map(mapSubject);
@@ -355,26 +372,28 @@ export function createMySqlRepository(db) {
     async getSubject(subjectKey) {
       const [rows] = await db.execute(
         'SELECT subject_key, name, dir_name, sort_order, status, question_count, single_count, '
-        + 'multi_count, judge_count, short_count, hot_count, version, updated_at_ms '
+        + 'multi_count, judge_count, short_count, hot_count, version, tags_json, updated_at_ms '
         + 'FROM subjects WHERE subject_key = ? LIMIT 1',
         [subjectKey]
       );
       return mapSubject(rows[0]);
     },
 
-    // 导入脚本写入/更新科目汇总。
+    // 导入脚本写入/更新科目汇总；tags 传对象或 null，入库前序列化为 JSON。
     async upsertSubject(subject) {
+      const tagsJson = subject.tags == null ? null : JSON.stringify(subject.tags);
       await db.execute(
         'INSERT INTO subjects (subject_key, name, dir_name, sort_order, status, question_count, single_count, '
-        + 'multi_count, judge_count, short_count, hot_count, version, updated_at_ms) '
-        + 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) '
+        + 'multi_count, judge_count, short_count, hot_count, version, tags_json, updated_at_ms) '
+        + 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) '
         + 'ON DUPLICATE KEY UPDATE name = VALUES(name), dir_name = VALUES(dir_name), sort_order = VALUES(sort_order), '
         + 'status = VALUES(status), question_count = VALUES(question_count), single_count = VALUES(single_count), '
         + 'multi_count = VALUES(multi_count), judge_count = VALUES(judge_count), short_count = VALUES(short_count), '
-        + 'hot_count = VALUES(hot_count), version = VALUES(version), updated_at_ms = VALUES(updated_at_ms)',
+        + 'hot_count = VALUES(hot_count), version = VALUES(version), tags_json = VALUES(tags_json), '
+        + 'updated_at_ms = VALUES(updated_at_ms)',
         [subject.subjectKey, subject.name, subject.dirName, subject.sortOrder, subject.status,
          subject.questionCount, subject.singleCount, subject.multiCount, subject.judgeCount,
-         subject.shortCount, subject.hotCount, subject.version, subject.updatedAtMs]
+         subject.shortCount, subject.hotCount, subject.version, tagsJson, subject.updatedAtMs]
       );
     },
 
@@ -405,7 +424,7 @@ export function createMySqlRepository(db) {
       const [rows] = await db.execute(
         'SELECT subject_key, question_id, uid, seq, type, type_group, stem, options_json, answer_letters, '
         + 'answer, answer_source, hot_count, sources_json, explain_text, explain_source, content_hash, '
-        + `status, updated_at_ms FROM questions ${whereSql} ${orderSql} LIMIT ? OFFSET ?`,
+        + `chapter_key, points_json, status, updated_at_ms FROM questions ${whereSql} ${orderSql} LIMIT ? OFFSET ?`,
         params
       );
       return {rows: rows.map(mapQuestion), total};
@@ -419,11 +438,28 @@ export function createMySqlRepository(db) {
       const [rows] = await db.execute(
         'SELECT subject_key, question_id, uid, seq, type, type_group, stem, options_json, answer_letters, '
         + 'answer, answer_source, hot_count, sources_json, explain_text, explain_source, content_hash, '
-        + `status, updated_at_ms FROM questions WHERE ${filter.where.join(' AND ')} `
+        + `chapter_key, points_json, status, updated_at_ms FROM questions WHERE ${filter.where.join(' AND ')} `
         + RAND_ORDER_SQL,
         filter.params.concat([String(opts.seed || '0')])
       );
       return rows.map(mapQuestion);
+    },
+
+    // 某科目全部在用题目的章节/知识点标签映射（题号字符串 -> {chapter, points}）。
+    async listQuestionTagMap(subjectKey) {
+      const [rows] = await db.execute(
+        "SELECT question_id, chapter_key, points_json FROM questions WHERE subject_key = ? AND status = 'active' "
+        + 'ORDER BY seq ASC, question_id ASC',
+        [subjectKey]
+      );
+      const out = {};
+      for (const row of rows) {
+        let points = [];
+        try { points = row.points_json ? JSON.parse(row.points_json) || [] : []; } catch (e) { points = []; }
+        if (!Array.isArray(points)) points = [];
+        out[String(num(row.question_id))] = {chapter: row.chapter_key || '', points};
+      }
+      return out;
     },
 
     // 导入脚本读取某科目已有题目索引（含 archived，用于 hash 比较与归档判断）。
@@ -443,17 +479,19 @@ export function createMySqlRepository(db) {
       await db.execute(
         'INSERT INTO questions (subject_key, question_id, uid, seq, type, type_group, stem, options_json, '
         + 'answer_letters, answer, answer_source, hot_count, sources_json, explain_text, explain_source, '
-        + 'content_hash, status, updated_at_ms) '
-        + 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) '
+        + 'content_hash, chapter_key, points_json, status, updated_at_ms) '
+        + 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) '
         + 'ON DUPLICATE KEY UPDATE uid = VALUES(uid), seq = VALUES(seq), type = VALUES(type), '
         + 'type_group = VALUES(type_group), stem = VALUES(stem), options_json = VALUES(options_json), '
         + 'answer_letters = VALUES(answer_letters), answer = VALUES(answer), answer_source = VALUES(answer_source), '
         + 'hot_count = VALUES(hot_count), sources_json = VALUES(sources_json), explain_text = VALUES(explain_text), '
-        + 'explain_source = VALUES(explain_source), content_hash = VALUES(content_hash), status = VALUES(status), '
+        + 'explain_source = VALUES(explain_source), content_hash = VALUES(content_hash), '
+        + 'chapter_key = VALUES(chapter_key), points_json = VALUES(points_json), status = VALUES(status), '
         + 'updated_at_ms = VALUES(updated_at_ms)',
         [q.subjectKey, q.questionId, q.uid, q.seq, q.type, q.typeGroup, q.stem, q.optionsJson,
          q.answerLetters, q.answer, q.answerSource, q.hotCount, q.sourcesJson, q.explainText,
-         q.explainSource, q.contentHash, q.status, q.updatedAtMs]
+         q.explainSource, q.contentHash, q.chapter || '', q.pointsJson == null ? null : q.pointsJson,
+         q.status, q.updatedAtMs]
       );
     },
 
