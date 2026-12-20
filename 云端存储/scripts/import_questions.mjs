@@ -140,6 +140,15 @@ export async function importBanks(opts) {
       const existingById = new Map(existingRows.map(r => [r.question_id, r]));
       const existingSubject = await tx.getSubject(key);
 
+      // questions.subject_key 有外键指向 subjects；新科目先插入占位行，题目写完后再更新完整汇总。
+      if (!existingSubject) {
+        await tx.upsertSubject({
+          subjectKey: key, name, dirName: dir, sortOrder: order, status,
+          questionCount: 0, singleCount: 0, multiCount: 0, judgeCount: 0, shortCount: 0, hotCount: 0,
+          version: 0, updatedAtMs: nowMs,
+        });
+      }
+
       let inserted = 0, updated = 0, skipped = 0, archived = 0;
       const keepIds = [];
       for (const row of activeRows) {

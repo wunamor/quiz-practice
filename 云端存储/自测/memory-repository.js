@@ -320,6 +320,11 @@ export function createMemoryRepository() {
       },
 
       async upsertQuestion(q) {
+        if (!state.subjects.has(q.subjectKey)) {
+          const err = new Error('Foreign key constraint fails: questions.subject_key -> subjects.subject_key');
+          err.code = 'ER_NO_REFERENCED_ROW_2';
+          throw err;
+        }
         state.questions.set(`${q.subjectKey}::${q.questionId}`, {
           subject_key: q.subjectKey,
           question_id: q.questionId,
