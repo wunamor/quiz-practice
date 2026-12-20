@@ -50,7 +50,9 @@ RAW_TYPE_BY_TYPE = {
     'short': '简答题', 'code': '阅读程序题', 'compound': '综合题', 'match': '连线题',
 }
 MANUAL_FILE = '_人工校对.json'
+REGISTRY_FILE = '_科目索引.json'
 ANSWER_PRIORITY = {'原页无答案': 0, '我的答案': 1, '人工校对': 2, '正确答案': 3}
+API_BASE_URL = 'https://api.774822.xyz/api/cloud'
 
 # 题干起点：`1、` `第1题` `(1)` `1.` 之后往往紧跟题型标记
 RE_QSTART = re.compile(
@@ -450,6 +452,90 @@ def load_manual_rules(data_dir):
     }
 
 
+def _registry_path(root=None):
+    root = root or os.path.normpath(os.path.join(HERE, '..', '题目'))
+    return os.path.join(root, REGISTRY_FILE)
+
+
+def load_subject_registry(root=None):
+    """读取题目目录下的统一科目注册表；缺文件或格式错误时返回空列表。"""
+    path = _registry_path(root)
+    if not os.path.isfile(path):
+        return []
+    try:
+        with open(path, encoding='utf-8-sig') as f:
+            obj = json.load(f) or {}
+    except Exception as e:
+        print(f'  ⚠ 读取科目注册表失败：{path}：{e}')
+        return []
+    out = []
+    seen = set()
+    for i, item in enumerate(obj.get('subjects') or []):
+        if not isinstance(item, dict):
+            continue
+        key = str(item.get('key') or '').strip()
+        name = str(item.get('name') or '').strip()
+        dir_name = str(item.get('dir') or '').strip()
+        if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,63}', key) or not name or not dir_name:
+            print(f'  ⚠ 注册表第 {i + 1} 条科目字段不合法，已跳过')
+            continue
+        if key in seen:
+            print(f'  ⚠ 注册表科目 key 重复：{key}，已跳过')
+            continue
+        seen.add(key)
+        try:
+            order = int(item.get('order', (i + 1) * 10))
+        except (TypeError, ValueError):
+            order = (i + 1) * 10
+        status = str(item.get('status') or 'planned').strip().lower()
+        if status not in ('active', 'planned', 'archived'):
+            status = 'planned'
+        out.append({
+            'key': key, 'name': name, 'dir': dir_name, 'order': order, 'status': status,
+        })
+    return sorted(out, key=lambda x: (x['order'], x['key']))
+
+
+def resolve_subject_meta(out_dir):
+    """按目录名匹配注册表；未登记的临时目录（如自测）生成稳定本地 key。"""
+    abs_dir = os.path.normpath(os.path.abspath(out_dir))
+    base = os.path.basename(abs_dir)
+    for item in load_subject_registry():
+        if item['dir'] == base:
+            return {'key': item['key'], 'name': item['name'], 'order': item['order'], 'status': item['status']}
+    import hashlib
+    digest = hashlib.sha1(base.encode('utf-8')).hexdigest()[:8]
+    return {'key': f'local-{digest}', 'name': base, 'order': 999, 'status': 'planned'}
+
+
+def _active_subjects_with_banks(root=None):
+    """返回 active 且已有非空 questions.json 的科目清单（按注册表顺序）。"""
+    root = root or os.path.normpath(os.path.join(HERE, '..', '题目'))
+    out = []
+    for item in load_subject_registry(root):
+        if item['status'] != 'active':
+            continue
+        qfile = os.path.join(root, item['dir'], '数据', 'questions.json')
+        if not os.path.isfile(qfile):
+            continue
+        try:
+            with open(qfile, encoding='utf-8-sig') as f:
+                qs = (json.load(f) or {}).get('questions') or []
+        except Exception as e:
+            print(f'  ⚠ 读取 {qfile} 失败：{e}')
+            continue
+        if not qs:
+            continue
+        counts = Counter('short' if q.get('type') not in ('single', 'multi', 'judge') else q.get('type') for q in qs)
+        out.append({
+            'key': item['key'], 'name': item['name'], 'dir': item['dir'], 'order': item['order'],
+            'questionCount': len(qs),
+            'counts': {k: counts.get(k, 0) for k in ('single', 'multi', 'judge', 'short')},
+            'hotCount': sum(1 for q in qs if (q.get('count') or 0) > 1),
+        })
+    return out
+
+
 def _legacy_parsed_to_raw(item):
     """把 parse_text 的旧字段转成结构化解析字段，供无 HTML 的样本页复用同一构建流程。"""
     return {
@@ -717,6 +803,9 @@ def build(data_dir, out_dir, verbose=True):
     raw = parse_pages(pages, verbose)
     qs = _merge_raw_questions(raw, rules, verbose)
     qs = _assign_question_ids(qs, data_dir, rules)
+    meta = resolve_subject_meta(out_dir)
+    for q in qs:
+        q['uid'] = f"{meta['key']}:{q['id']}"
     counts = Counter(q['type'] for q in qs)
     if verbose:
         print('\n题库统计（去重后）：')
@@ -732,6 +821,7 @@ def build(data_dir, out_dir, verbose=True):
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(data_dir, 'questions.json'), 'w', encoding='utf-8') as f:
         json.dump({'generatedFrom': [p['label'] for p in pages], 'counts': dict(counts),
+                   'subjectKey': meta['key'], 'subjectName': meta['name'],
                    'questions': qs}, f, ensure_ascii=False, indent=1)
     write_md(out_dir, qs)
     write_html(os.path.join(out_dir, '刷题.html'), qs, out_dir)
@@ -880,21 +970,11 @@ def inline_frontend_modules(template):
 
 
 def discover_subjects(current_subject=None, root=None):
-    r"""扫描 期末考试\题目\ 下的科目目录，返回已经有题库页面的科目（供页面科目下拉使用）。"""
+    r"""从科目注册表返回 active 且已有题库的科目（供单科页的科目下拉使用）。"""
     root = root or os.path.normpath(os.path.join(HERE, '..', '题目'))
     out = []
-    if os.path.isdir(root):
-        for name in sorted(os.listdir(root)):
-            if name.startswith(('_', '.')):
-                continue
-            d = os.path.join(root, name)
-            if not os.path.isdir(d):
-                continue
-            has_page = os.path.isfile(os.path.join(d, '刷题.html'))
-            has_bank = os.path.isfile(os.path.join(d, '数据', 'questions.json'))
-            if name == current_subject or (has_page and has_bank):
-                # 刷题页在 题目\<科目>\ 内，各科互为兄弟目录，用 ../ 即可跳到同级的其他科目。
-                out.append({'name': name, 'href': f'../{name}/刷题.html'})
+    for item in _active_subjects_with_banks(root):
+        out.append({'name': item['name'], 'href': f"../{item['dir']}/刷题.html"})
     if not out and current_subject:
         out.append({'name': current_subject, 'href': f'../{current_subject}/刷题.html'})
     return out
@@ -902,7 +982,7 @@ def discover_subjects(current_subject=None, root=None):
 
 def write_html(path, qs, out_dir, subject=None, subjects=None, preview=False, demo=None, static_mode=False):
     """写出单科刷题 HTML；首选本地小服务读写学习记录，纯静态部署时只写浏览器 localStorage。"""
-    data = json.dumps([{k: q.get(k, '') for k in ('id', 'type', 'stem', 'options', 'answerLetters', 'answer',
+    data = json.dumps([{k: q.get(k, '') for k in ('uid', 'id', 'type', 'stem', 'options', 'answerLetters', 'answer',
                                                    'answerSource', 'count', 'sources', 'explain', 'explainSource')}
                        for q in (plain_question(q) for q in qs)],
                       ensure_ascii=False)
@@ -955,31 +1035,52 @@ def write_preview():
 
 
 def static_deploy_dir():
-    """纯静态部署输出目录：只放 index.html，避免把原始数据和文档一起托管。"""
+    """静态部署输出目录：放统一单页应用与根跳转页，不复制原始数据。"""
     return os.path.normpath(os.path.join(HERE, '..', '_部署'))
 
 
-def write_static(out_dir):
-    """从科目的 数据\\questions.json 生成 _部署\\index.html：无后端，记录只存浏览器 localStorage。"""
-    subject = os.path.basename(os.path.normpath(out_dir))
-    qfile = os.path.join(out_dir, '数据', 'questions.json')
-    if not os.path.isfile(qfile):
-        print(f'缺少 {qfile}，请先运行 build_quiz.py --dir {out_dir} 生成题库')
+def write_spa_static():
+    """按科目注册表生成统一 `/quiz/` 单页应用入口和根跳转页。"""
+    catalog = _active_subjects_with_banks()
+    if not catalog:
+        print('没有 active 且已有题库的科目，无法生成 /quiz/ 单页应用')
         return None
-    with open(qfile, encoding='utf-8') as f:
-        qs = (json.load(f) or {}).get('questions') or []
-    if not qs:
-        print('题库为空，无法生成静态部署页')
+    tpl_path = os.path.join(HERE, 'quiz_spa_template.html')
+    if not os.path.isfile(tpl_path):
+        print(f'缺少单页应用模板：{tpl_path}')
         return None
+    with open(tpl_path, encoding='utf-8') as f:
+        template = f.read()
     deploy_dir = static_deploy_dir()
-    os.makedirs(deploy_dir, exist_ok=True)
-    out_path = os.path.join(deploy_dir, 'index.html')
-    # 单页静态站点不挂科目切换，避免链接到未部署的本地页面。
-    write_html(out_path, qs, deploy_dir, subject=subject,
-               subjects=[{'name': subject, 'href': 'index.html'}], static_mode=True)
-    print('\n纯静态部署页已生成（未改动正式刷题页与题库）：', out_path)
-    print('把 _部署 目录发布到 ESA / GitHub Pages 等静态托管即可；记录默认保存在本机浏览器，可选手动云同步到云端 API。')
+    quiz_dir = os.path.join(deploy_dir, 'quiz')
+    os.makedirs(quiz_dir, exist_ok=True)
+    page = (inline_frontend_modules(template)
+            .replace('@@SUBJECTS_JSON@@', json.dumps(catalog, ensure_ascii=False))
+            .replace('@@API_BASE_JSON@@', json.dumps(API_BASE_URL, ensure_ascii=False))
+            .replace('@@UI_CONFIG_JSON@@', json.dumps(load_ui_config(), ensure_ascii=False)))
+    out_path = os.path.join(quiz_dir, 'index.html')
+    with open(out_path, 'w', encoding='utf-8') as f:
+        f.write(page)
+    redirect_path = os.path.join(deploy_dir, 'index.html')
+    redirect = (
+        '<!doctype html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
+        '<meta http-equiv="refresh" content="0; url=/quiz/">\n'
+        '<title>期末刷题</title>\n'
+        '<script>location.replace("/quiz/" + location.search + location.hash);</script>\n'
+        '</head>\n<body>\n<p>正在前往 <a href="/quiz/">/quiz/</a> …</p>\n</body>\n</html>\n'
+    )
+    with open(redirect_path, 'w', encoding='utf-8') as f:
+        f.write(redirect)
+    print(f'\n统一单页应用已生成：{out_path}')
+    print(f'根路径跳转页已生成：{redirect_path}')
+    print('注册表中的 active 科目：' + '、'.join(f"{s['name']}({s['key']})" for s in catalog))
     return out_path
+
+
+def write_static(out_dir=None):
+    """兼容旧的 --static 调用：统一重建权重 `/quiz/` 单页应用。"""
+    return write_spa_static()
 
 
 def dump_sample(data_dir, label_sub):

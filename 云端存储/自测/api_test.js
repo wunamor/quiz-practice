@@ -4,6 +4,7 @@ import http from 'node:http';
 import { createApp } from '../lib/app.js';
 import { loadConfig, createService, MAX_STATE_BYTES } from '../lib/service.js';
 import { createMemoryRepository } from './memory-repository.js';
+import { importBanks } from '../scripts/import_questions.mjs';
 
 let clock = 1700000000000;
 const env = {
@@ -574,6 +575,262 @@ try {
     } finally {
       await new Promise(resolve => smallServer.close(resolve));
     }
+  }
+
+  section('12. unified question bank (import + subjects + paginated questions + exam)');
+  {
+    const firstImport = await importBanks({repository, now: () => clock});
+    const big = firstImport.summary.find(s => s.key === 'bigdata');
+    ok(big && big.total === 337 && big.inserted === 337 && big.version === 1,
+      'import loads 337 bigdata questions into memory repository');
+    ok(firstImport.summary.filter(s => s.status === 'planned').every(s => s.total === 0 && !s.bankFound),
+      'planned subjects imported with zero questions');
+    const again = await importBanks({repository, now: () => clock});
+    const bigAgain = again.summary.find(s => s.key === 'bigdata');
+    ok(bigAgain.inserted === 0 && bigAgain.updated === 0 && bigAgain.archived === 0
+      && bigAgain.skipped === 337 && bigAgain.version === 1, 're-import skips unchanged questions and keeps version');
+
+    const subs = await rawHttp('GET', '/subjects', {});
+    const sub = subs.json && subs.json.subjects && subs.json.subjects[0];
+    ok(subs.status === 200 && subs.json.subjects.length === 1 && sub.key === 'bigdata'
+      && sub.name === '大数据分析' && sub.questionCount === 337 && sub.version === 1,
+      'GET /subjects returns active subject with question count');
+    ok(sub && sub.counts.single === 190 && sub.counts.multi === 25 && sub.counts.judge === 65
+      && sub.counts.short === 57 && sub.hotCount === sub.hotCount && sub.counts.single + sub.counts.multi
+      + sub.counts.judge + sub.counts.short === 337, 'subject stats break down by type group');
+
+    const p1 = await rawHttp('GET', '/subjects/bigdata/questions?limit=30', {});
+    ok(p1.status === 200 && p1.json.items.length === 30 && p1.json.total === 337
+      && p1.json.offset === 0 && p1.json.nextOffset === 30 && p1.json.hasMore === true,
+      'first page returns 30 items with pagination metadata');
+    ok(p1.json.items[0].uid === 'bigdata:' + p1.json.items[0].id
+      && Array.isArray(p1.json.items[0].options) && Array.isArray(p1.json.items[0].sources)
+      && 'answerLetters' in p1.json.items[0] && 'explain' in p1.json.items[0],
+      'question items expose stable uid and bank fields');
+    const p2 = await rawHttp('GET', '/subjects/bigdata/questions?offset=30&limit=30', {});
+    const ids1 = p1.json.items.map(q => q.id);
+    const ids2 = p2.json.items.map(q => q.id);
+    ok(p2.status === 200 && p2.json.items.length === 30 && p2.json.offset === 30
+      && !ids2.some(id => ids1.includes(id)), 'second page continues without overlap');
+    const defLimit = await rawHttp('GET', '/subjects/bigdata/questions', {});
+    ok(defLimit.json.limit === 30 && defLimit.json.items.length === 30, 'default page limit is 30');
+    const pSeq = await rawHttp('GET', '/subjects/bigdata/questions?order=seq&limit=30', {});
+    ok(pSeq.status === 200 && pSeq.json.items.map(q => q.id).join(',') === ids1.join(','),
+      'explicit order=seq matches default bank order');
+    const maxPage = await rawHttp('GET', '/subjects/bigdata/questions?limit=200', {});
+    ok(maxPage.status === 200 && maxPage.json.limit === 200 && maxPage.json.items.length === 200
+      && maxPage.json.total === 337 && maxPage.json.nextOffset === 200 && maxPage.json.hasMore === true,
+      'limit=200 returns the maximum page size');
+    const tailPage = await rawHttp('GET', '/subjects/bigdata/questions?offset=200&limit=200', {});
+    ok(tailPage.status === 200 && tailPage.json.items.length === 137 && tailPage.json.nextOffset === 337
+      && tailPage.json.hasMore === false
+      && !tailPage.json.items.some(q => maxPage.json.items.some(p => p.id === q.id)),
+      'tail page returns remaining 137 items without overlap and hasMore=false');
+    const overPage = await rawHttp('GET', '/subjects/bigdata/questions?offset=400&limit=30', {});
+    ok(overPage.status === 200 && overPage.json.items.length === 0 && overPage.json.total === 337
+      && overPage.json.hasMore === false, 'offset beyond total returns an empty page');
+    const badLimitFloat = await rawHttp('GET', '/subjects/bigdata/questions?limit=1.5', {});
+    const badLimitNaN = await rawHttp('GET', '/subjects/bigdata/questions?limit=abc', {});
+    ok(badLimitFloat.status === 400 && badLimitFloat.json.error === 'invalid_limit'
+      && badLimitNaN.status === 400 && badLimitNaN.json.error === 'invalid_limit',
+      'non-integer limit returns 400 invalid_limit');
+
+    const onlySingle = await rawHttp('GET', '/subjects/bigdata/questions?types=single&limit=200', {});
+    ok(onlySingle.status === 200 && onlySingle.json.total === 190 && onlySingle.json.items.length === 190
+      && onlySingle.json.items.every(q => q.type === 'single'), 'types filter applies to the whole bank');
+    const shortType = await rawHttp('GET', '/subjects/bigdata/questions?types=short&limit=200', {});
+    ok(shortType.json.total === 57 && shortType.json.items.every(q => !['single', 'multi', 'judge'].includes(q.type)),
+      'short type group includes blank and subjective questions');
+    const multiTypes = await rawHttp('GET', '/subjects/bigdata/questions?types=judge,multi&limit=200', {});
+    ok(multiTypes.json.total === 90 && multiTypes.json.items.every(q => ['judge', 'multi'].includes(q.type)),
+      'comma separated types union works');
+
+    const hot = await rawHttp('GET', '/subjects/bigdata/questions?hot=1&limit=200', {});
+    ok(hot.status === 200 && hot.json.total === sub.hotCount && hot.json.items.every(q => q.count > 1),
+      'hot filter returns all repeated questions');
+    ok(hot.json.items.every((q, i, arr) => i === 0 || arr[i - 1].count >= q.count),
+      'hot filter orders repeated questions by count descending');
+    const hotJudge = await rawHttp('GET', '/subjects/bigdata/questions?hot=1&types=judge&limit=200', {});
+    ok(hotJudge.status === 200 && hotJudge.json.total <= sub.hotCount
+      && hotJudge.json.items.every(q => q.type === 'judge' && q.count > 1)
+      && hotJudge.json.total === hotJudge.json.items.length,
+      'hot filter can be combined with types');
+
+    const needle = p1.json.items[0].stem.slice(0, Math.min(6, p1.json.items[0].stem.length));
+    const search = await rawHttp('GET', '/subjects/bigdata/questions?limit=200&kw=' + encodeURIComponent(needle), {});
+    ok(search.status === 200 && search.json.total >= 1 && search.json.items.every(q =>
+      q.stem.toLowerCase().includes(needle.toLowerCase())), 'keyword search filters the whole bank');
+    ok(search.json.total <= 337, 'search total is within question count');
+
+    const pickIds = p1.json.items.slice(0, 3).map(q => q.uid);
+    const byIds = await rawHttp('GET', '/subjects/bigdata/questions?ids=' + encodeURIComponent(pickIds.join(',')), {});
+    ok(byIds.status === 200 && byIds.json.total === 3 && byIds.json.items.length === 3
+      && byIds.json.items.every(q => pickIds.includes(q.uid)), 'ids filter accepts subjectKey:id (UID) list');
+    const emptyIds = await rawHttp('GET', '/subjects/bigdata/questions?ids=&limit=10', {});
+    ok(emptyIds.status === 200 && emptyIds.json.total === 0 && emptyIds.json.items.length === 0 && emptyIds.json.hasMore === false,
+      'explicit empty ids returns empty page');
+    const excludeList = ids1.slice(0, 10);
+    const excluded = await rawHttp('GET', '/subjects/bigdata/questions?limit=10&exclude=' + excludeList.join(','), {});
+    ok(excluded.status === 200 && excluded.json.total === 327
+      && excluded.json.items.every(q => !excludeList.includes(q.id)), 'exclude removes mastered ids from whole bank');
+    const idsMinusExclude = await rawHttp('GET', '/subjects/bigdata/questions?limit=10&ids='
+      + ids1.slice(0, 5).join(',') + '&exclude=' + [ids1[1], ids1[3]].join(','), {});
+    ok(idsMinusExclude.status === 200 && idsMinusExclude.json.total === 3
+      && idsMinusExclude.json.items.map(q => q.id).join(',') === [ids1[0], ids1[2], ids1[4]].join(','),
+      'ids and exclude combine to subtract mastered ids while keeping bank order');
+
+    const ordIds = [ids1[4], ids1[1], ids1[0], ids1[3], ids1[2]];
+    const ordTokens = ordIds.map(id => 'bigdata:' + id);
+    const byIdsOrder = await rawHttp('GET', '/subjects/bigdata/questions?order=ids&limit=10&ids='
+      + encodeURIComponent(ordTokens.join(',')), {});
+    ok(byIdsOrder.status === 200 && byIdsOrder.json.total === 5
+      && byIdsOrder.json.items.map(q => q.id).join(',') === ordIds.join(',')
+      && byIdsOrder.json.items.every(q => q.uid === 'bigdata:' + q.id)
+      && byIdsOrder.json.hasMore === false && byIdsOrder.json.nextOffset === 5,
+      'order=ids returns questions in the exact requested UID order');
+    const byIdsPage = await rawHttp('GET', '/subjects/bigdata/questions?order=ids&limit=2&offset=2&ids='
+      + encodeURIComponent(ordIds.join(',')), {});
+    ok(byIdsPage.status === 200 && byIdsPage.json.total === 5
+      && byIdsPage.json.items.map(q => q.id).join(',') === ordIds.slice(2, 4).join(',')
+      && byIdsPage.json.offset === 2 && byIdsPage.json.nextOffset === 4 && byIdsPage.json.hasMore === true,
+      'order=ids paginates in requested order with limit/offset');
+    const byIdsDedup = await rawHttp('GET', '/subjects/bigdata/questions?order=ids&limit=10&ids='
+      + encodeURIComponent([ids1[2], ids1[0], ids1[2]].join(',')), {});
+    ok(byIdsDedup.status === 200 && byIdsDedup.json.total === 2
+      && byIdsDedup.json.items.map(q => q.id).join(',') === [ids1[2], ids1[0]].join(','),
+      'order=ids accepts plain id tokens and deduplicates repeated ids');
+    const byIdsUnknown = await rawHttp('GET', '/subjects/bigdata/questions?order=ids&limit=10&ids='
+      + encodeURIComponent('bigdata:' + ids1[0] + ',999999,bigdata:' + ids1[1]), {});
+    ok(byIdsUnknown.status === 200 && byIdsUnknown.json.total === 2
+      && byIdsUnknown.json.items.map(q => q.id).join(',') === [ids1[0], ids1[1]].join(','),
+      'order=ids silently skips ids not present in the bank');
+    const idsOrderEmpty = await rawHttp('GET', '/subjects/bigdata/questions?order=ids&ids=', {});
+    ok(idsOrderEmpty.status === 200 && idsOrderEmpty.json.total === 0 && idsOrderEmpty.json.items.length === 0
+      && idsOrderEmpty.json.hasMore === false, 'order=ids with explicit empty ids returns an empty page');
+    const idsOrderNoIds = await rawHttp('GET', '/subjects/bigdata/questions?order=ids', {});
+    ok(idsOrderNoIds.status === 400 && idsOrderNoIds.json.error === 'invalid_order',
+      'order=ids without ids returns 400 invalid_order');
+    const idsOrderExclude = await rawHttp('GET', '/subjects/bigdata/questions?order=ids&limit=10&ids='
+      + encodeURIComponent(ordIds.join(',')) + '&exclude='
+      + encodeURIComponent('bigdata:' + ordIds[1] + ',bigdata:' + ordIds[3]), {});
+    ok(idsOrderExclude.status === 200 && idsOrderExclude.json.total === 3
+      && idsOrderExclude.json.items.map(q => q.id).join(',') === [ordIds[0], ordIds[2], ordIds[4]].join(','),
+      'order=ids honours exclude while keeping requested order');
+
+    const r1 = await rawHttp('GET', '/subjects/bigdata/questions?order=rand&seed=seed-a&limit=50', {});
+    const r1b = await rawHttp('GET', '/subjects/bigdata/questions?order=rand&seed=seed-a&limit=50', {});
+    const r1next = await rawHttp('GET', '/subjects/bigdata/questions?order=rand&seed=seed-a&offset=50&limit=50', {});
+    const r2 = await rawHttp('GET', '/subjects/bigdata/questions?order=rand&seed=seed-b&limit=50', {});
+    const rIds1 = r1.json.items.map(q => q.id);
+    const rIdsNext = r1next.json.items.map(q => q.id);
+    ok(r1.status === 200 && JSON.stringify(rIds1) === JSON.stringify(r1b.json.items.map(q => q.id)),
+      'random order is stable for the same seed');
+    ok(rIdsNext.length === 50 && !rIdsNext.some(id => rIds1.includes(id)),
+      'random order paginates without overlap');
+    ok(JSON.stringify(rIds1) !== JSON.stringify(r2.json.items.map(q => q.id)),
+      'different seed changes random order');
+
+    const curated = await rawHttp('GET', '/subjects/bigdata/questions?ids=bigdata:182,1,2&limit=10', {});
+    ok(curated.status === 200 && curated.json.total === 3 && curated.json.items.every(q => q.uid === 'bigdata:' + q.id),
+      'history question uid bigdata:182 remains addressable');
+
+    const examClient = createClient();
+    const exam1 = await examClient.req('POST', '/subjects/bigdata/exam', {body: {seed: 'exam-a'}});
+    ok(exam1.status === 200 && exam1.json.items.length === 75 && exam1.json.counts.single === 60
+      && exam1.json.counts.multi === 5 && exam1.json.counts.judge === 10,
+      'POST exam composes 60 single + 5 multi + 10 judge');
+    ok(exam1.json.items.filter(q => q.type === 'single').length === 60
+      && exam1.json.items.filter(q => q.type === 'multi').length === 5
+      && exam1.json.items.filter(q => q.type === 'judge').length === 10,
+      'exam items contain only objective questions in order');
+    const exam1b = await examClient.req('POST', '/subjects/bigdata/exam', {body: {seed: 'exam-a'}});
+    const exam2 = await examClient.req('POST', '/subjects/bigdata/exam', {body: {seed: 'exam-b'}});
+    ok(JSON.stringify(exam1.json.items.map(q => q.id)) === JSON.stringify(exam1b.json.items.map(q => q.id)),
+      'exam paper is deterministic for the same seed');
+    ok(JSON.stringify(exam1.json.items.map(q => q.id)) !== JSON.stringify(exam2.json.items.map(q => q.id)),
+      'different exam seed draws another paper');
+    const examSingle = await examClient.req('POST', '/subjects/bigdata/exam', {body: {types: ['single'], seed: 'x'}});
+    ok(examSingle.status === 200 && examSingle.json.counts.single === 60 && examSingle.json.counts.multi === 0
+      && examSingle.json.counts.judge === 0 && examSingle.json.items.length === 60,
+      'exam respects type filter');
+    const examSome = await examClient.req('POST', '/subjects/bigdata/exam', {
+      body: {ids: ['bigdata:1', 'bigdata:2', 'bigdata:3'], seed: 'x'},
+    });
+    ok(examSome.status === 200 && examSome.json.items.length <= 3
+      && examSome.json.items.every(q => ['bigdata:1', 'bigdata:2', 'bigdata:3'].includes(q.uid)),
+      'exam respects ids pool');
+    const examExclude = await examClient.req('POST', '/subjects/bigdata/exam', {
+      body: {exclude: ['bigdata:' + ids1[0], 'bigdata:' + ids1[1]], seed: 'exam-ex'},
+    });
+    ok(examExclude.status === 200 && examExclude.json.items.length === 75
+      && examExclude.json.counts.single === 60 && examExclude.json.counts.multi === 5
+      && examExclude.json.counts.judge === 10
+      && !examExclude.json.items.some(q => q.uid === 'bigdata:' + ids1[0] || q.uid === 'bigdata:' + ids1[1]),
+      'exam respects exclude list and still composes 60/5/10');
+    const examJudge = await examClient.req('POST', '/subjects/bigdata/exam', {body: {types: ['judge'], seed: 'exam-j'}});
+    ok(examJudge.status === 200 && examJudge.json.items.length === 10
+      && examJudge.json.counts.single === 0 && examJudge.json.counts.multi === 0
+      && examJudge.json.counts.judge === 10 && examJudge.json.items.every(q => q.type === 'judge'),
+      'exam with types=judge returns 10 judge questions only');
+    const examHot = await examClient.req('POST', '/subjects/bigdata/exam', {body: {hot: true, seed: 'exam-h'}});
+    ok(examHot.status === 200 && examHot.json.items.every(q => q.count > 1)
+      && examHot.json.items.length <= sub.hotCount
+      && examHot.json.items.length === examHot.json.counts.single + examHot.json.counts.multi + examHot.json.counts.judge
+      && (sub.hotCount > 0 || examHot.json.items.length === 0),
+      'exam with hot=true only draws repeated questions');
+    const examAgain = await examClient.req('POST', '/subjects/bigdata/exam', {
+      body: {exclude: ['bigdata:' + ids1[0], 'bigdata:' + ids1[1]], seed: 'exam-ex'},
+    });
+    ok(examAgain.status === 200
+      && examAgain.json.items.map(q => q.uid).join(',') === examExclude.json.items.map(q => q.uid).join(','),
+      'filtered exam stays deterministic for the same seed');
+
+    const badType = await rawHttp('GET', '/subjects/bigdata/questions?types=bad', {});
+    ok(badType.status === 400 && badType.json.error === 'invalid_types', 'invalid types returns 400');
+    const badLimit0 = await rawHttp('GET', '/subjects/bigdata/questions?limit=0', {});
+    const badLimitBig = await rawHttp('GET', '/subjects/bigdata/questions?limit=201', {});
+    ok(badLimit0.status === 400 && badLimit0.json.error === 'invalid_limit'
+      && badLimitBig.status === 400 && badLimitBig.json.error === 'invalid_limit', 'limit range 1-200 enforced');
+    const badOrder = await rawHttp('GET', '/subjects/bigdata/questions?order=weird', {});
+    ok(badOrder.status === 400 && badOrder.json.error === 'invalid_order', 'invalid order returns 400');
+    const badOffset = await rawHttp('GET', '/subjects/bigdata/questions?offset=-1', {});
+    ok(badOffset.status === 400 && badOffset.json.error === 'invalid_offset', 'negative offset returns 400');
+    const badId = await rawHttp('GET', '/subjects/bigdata/questions?ids=other:1', {});
+    ok(badId.status === 400 && badId.json.error === 'invalid_ids', 'foreign subject uid rejected');
+    const badKey = await rawHttp('GET', '/subjects/BIGDATA/questions', {});
+    ok(badKey.status === 400 && badKey.json.error === 'invalid_subject_key', 'subject key must be lowercase ascii');
+    const missing = await rawHttp('GET', '/subjects/nope/questions', {});
+    ok(missing.status === 404 && missing.json.error === 'subject_not_found', 'unknown subject returns 404');
+    const examMissing = await examClient.req('POST', '/subjects/nope/exam', {body: {}});
+    ok(examMissing.status === 404 && examMissing.json.error === 'subject_not_found', 'unknown subject exam returns 404');
+
+    // 旧中文科目键云记录兼容：新键可读，写入时接管版本并清理旧键；导入脚本迁移剩余旧记录。
+    await repository.putRecord({
+      userId: adminId, subjectKey: '大数据分析',
+      stateJson: JSON.stringify({attempts: {'1': {total: 1, wrong: 1, lastWrongAt: 1, lastPick: 'A'}}}),
+      sizeBytes: 120, version: 1, updatedAtMs: clock,
+    });
+    const adminUser = await repository.findUserById(adminId);
+    const legacyRead = await service.getRecord(adminUser, 'bigdata');
+    ok(legacyRead.record && legacyRead.record.version === 1 && legacyRead.record.state.attempts['1'].wrong === 1,
+      'legacy Chinese record is readable through stable subject key');
+    const migratedPut = await service.putRecord(adminUser, 'bigdata', {
+      state: {attempts: {'1': {total: 2, wrong: 1, lastWrongAt: 2, lastPick: 'A'}}}, base_version: 1,
+    });
+    ok(migratedPut.record.version === 2 && await repository.getRecord(adminId, '大数据分析') === null
+      && (await repository.getRecord(adminId, 'bigdata')).version === 2,
+      'put under stable key takes over legacy record and removes old key');
+
+    await repository.putRecord({
+      userId: bobId, subjectKey: '大数据分析',
+      stateJson: JSON.stringify({attempts: {'2': {total: 1, wrong: 0, lastWrongAt: 0, lastPick: 'B'}}}),
+      sizeBytes: 80, version: 3, updatedAtMs: clock,
+    });
+    const migrateImport = await importBanks({repository, now: () => clock});
+    ok(migrateImport.summary.find(s => s.key === 'bigdata').recordMoved === 1
+      && await repository.getRecord(bobId, '大数据分析') === null
+      && (await repository.getRecord(bobId, 'bigdata')).version === 3,
+      'import script migrates remaining legacy cloud records');
   }
 } catch (err) {
   failed++;

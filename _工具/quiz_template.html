@@ -1454,7 +1454,7 @@ function exportBook(){
   t += `导出时间：${new Date().toLocaleString()}\n\n`;
   sorted.forEach((q, i) => {
     const ws = wrongStat(q);
-    const picked = ws.lastPick || (st.wrong[q.id] || {}).pick || '';
+    const picked = (st.attempts[q.id] || {}).lastPick || (st.wrong[q.id] || {}).pick || '';
     t += `${i + 1}. [${q.type}] ${q.stem}\n`;
     displayOptions(q).forEach(o => {
       const correct = (q.answerLetters || '').includes(o.canon);

@@ -1,11 +1,60 @@
 // 内存版仓库：只用于本地接口自测，方法名与返回值与 lib/repository.js 保持一致。
 // withTransaction 通过快照实现回滚；用户名重复时模拟 mysql2 抛出 code='ER_DUP_ENTRY'。
+import { createHash } from 'node:crypto';
+
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
 function cloneMap(map) {
   return new Map(Array.from(map.entries()).map(([key, value]) => [key, clone(value)]));
+}
+
+function md5Hex(text) {
+  return createHash('md5').update(String(text), 'utf8').digest('hex');
+}
+
+function escapeLike(value) {
+  return String(value).replace(/[\\%_]/g, c => '\\' + c);
+}
+
+// 与 MySQL 仓库 buildQuestionFilter 保持同样的筛选语义。
+function matchesQuestion(row, subjectKey, opts) {
+  if (row.subject_key !== subjectKey || row.status !== 'active') return false;
+  if (Array.isArray(opts.types) && opts.types.length && !opts.types.includes(row.type_group)) return false;
+  if (opts.kw) {
+    const needle = String(opts.kw).toLowerCase();
+    if (!String(row.stem || '').toLowerCase().includes(needle)) return false;
+  }
+  if (Array.isArray(opts.ids) && !opts.ids.includes(row.question_id)) return false;
+  if (Array.isArray(opts.excludeIds) && opts.excludeIds.includes(row.question_id)) return false;
+  if (opts.hotOnly && !(row.hot_count > 1)) return false;
+  return true;
+}
+
+function sortQuestions(rows, opts) {
+  if (opts.order === 'rand') {
+    const seed = String(opts.seed || '0');
+    return rows.slice().sort((a, b) => {
+      const ha = md5Hex(seed + ':' + a.uid);
+      const hb = md5Hex(seed + ':' + b.uid);
+      if (ha < hb) return -1;
+      if (ha > hb) return 1;
+      return a.question_id - b.question_id;
+    });
+  }
+  if (opts.order === 'ids' && Array.isArray(opts.ids) && opts.ids.length) {
+    const rank = new Map(opts.ids.map((id, i) => [id, i]));
+    return rows.slice().sort((a, b) => {
+      const ra = rank.has(a.question_id) ? rank.get(a.question_id) : Number.MAX_SAFE_INTEGER;
+      const rb = rank.has(b.question_id) ? rank.get(b.question_id) : Number.MAX_SAFE_INTEGER;
+      return (ra - rb) || (a.question_id - b.question_id);
+    });
+  }
+  if (opts.hotOnly) {
+    return rows.slice().sort((a, b) => (b.hot_count - a.hot_count) || (a.seq - b.seq) || (a.question_id - b.question_id));
+  }
+  return rows.slice().sort((a, b) => (a.seq - b.seq) || (a.question_id - b.question_id));
 }
 
 export function createMemoryRepository() {
@@ -16,6 +65,8 @@ export function createMemoryRepository() {
     sessions: new Map(),
     invites: [],
     records: new Map(),
+    subjects: new Map(),
+    questions: new Map(),
   };
   const USER_COLUMNS = new Set(['username', 'password_hash', 'quota_bytes', 'status', 'role', 'failed_login_count', 'locked_until_ms', 'updated_at_ms']);
 
@@ -189,6 +240,121 @@ export function createMemoryRepository() {
         if (invite && !invite.revoked_at_ms) invite.revoked_at_ms = nowMs;
       },
 
+      async deleteRecord(userId, subjectKey) {
+        state.records.delete(`${Number(userId)}::${subjectKey}`);
+      },
+
+      async migrateRecordKeys(fromKey, toKey) {
+        let deleted = 0;
+        for (const [key, record] of Array.from(state.records.entries())) {
+          if (record.subject_key === fromKey && state.records.has(`${record.user_id}::${toKey}`)) {
+            state.records.delete(key);
+            deleted += 1;
+          }
+        }
+        let moved = 0;
+        for (const [key, record] of Array.from(state.records.entries())) {
+          if (record.subject_key === fromKey) {
+            state.records.delete(key);
+            record.subject_key = toKey;
+            state.records.set(`${record.user_id}::${toKey}`, record);
+            moved += 1;
+          }
+        }
+        return {deleted, moved};
+      },
+
+      async listSubjects() {
+        return Array.from(state.subjects.values())
+          .sort((a, b) => (a.sort_order - b.sort_order) || a.subject_key.localeCompare(b.subject_key))
+          .map(clone);
+      },
+
+      async getSubject(subjectKey) {
+        const row = state.subjects.get(subjectKey);
+        return row ? clone(row) : null;
+      },
+
+      async upsertSubject(subject) {
+        state.subjects.set(subject.subjectKey, {
+          subject_key: subject.subjectKey,
+          name: subject.name,
+          dir_name: subject.dirName,
+          sort_order: subject.sortOrder,
+          status: subject.status,
+          question_count: subject.questionCount,
+          single_count: subject.singleCount,
+          multi_count: subject.multiCount,
+          judge_count: subject.judgeCount,
+          short_count: subject.shortCount,
+          hot_count: subject.hotCount,
+          version: subject.version,
+          updated_at_ms: subject.updatedAtMs,
+        });
+      },
+
+      async listQuestions(subjectKey, opts) {
+        if (Array.isArray(opts.ids) && opts.ids.length === 0) return {rows: [], total: 0};
+        const filtered = Array.from(state.questions.values())
+          .filter(row => matchesQuestion(row, subjectKey, opts));
+        const sorted = sortQuestions(filtered, opts);
+        const rows = sorted.slice(opts.offset, opts.offset + opts.limit).map(clone);
+        return {rows, total: sorted.length};
+      },
+
+      async listExamPool(subjectKey, opts) {
+        if (Array.isArray(opts.ids) && opts.ids.length === 0) return [];
+        const filtered = Array.from(state.questions.values()).filter(row =>
+          matchesQuestion(row, subjectKey, opts) && ['single', 'multi', 'judge'].includes(row.type_group));
+        return sortQuestions(filtered, Object.assign({}, opts, {order: 'rand'})).map(clone);
+      },
+
+      async listQuestionsForImport(subjectKey) {
+        return Array.from(state.questions.values())
+          .filter(row => row.subject_key === subjectKey)
+          .sort((a, b) => a.question_id - b.question_id)
+          .map(row => ({
+            question_id: row.question_id, uid: row.uid, seq: row.seq,
+            status: row.status, content_hash: row.content_hash, updated_at_ms: row.updated_at_ms,
+          }));
+      },
+
+      async upsertQuestion(q) {
+        state.questions.set(`${q.subjectKey}::${q.questionId}`, {
+          subject_key: q.subjectKey,
+          question_id: q.questionId,
+          uid: q.uid,
+          seq: q.seq,
+          type: q.type,
+          type_group: q.typeGroup,
+          stem: q.stem,
+          options: JSON.parse(q.optionsJson),
+          answer_letters: q.answerLetters,
+          answer: q.answer,
+          answer_source: q.answerSource,
+          hot_count: q.hotCount,
+          sources: JSON.parse(q.sourcesJson),
+          explain_text: q.explainText,
+          explain_source: q.explainSource,
+          content_hash: q.contentHash,
+          status: q.status,
+          updated_at_ms: q.updatedAtMs,
+        });
+      },
+
+      async archiveQuestions(subjectKey, keepIds, nowMs) {
+        const keep = new Set(Array.isArray(keepIds) ? keepIds.map(Number) : []);
+        let changed = 0;
+        for (const row of state.questions.values()) {
+          if (row.subject_key === subjectKey && row.status === 'active' && !keep.has(row.question_id)) {
+            row.status = 'archived';
+            row.updated_at_ms = nowMs;
+            changed += 1;
+          }
+        }
+        return changed;
+      },
+
       async withTransaction(fn) {
         const snapshot = {
           nextUserId: state.nextUserId,
@@ -197,6 +363,8 @@ export function createMemoryRepository() {
           sessions: cloneMap(state.sessions),
           invites: clone(state.invites),
           records: cloneMap(state.records),
+          subjects: cloneMap(state.subjects),
+          questions: cloneMap(state.questions),
         };
         try {
           return await fn(build());
@@ -207,6 +375,8 @@ export function createMemoryRepository() {
           state.sessions = snapshot.sessions;
           state.invites = snapshot.invites;
           state.records = snapshot.records;
+          state.subjects = snapshot.subjects;
+          state.questions = snapshot.questions;
           throw err;
         }
       },

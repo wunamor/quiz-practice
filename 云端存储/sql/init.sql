@@ -52,3 +52,46 @@ CREATE TABLE IF NOT EXISTS invite_codes (
   UNIQUE KEY uk_invites_hash (code_hash),
   CONSTRAINT fk_invites_creator FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='注册邀请码（只存哈希与尾号）';
+
+CREATE TABLE IF NOT EXISTS subjects (
+  subject_key VARCHAR(64) NOT NULL,
+  name VARCHAR(100) NOT NULL,
+  dir_name VARCHAR(100) NOT NULL,
+  sort_order INT NOT NULL DEFAULT 0,
+  status ENUM('active', 'planned', 'archived') NOT NULL DEFAULT 'planned',
+  question_count INT UNSIGNED NOT NULL DEFAULT 0,
+  single_count INT UNSIGNED NOT NULL DEFAULT 0,
+  multi_count INT UNSIGNED NOT NULL DEFAULT 0,
+  judge_count INT UNSIGNED NOT NULL DEFAULT 0,
+  short_count INT UNSIGNED NOT NULL DEFAULT 0,
+  hot_count INT UNSIGNED NOT NULL DEFAULT 0,
+  version INT UNSIGNED NOT NULL DEFAULT 0,
+  updated_at_ms BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (subject_key),
+  KEY idx_subjects_status_order (status, sort_order)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='统一题库科目注册表（导入脚本维护）';
+
+CREATE TABLE IF NOT EXISTS questions (
+  subject_key VARCHAR(64) NOT NULL,
+  question_id INT UNSIGNED NOT NULL,
+  uid VARCHAR(128) NOT NULL,
+  seq INT UNSIGNED NOT NULL DEFAULT 0,
+  type VARCHAR(16) NOT NULL,
+  type_group VARCHAR(16) NOT NULL,
+  stem MEDIUMTEXT NOT NULL,
+  options_json MEDIUMTEXT NOT NULL,
+  answer_letters VARCHAR(16) NOT NULL DEFAULT '',
+  answer MEDIUMTEXT NOT NULL,
+  answer_source VARCHAR(32) NOT NULL DEFAULT '',
+  hot_count INT UNSIGNED NOT NULL DEFAULT 1,
+  sources_json TEXT NOT NULL,
+  explain_text MEDIUMTEXT NOT NULL,
+  explain_source VARCHAR(32) NOT NULL DEFAULT '',
+  content_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  status ENUM('active', 'archived') NOT NULL DEFAULT 'active',
+  updated_at_ms BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (subject_key, question_id),
+  UNIQUE KEY uk_questions_uid (uid),
+  KEY idx_questions_subject_group (subject_key, status, type_group, seq),
+  CONSTRAINT fk_questions_subject FOREIGN KEY (subject_key) REFERENCES subjects (subject_key) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='统一题库题目（导入时解析入库，运行时不再解析原始 HTML）';

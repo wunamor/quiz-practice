@@ -6,6 +6,9 @@
 > ✅ **2026-12-20 大数据分析已按考纲清理并校对**：学习通 3 页日常作业 / 81 个页面 → **337 道题**
 > （单选 190、判断 65、简答 28、填空 29、多选 25）+ **43 个章节任务点视频**（10小时14分）。
 > 现在就可以开始：**先读 `题目\大数据分析\00-考试要求与复习指南.md`，再双击 `题目\大数据分析\刷题.html`**。
+> 统一多科目刷题页 `_部署\quiz\index.html`（线上 `/quiz/`）按 `题目\_科目索引.json` 的注册表切换科目，
+> URL 用 `?subject=<key>` 保留当前科目；目前只有 `bigdata`（大数据分析）开放，其余 7 科为 planned。
+> 题目走后端分页加载，支持搜索 / 题型 / 题目集合 / 随机顺序 / 全真模考与按科目隔离的云同步。
 
 ---
 
@@ -19,15 +22,19 @@
 │   ├── _inject_cards.js           ← 浏览器 Console 里跑，抓章节任务点里的视频清单
 │   ├── fetch_xxt.py               ← 备用：带 Cookie 的纯命令行抓取器
 │   ├── build_quiz.py              ← 把 JSON 变成题库 md + 刷题.html
-│   ├── quiz_template.html         ← 刷题页模板（前端模块在 前端\，构建时内联成单文件）
+│   ├── quiz_template.html         ← 单科刷题页模板（前端模块在 前端\，构建时内联成单文件）
+│   ├── quiz_spa_template.html     ← 统一多科目单页模板（/quiz/，含分页题库 / 模考 / 按科隔离云同步）
 │   ├── 前端\                      ← 题库 / 存储核心 / 本地存储 / 云端适配 / 混合存储 / 云面板模块
 │   ├── build_videos.py            ← 把章节 JSON 变成 05-视频清单.md
-│   ├── 发布.ps1                   ← 重建 _部署\index.html 并同步白名单文件到 _部署仓库\
+│   ├── 发布.ps1                   ← 重建 _部署\ 树（根跳转页 + quiz\ 单页）并同步白名单文件到 _部署仓库\
 │   └── 自测\数据\样本.json        ← 解析器的回归测试样本（改解析规则后跑它验证）
 ├── 云端存储\                      ← 云同步后端（VPS Node.js + OpenResty + MySQL，见 云端存储\说明.md）
 │   ├── index.js / lib\ / sql\init.sql / .env.example
-├── _部署\index.html               ← 纯静态部署页（发布到 GitHub Pages / ESA，未登录纯本地刷题）
+│   └── scripts\import_questions.mjs ← 把各科 数据\questions.json 导入 MySQL 并迁移旧中文键记录
+├── _部署\index.html               ← 根跳转页（保留 ?subject= / hash 跳到 /quiz/）
+├── _部署\quiz\index.html          ← 统一多科目单页应用（发布到 GitHub Pages / ESA；题库走 API）
 ├── 题目\                          ← 各科题库统一放这里，一科一个目录
+│   ├── _科目索引.json             ← 唯一科目注册表（稳定 key / 中文名 / 排序 / active|planned）
 │   ├── 大数据分析\                ★ 主力科目，已有考试要求
 │   │   ├── 数据\                  ← 学习通导出的 JSON 放这里
 │   │   ├── 00-考试要求与复习指南.md ← 先看这个
@@ -101,7 +108,7 @@ cd "D:\learn\school\school-zjpc\2026-第一学期-主线课程\期末考试\_工
 
 ### 步骤 3 · 刷题
 
-双击 `题目\大数据分析\刷题.html`（纯本地文件，题库内嵌，断网也能用）。五种模式：
+双击 `题目\大数据分析\刷题.html`（单科纯本地离线文件，题库内嵌，断网也能用）。五种模式：
 
 | 模式 | 干什么用 |
 | --- | --- |
@@ -117,16 +124,25 @@ cd "D:\learn\school\school-zjpc\2026-第一学期-主线课程\期末考试\_工
 
 进度、错题都存在浏览器 `localStorage` 里，关掉再开不丢；模考交卷后答错的题也会自动收进错题集。
 
+### 统一多科目刷题页（`_部署\quiz\index.html`，线上 `/quiz/`）
+
+- 顶部「科目」下拉框只列出 `题目\_科目索引.json` 中 `status=active` 且有题库的科目（目前仅 `大数据分析 / bigdata`）；`_部署\index.html` 只负责带 `?subject=` 与 hash 跳转到 `/quiz/`。
+- 切换科目只局部更新题目、题型统计和控件，不整页刷新；当前科目写进 URL `?subject=<key>`，刷新或收藏可恢复。
+- 题目通过后端 `GET /api/cloud/subjects/:key/questions` 分页获取（每次 30 题；进度到约 65% 或剩余 ≤8 题时自动预取下一页）。搜索、题型、剩余题/错题/高频集合、随机顺序和全真模考都由请求参数交给后端筛选 / 排序 / 组卷，不只作用于已加载题目。
+- 全真模考由 `POST /api/cloud/subjects/:key/exam` 按当前筛选池组卷（60 单选 + 5 多选 + 10 判断，不足按实际）；刷新后用存档的题目 UID 按 `order=ids` 补拉恢复试卷。
+- 本机进度按科目存 `localStorage['xxtquiz::<key>']`，云同步元数据存 `xxtquiz::<key>::cloud`；旧的 `xxtquiz::大数据分析 · 期末刷题` 与 `xxtquiz::期末考试 · 期末刷题` 记录及对应 `::cloud` 会复制迁移到 `bigdata`（不删除旧键）。
+- 「记录备份」导出 / 导入当前科目 JSON；导入其他科目的备份会被拒绝；旧版数字错题记录/裸状态备份会先迁移成当前格式。
+
 ### 云同步（可选，不登录不影响本地刷题）
 
-`_部署\index.html`（及线上 `https://quiz.774822.xyz/`）会在设置里探测 `https://api.774822.xyz/api/cloud/health`，成功才显示「云同步（可选）」：
+`_部署\quiz\index.html`（及线上 `https://quiz.774822.xyz/`）会在设置里探测 `https://api.774822.xyz/api/cloud/health`，成功才显示「云同步（可选）」：
 
 - **账号**：管理员用 `POST /api/cloud/setup`（带 `X-Setup-Token`）初始化；之后在页面管理员面板里建用户、生成/吊销邀请码，新用户用邀请码自助注册。
-- **存储**：本机仍始终写浏览器 `localStorage`；登录后点「同步」手动上传或下载。默认每用户 5MB 容量，管理员可在页面里调整。
-- **冲突**：本机和云端都有改动时弹窗三选一——云端覆盖本地 / 本地覆盖云端 / 按题合并（答题次数取大、错题取较新、掌握状态优先）。
-- **部署**：在已有 MySQL 执行 `云端存储\sql\init.sql`；VPS 上以 systemd 运行 Node.js 后端（`127.0.0.1:18787`），由 OpenResty 只把 `api.774822.xyz` 的 `/api/cloud/` 反代到后端并设置 `client_max_body_size 8m`；`ALLOWED_ORIGINS` 填静态页 Origin（线上 `https://quiz.774822.xyz`）；初始化管理员并检查 `/api/cloud/health`。数据库密码、`SETUP_TOKEN` 只放 VPS `/opt/quiz-cloud/.env`，不进入前端与仓库，详细步骤见 [`云端存储\说明.md`](云端存储/说明.md)。
+- **存储**：本机仍始终写浏览器 `localStorage`；登录后点「同步」手动上传或下载。每个科目独立记录与同步元数据，云端键使用稳定 `subjectKey`（旧中文键 `大数据分析` 读写时自动兼容并迁移到 `bigdata`）。默认每用户 5MB 容量，管理员可在页面里调整。
+- **冲突**：本机和云端都有改动时弹窗三选一——云端覆盖本地 / 本地覆盖云端 / 按题合并（答题次数取大、错题取较新、掌握状态优先）；冲突处理会作用在原科目，即使期间切了科目也不会污染当前页。
+- **部署**：在已有 MySQL 执行 `云端存储\sql\init.sql`（新增 `subjects` / `questions` 表），再在 `云端存储\` 运行 `node scripts\import_questions.mjs` 导入各科 `数据\questions.json` 并迁移旧中文科目记录；VPS 上以 systemd 运行 Node.js 后端（`127.0.0.1:18787`），由 OpenResty 只把 `api.774822.xyz` 的 `/api/cloud/` 反代到后端并设置 `client_max_body_size 8m`；`ALLOWED_ORIGINS` 填静态页 Origin（线上 `https://quiz.774822.xyz`）；初始化管理员并检查 `/api/cloud/health`。数据库密码、`SETUP_TOKEN` 只放 VPS `/opt/quiz-cloud/.env`，不进入前端与仓库，详细步骤见 [`云端存储\说明.md`](云端存储/说明.md)。
 
-改了刷题页模板或 `_工具\前端\` 之后跑回归：`node _工具\自测\_ui_test.js`（假 DOM 交互回归）、`node _工具\自测\_cloud_test.js`（前端存储模块）；改了 `云端存储\` 跑 `cd 云端存储; node 自测\api_test.js`；发布前用 `_工具\发布.ps1`（或 `& $py _工具\build_quiz.py --dir ..\题目\大数据分析 --static` 只重建 `_部署\index.html`）。
+改了刷题页模板或 `_工具\前端\` 之后跑回归：`node _工具\自测\_ui_test.js`（单科模板假 DOM 交互）、`node _工具\自测\_spa_test.js`（统一单页应用分页/切科/模考/云同步/备份假 DOM 回归）、`node _工具\自测\_cloud_test.js`（前端存储模块）；改了 `云端存储\` 跑 `cd 云端存储; node 自测\api_test.js`；发布前用 `_工具\发布.ps1`（或 `& $py _工具\build_quiz.py --dir ..\题目\大数据分析 --static` 只重建 `_部署\index.html` 跳转页与 `_部署\quiz\index.html`，发布脚本会把整个 `_部署\` 树镜像到 `_部署仓库\`）。
 
 ---
 

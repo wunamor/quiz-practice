@@ -32,8 +32,10 @@
     }
 
     // 发起请求并解析 JSON；网络失败和非 2xx 都转成 CloudError 抛出。
-    async function request(method, path, body, query) {
+    // options.signal 透传给 fetch，供单页应用切换科目/搜索时取消过期请求。
+    async function request(method, path, body, query, options) {
       const init = { method, credentials, cache: 'no-store', headers: {Accept: 'application/json'} };
+      if (options && options.signal) init.signal = options.signal;
       if (body !== undefined) {
         init.headers['Content-Type'] = 'application/json';
         init.body = JSON.stringify(body);
@@ -42,6 +44,7 @@
       try {
         resp = await doFetch(base + path + buildQuery(query), init);
       } catch (e) {
+        if (e && (e.name === 'AbortError' || e.code === 20)) throw e;
         const err = new Error('网络不可用，请稍后再试');
         err.name = 'CloudError';
         err.status = 0;
@@ -67,6 +70,12 @@
       changePassword: (payload) => request('PATCH', '/me/password', payload),
       getRecord: (subject) => request('GET', '/records/' + encodeURIComponent(subject)),
       putRecord: (subject, payload) => request('PUT', '/records/' + encodeURIComponent(subject), payload),
+      // 统一题库公开接口：科目清单、分页题目与后端组卷模考。
+      getSubjects: (options) => request('GET', '/subjects', undefined, undefined, options),
+      getQuestions: (subjectKey, query, options) =>
+        request('GET', '/subjects/' + encodeURIComponent(subjectKey) + '/questions', undefined, query, options),
+      createExam: (subjectKey, payload, options) =>
+        request('POST', '/subjects/' + encodeURIComponent(subjectKey) + '/exam', payload || {}, undefined, options),
       listUsers: () => request('GET', '/admin/users'),
       createUser: (payload) => request('POST', '/admin/users', payload),
       updateUser: (id, payload) => request('PATCH', '/admin/users/' + encodeURIComponent(id), payload),

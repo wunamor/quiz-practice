@@ -31,24 +31,29 @@
 │   ├── fetch_xxt.py             备用：带 Cookie 的命令行抓取器（没在真账号上验证过）
 │   ├── build_quiz.py            ★核心：JSON → 题库 md + 刷题.html（模板在 quiz_template.html）
 │   ├── quiz_html_parser.py      结构化解学习通原始 HTML 的 .questionLi（题干/选项/答案/解析）
-│   ├── quiz_template.html       单文件刷题页模板（含 /*@@INCLUDE:xxx.js@@*/ 前端模块占位符）
+│   ├── quiz_template.html       单科刷题页模板（含 /*@@INCLUDE:xxx.js@@*/ 前端模块占位符）
+│   ├── quiz_spa_template.html   ★统一多科目单页模板（/quiz/，分页题库 / 模考 / 按科隔离云同步）
 │   ├── 前端\                    题库 / 存储核心 / 本地存储 / 云端适配 / 混合同步 / 云面板 6 个模块
 │   ├── build_videos.py          JSON → 05-视频清单.md
 │   ├── 生成科目计划.py          批量生成各科目 00-复习计划.md
-│   ├── 发布.ps1                 重建静态页 `_部署\index.html` 并同步白名单文件到 `_部署仓库\`
+│   ├── 发布.ps1                 重建 `_部署\` 树（根跳转页 + `quiz\index.html`）并同步白名单文件到 `_部署仓库\`
 │   └── 自测\                    回归用；里面的 md/html/json 都是 `--dir 自测` 的输出，可随便删
 │       ├── 数据\样本.json       12 道原始题的假导出数据（去重后 11 题），锁住解析规则
 │       ├── _ui_test.js          假 DOM 跑 刷题.html 的交互逻辑
+│       ├── _spa_test.js         假 DOM 跑统一 /quiz/ 单页应用（分页、切科、模考、云同步、备份）
 │       └── _cloud_test.js       前端存储模块单元测试（不启动浏览器）
 ├── 云端存储\                    ★云同步后端（VPS Node.js + OpenResty + MySQL，用法见 云端存储\说明.md）
 │   ├── index.js                 Node.js HTTP 服务入口；直接 `node index.js` 监听 HOST:PORT（默认 127.0.0.1:8787）
 │   ├── lib\                     errors / auth / db / repository / service / app（含 CORS 白名单与 OPTIONS 预检）
-│   ├── sql\init.sql             四张表建表脚本（幂等）
+│   ├── sql\init.sql             建表脚本（幂等：用户/会话/记录/邀请码 + subjects/questions）
+│   ├── scripts\import_questions.mjs  把各科 数据\questions.json 导入 MySQL 并迁移旧中文科目记录
 │   ├── .env.example             环境变量名示例（不含真实值）
 │   └── 自测\                    memory-repository.js + api_test.js（不连 MySQL）
-├── _部署\index.html             ◇ 由 `build_quiz.py --static` 生成的纯静态部署页
+├── _部署\index.html             ◇ 跳转页：保留 ?subject= / hash 跳转到 /quiz/
+├── _部署\quiz\index.html        ◇ 由 `build_quiz.py --static` 生成的统一单页应用
 ├── _部署仓库\                   发布脚本同步的目标 git 仓库（实际部署从这里 push）
 ├── 题目\                        ★各科题库统一放这里，一科一个目录
+│   ├── _科目索引.json           ★唯一科目注册表（稳定 key / 中文名 / 排序 / active|planned）
 │   ├── 大数据分析\
 │   │   ├── 数据\                学习通导出的原始 JSON + 中间产物
 │   │   │   ├── 大数据分析-作业.json      4.5MB，**唯一原始题源，别删**
@@ -78,22 +83,36 @@
   $py = "C:\Users\Study\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe"
   ```
   系统里另有 python 也可以，行为一致。
-- **Node**：`node`（v24）在 PATH 里，用于跑 `_ui_test.js` / `_cloud_test.js` / 云端后端 `api_test.js`。
+- **Node**：`node`（v24）在 PATH 里，用于跑 `_ui_test.js` / `_spa_test.js` / `_cloud_test.js` / 云端后端 `api_test.js`。
 - 控制台中文乱码是 PowerShell 代码页问题，**文件本身是 UTF-8，没问题**；脚本内部已 `sys.stdout.reconfigure(encoding='utf-8')`。
 
 常用命令（在 `_工具\` 下执行）：
 
 ```powershell
 & $py build_quiz.py   --dir ..\题目\大数据分析      # 重新生成 4 个题库 md + 刷题.html + 数据\questions.json
-& $py build_quiz.py   --dir ..\题目\大数据分析 --static   # 只重建 _部署\index.html（发布脚本会调用）
+& $py build_quiz.py   --dir ..\题目\大数据分析 --static   # 只重建 _部署\index.html 跳转页与 _部署\quiz\index.html（发布脚本会调用）
 & $py build_videos.py --dir ..\题目\大数据分析      # 重新生成 05-视频清单.md
 & $py build_quiz.py   --dir ..\题目\大数据分析 --dump-sample 作业-04   # 打印某页原始可见文本，调正则用
 & $py build_quiz.py   --dir 自测               # 解析器回归：必须得到 单选7 / 判断2 / 多选1 / 简答1
 & $py build_quiz.py   --preview                # 重新生成 _模板\刷题模板案例.html
-node 自测\_ui_test.js                          # 交互逻辑回归：必须「全部通过」
+node 自测\_ui_test.js                          # 单科模板交互回归：必须「全部通过」
+node 自测\_spa_test.js                         # 统一 /quiz/ 单页回归：必须 ALL PASSED（OK=221、FAIL=0）
 node 自测\_cloud_test.js                       # 前端存储模块回归：必须「ALL PASSED」
 cd ..\云端存储; node 自测\api_test.js          # 云端后端接口回归（内存仓库，不连 MySQL）
+cd ..\云端存储; node scripts\import_questions.mjs  # 真实 MySQL 导入各科题库（需 .env 与 subjects/questions 表）
 ```
+
+### SSH 与发布访问（只记地址与密钥路径，不记明文凭据）
+
+- **线上站点**：`https://quiz.774822.xyz/`（统一刷题页入口 `https://quiz.774822.xyz/quiz/`）。
+- **API**：`https://api.774822.xyz/api/cloud`。
+- **GitHub 推送**：部署仓库远端 `git@github.com:wunamor/quiz-practice.git`。
+  `~/.ssh/config` 已配置 `github.com`（`~/.ssh/git_ssh_id_ed25519`，账号 `wunamor`）与
+  `github-wunameor`（`ssh.github.com:443`，`~/.ssh/github_wunameor_ed25519`，账号 `wunameor`），均已认证可用。
+- **VPS**：`121.41.31.91`（`api.774822.xyz` 解析地址），SSH 密钥为 `~/.ssh/id_ed25519_ssh`；
+  该 VPS 仅负责 OpenResty 转发 `/api/cloud/` → `127.0.0.1:18787`。
+- **数据库**：真实数据库连接配置只放在 VPS 内部的 `/opt/quiz-cloud/.env`；
+  密码、token、连接串等明文不写入仓库或任何文档。
 
 ---
 
@@ -105,7 +124,10 @@ cd ..\云端存储; node 自测\api_test.js          # 云端后端接口回归�
   _inject_cards.js   → 自动遍历 knowledge/cards → 复制变量 __CARDSJSON 到剪贴板
                                    ↓ 放进 题目\大数据分析\数据\
   build_quiz.py   : 数据\*.json → 原始 HTML 结构化解析（可见文本兜底） → 人工规则/去重合并 → 01~/04~.md + 刷题.html + 数据\questions.json
+  build_quiz.py   : 题目\_科目索引.json → 稳定 subjectKey → questions.json 的 uid = `<key>:<id>`，并生成统一 SPA 部署页
   build_videos.py : 大数据分析-章节视频.json + _章节小节.json + _章节文本.txt → 05-视频清单.md
+  云端导入脚本    : 题目\_科目索引.json + 各科 数据\questions.json → MySQL subjects/questions（并迁移旧中文科目学习记录）
+  统一 SPA（/quiz/）: 浏览器按 ?subject=<key> 调 /api/cloud/subjects/:key/questions 分页刷题 / POST .../exam 组卷
 ```
 
 **导出 JSON 的结构**（`build_quiz.py: load_pages()` 依赖它）：
@@ -133,8 +155,9 @@ cd ..\云端存储; node 自测\api_test.js          # 云端后端接口回归�
 
 ---
 
-## 五、`刷题.html` 的模板约定（`build_quiz.py: HTML_TEMPLATE`）
+## 五、模板约定（单科 `quiz_template.html` → `刷题.html`；统一 `/quiz/` 用 `quiz_spa_template.html`）
 
+- 单科离线页仍由 `_工具\quiz_template.html` 生成，保留原有行为（双击本地 `file://` 可用）；统一单页应用 `/quiz/` 用 `_工具\quiz_spa_template.html` 单独生成，两者共享 `_工具\前端\` 模块与错题集/备份修复。
 - 模板单独放在 `_工具\quiz_template.html`；前端模块源码在 `_工具\前端\`（`bank.js` / `storage-core.js` / `storage-local.js` / `storage-cloud.js` / `storage-hybrid.js` / `cloud-ui.js`），生成时按 `/*@@INCLUDE:xxx.js@@*/` 内联成单文件。占位符 `@@DATA@@` / `@@TITLE@@` / `@@KEY@@` 等用 `str.replace` 注入（**不能用 f-string/`%`**，CSS 里全是 `%`）。
 - 题库以 `const BANK = [...]` 内嵌（模板里解构 `window.QuizBank`），字段固定为：
   `id,type,stem,options[{key,text}],answerLetters,answer,answerSource,count,sources,explain,explainSource`（见 `write_html`）。
@@ -146,6 +169,9 @@ cd ..\云端存储; node 自测\api_test.js          # 云端后端接口回归�
 - 模式：`mem 背题 / quiz 刷题 / exam 全真模考 / book 错题集 / wrong 只刷错题 / hot 只刷高频 / search 搜索`。
 - **改完模板一定要跑 `node 自测\_ui_test.js` 和 `node 自测\_cloud_test.js`**：前者在假 DOM 里 eval 内嵌脚本，验证判分 / 自动跳题 / 错题集 / 快捷键 / 模考等交互；后者用 vm 沙箱测存储与合并规则。假 DOM 的 `innerHTML` 用 setter 强制 `String(v)`（真实 DOM 会隐式转字符串，模板里 `$('#box').innerHTML=[card(...)]` 传的是数组）。
 - **云同步**：本地存储始终写 `localStorage`（`<LS>::cloud` 单独存同步元数据）；页面会探测 `https://api.774822.xyz/api/cloud/health`，成功才显示「云同步（可选）」面板，未登录/探测失败静默保持纯本地。登录支持用户名密码 + 邀请码注册；同步用「同步」按钮，冲突三选一（云端覆盖本地 / 本地覆盖云端 / 按题合并）。后端在 `云端存储\`（VPS 上 systemd 运行单个 Node 进程，OpenResty 只反代 `/api/cloud/`，跨源 CORS 白名单放行 `https://quiz.774822.xyz`），数据库凭据与 `SETUP_TOKEN` 只放 VPS `/opt/quiz-cloud/.env`，不写进前端、不提交 `.env`。后端改了跑 `cd ..\云端存储; node 自测\api_test.js`。
+- **统一 SPA 模板**：`_工具\quiz_spa_template.html` 由 `build_quiz.py --static` 注入 `@@SUBJECTS_JSON@@`（active 且有题库的科目）、`@@API_BASE_JSON@@`、`@@UI_CONFIG_JSON@@`，生成 `_部署\quiz\index.html`；根 `_部署\index.html` 只保留 `?subject=` / hash 跳转到 `/quiz/`。SPA 不再内嵌 `window.QuizBank`，题目全部走 `QuizCloud` 适配器分页获取（`PAGE_SIZE=30`，进度 ≥65% 或剩余 ≤8 题时预取下一页）；搜索 / 题型 / 剩余 / 错题 / 高频 / 随机顺序 / 模考都以参数交给后端，模考用 `POST /subjects/:key/exam`，刷新按存档 UID 用 `order=ids` 补拉恢复。
+- **SPA 本地与云状态**：本机进度存 `xxtquiz::<key>`（如 `bigdata`），旧标题键 `xxtquiz::大数据分析 · 期末刷题` / `xxtquiz::期末考试 · 期末刷题` 及对应 `::cloud` 只复制迁移不删除；每个科目独立 runtime 与 sync manager，异步云操作只回写原科目，切科后不重绘当前页。冲突处理保存发起时的 manager。
+- **记录备份与错题集导出**：`buildRecordText/parseRecordText` 带 `subjectKey`，跨科备份拒绝导入，旧裸状态与数字错题记录先迁移；错题集导出按错题顺序用 `order=ids` 拉题（每批最多 200）并修复了选项「← 正确 / ← 你选的」标注。改 SPA 模板或相关前端跑 `node _工具\自测\_spa_test.js`（Section 1–13，221 项断言）。
 
 ---
 
@@ -175,7 +201,7 @@ cd ..\云端存储; node 自测\api_test.js          # 云端后端接口回归�
 4. **不要删 `数据\` 里的原始 JSON**（`大数据分析-作业.json` 4.5MB 是唯一原始来源），要清理只清 `_` 开头的中间件。
 5. 文档一律 **UTF-8 + Markdown**，文件名中文，表格化、可扫读；引用同目录文件用相对路径 Markdown 链接。
 6. 不把 `enc=` 链接、Cookie、token 写进任何提交。
-7. 改完自查：`--dir 自测` 题数没变、`node 自测\_ui_test.js` 全绿、目标目录外没有新文件。
+7. 改完自查：`--dir 自测` 题数没变、`node 自测\_ui_test.js`「全部通过」、`node 自测\_spa_test.js`「ALL PASSED」、`node 自测\_cloud_test.js`「ALL PASSED」；后端改完跑 `cd ..\云端存储; node 自测\api_test.js`；目标目录外没有新文件。
 
 ---
 

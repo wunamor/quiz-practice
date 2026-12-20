@@ -260,6 +260,38 @@ const Core = env.QuizCore;
   try { health = await netAdapter.health(); } catch (e) { health = false; }
   ok(health === false, 'health returns false when offline');
 
+  // 统一题库接口：科目清单、分页题目（含筛选参数与 AbortSignal）、后端组卷。
+  const bankAdapter = env.QuizCloud.createCloudAdapter({baseUrl: 'https://api.774822.xyz/api/cloud', fetchImpl: cloudFetch});
+  const signal = {aborted: false};
+  await bankAdapter.getQuestions('bigdata', {
+    offset: 0, limit: 30, types: 'single,multi', kw: '数据 分析', order: 'rand', seed: 'bigdata:1',
+    exclude: 'bigdata:2', ids: '', hot: 1,
+  }, {signal});
+  const qReq = requests[requests.length - 1];
+  ok(qReq.url.startsWith('https://api.774822.xyz/api/cloud/subjects/bigdata/questions?')
+    && qReq.url.includes('offset=0') && qReq.url.includes('limit=30')
+    && qReq.url.includes('types=single%2Cmulti') && qReq.url.includes('order=rand')
+    && qReq.url.includes('seed=bigdata%3A1') && qReq.url.includes('exclude=bigdata%3A2')
+    && qReq.url.includes('kw=' + encodeURIComponent('数据 分析')) && qReq.url.includes('hot=1')
+    && !qReq.url.includes('ids=') && qReq.init.method === 'GET' && qReq.init.signal === signal,
+    'getQuestions builds encoded query, skips empty params and forwards AbortSignal');
+  await bankAdapter.createExam('bigdata', {seed: 'bigdata:exam:1', types: ['single', 'judge']}, {signal});
+  const examReq = requests[requests.length - 1];
+  ok(examReq.url === 'https://api.774822.xyz/api/cloud/subjects/bigdata/exam' && examReq.init.method === 'POST'
+    && examReq.init.headers['Content-Type'] === 'application/json' && examReq.init.signal === signal
+    && JSON.parse(examReq.init.body).seed === 'bigdata:exam:1'
+    && JSON.parse(examReq.init.body).types.join(',') === 'single,judge', 'createExam POSTs JSON body with signal');
+  await bankAdapter.getSubjects();
+  const subjectsReq = requests[requests.length - 1];
+  ok(subjectsReq.url === 'https://api.774822.xyz/api/cloud/subjects' && subjectsReq.init.method === 'GET',
+    'getSubjects GETs /subjects');
+  const abortErr = Object.assign(new Error('aborted'), {name: 'AbortError'});
+  const abortAdapter = env.QuizCloud.createCloudAdapter({baseUrl: '/api/cloud', fetchImpl: () => Promise.reject(abortErr)});
+  let passedAbort = null;
+  try { await abortAdapter.getQuestions('bigdata', {limit: 30}, {signal}); } catch (e) { passedAbort = e; }
+  ok(passedAbort === abortErr && passedAbort.name === 'AbortError',
+    'AbortError is rethrown untouched instead of mapped to network error');
+
   section('4. Sync manager: sync states');
   // 4.1 empty：云端无记录且本机无数据和脏标记
   {
@@ -687,6 +719,131 @@ const Core = env.QuizCore;
       'record action opens existing conflict modal and notifies user');
     e2.QuizCloudUI.conflictAction('cancel');
     ok(els.cloudConflictModal.hidden === true, 'conflict can still be cancelled after record action');
+  }
+
+  section('9. Cloud UI refresh per subject + conflict bound to original manager');
+  {
+    // 独立沙箱：模拟单页应用按科目切换同步管理器，冲突弹窗保持打开后再切科。
+    const e3 = loadModules();
+    const mkEl = o => {
+      const classes = new Set();
+      const el = Object.assign({hidden: false, value: '', textContent: '', className: '', open: false}, o || {});
+      el.classList = {
+        add: c => classes.add(c),
+        remove: c => classes.delete(c),
+        contains: c => classes.has(c),
+        toggle: (c, force) => { const on = force === undefined ? !classes.has(c) : !!force; if (on) classes.add(c); else classes.delete(c); return on; },
+      };
+      return el;
+    };
+    const ids = ['cloudFold', 'cloudAuthBox', 'cloudUserBox', 'cloudAdminFold', 'cloudWho', 'cloudQuota',
+      'cloudStatus', 'cloudMsg', 'cloudAuthMsg', 'cloudTabLogin', 'cloudTabRegister', 'cloudInviteWrap',
+      'cloudAuthBtn', 'cloudConflictModal', 'cloudConflictText'];
+    const els = {};
+    ids.forEach(id => { els[id] = mkEl({hidden: id === 'cloudAdminFold' || id === 'cloudConflictModal'}); });
+    const docHandlers = {};
+    e3.document = {
+      querySelector: sel => (sel.startsWith('#') && sel.slice(1) in els) ? els[sel.slice(1)] : null,
+      addEventListener: (type, fn) => { (docHandlers[type] = docHandlers[type] || []).push(fn); },
+    };
+    const storage = createStorage({
+      'xxtquiz::bigdata::cloud': JSON.stringify({user: 'alice', userId: 7, version: 2, dirty: true, syncedAt: 0, sizeBytes: 0}),
+    });
+    const user = {id: 7, username: 'alice', role: 'user', quota_bytes: 5242880, used_bytes: 1024};
+    const makeAdapter = name => {
+      const calls = [];
+      const ad = {
+        name, calls, cloudRecord: null,
+        async me() { calls.push({method: 'me'}); return {user: clone(user)}; },
+        async getRecord(subject) {
+          calls.push({method: 'getRecord', subject});
+          return {record: ad.cloudRecord ? clone(ad.cloudRecord) : null};
+        },
+        async putRecord(subject, payload) {
+          calls.push({method: 'putRecord', subject, payload: clone(payload)});
+          const version = (ad.cloudRecord ? ad.cloudRecord.version : 0) + 1;
+          ad.cloudRecord = {version, state: clone(payload.state), size_bytes: 10};
+          return {record: clone(ad.cloudRecord)};
+        },
+      };
+      return ad;
+    };
+    const adapterA = makeAdapter('A');
+    const adapterB = makeAdapter('B');
+    adapterA.cloudRecord = {
+      version: 3, size_bytes: 10,
+      state: {mode: 'quiz', attempts: {1: {total: 2, wrong: 1, lastWrongAt: 5, lastPick: 'B'}}},
+    };
+    const stateA = {mode: 'quiz', attempts: {1: {total: 1, wrong: 1, lastWrongAt: 9, lastPick: 'A'}}};
+    const stateB = {mode: 'quiz', attempts: {2: {total: 3, wrong: 0, lastWrongAt: 0, lastPick: 'C'}},
+      right: {2: 1}};
+    const appliedA = [];
+    const appliedB = [];
+    const mgrA = e3.QuizHybrid.createSyncManager({
+      adapter: adapterA, subject: 'bigdata', localKey: 'xxtquiz::bigdata', storage,
+      getState: () => stateA, applyState: s => { appliedA.push(clone(s)); Object.assign(stateA, clone(s)); }, now: () => 1000,
+    });
+    const mgrB = e3.QuizHybrid.createSyncManager({
+      adapter: adapterB, subject: 'english', localKey: 'xxtquiz::english', storage,
+      getState: () => stateB, applyState: s => { appliedB.push(clone(s)); Object.assign(stateB, clone(s)); }, now: () => 2000,
+    });
+    let current = {mgr: mgrA, state: stateA, adapter: adapterA};
+    e3.QuizCloudUI.init({
+      adapter: adapterA,
+      getManager: () => current.mgr,
+      getState: () => current.state,
+      explain: undefined,
+      confirmImpl: () => true,
+    });
+    await new Promise(r => setTimeout(r, 0));
+    ok(els.cloudUserBox.hidden === false && els.cloudWho.textContent === 'alice'
+      && mgrA.readMeta().dirty === true && mgrA.readMeta().version === 2,
+      'init restores session and binds current subject manager');
+
+    // 切到另一科：refresh 保留登录态，只切换 manager/getState/adapter 并初始化新科目元数据。
+    current = {mgr: mgrB, state: stateB, adapter: adapterB};
+    e3.QuizCloudUI.refresh({
+      adapter: adapterB,
+      getManager: () => current.mgr,
+      getState: () => current.state,
+    });
+    const metaB = JSON.parse(storage.getItem('xxtquiz::english::cloud') || 'null');
+    ok(els.cloudWho.textContent === 'alice' && els.cloudUserBox.hidden === false
+      && metaB && metaB.user === 'alice' && metaB.userId === 7 && metaB.version === 0 && metaB.dirty === true
+      && els.cloudStatus.textContent.includes('未上传')
+      && JSON.parse(storage.getItem('xxtquiz::bigdata::cloud')).version === 2,
+      'refresh keeps login, initializes new subject meta and shows its sync status without touching old subject');
+
+    // 在原科目 A 触发冲突，随后立刻切到科目 B 的界面上下文，冲突处理仍应调用 A 的 manager。
+    current = {mgr: mgrA, state: stateA, adapter: adapterA};
+    e3.QuizCloudUI.refresh({adapter: adapterA, getManager: () => current.mgr, getState: () => current.state});
+    mgrA.markDirty();
+    ok(e3.QuizCloudUI.handleRecordAction() === true, 'record action starts sync on subject A');
+    await new Promise(r => setTimeout(r, 0));
+    await new Promise(r => setTimeout(r, 0));
+    ok(els.cloudConflictModal.hidden === false && els.cloudConflictText.textContent.includes('v3'),
+      'conflict from subject A opens modal with cloud record v3');
+    current = {mgr: mgrB, state: stateB, adapter: adapterB};
+    e3.QuizCloudUI.refresh({adapter: adapterB, getManager: () => current.mgr, getState: () => current.state});
+    const meCallsA = adapterA.calls.filter(c => c.method === 'me').length;
+    e3.QuizCloudUI.conflictAction('merge');
+    await new Promise(r => setTimeout(r, 0));
+    await new Promise(r => setTimeout(r, 0));
+    const putA = adapterA.calls.filter(c => c.method === 'putRecord');
+    const putB = adapterB.calls.filter(c => c.method === 'putRecord');
+    ok(putA.length === 1 && putA[0].subject === 'bigdata' && putA[0].payload.base_version === 3
+      && putA[0].payload.state.attempts['1'].total === 2 && putA[0].payload.state.attempts['1'].lastPick === 'A'
+      && putA[0].payload.state.attempts['1'].lastWrongAt === 9
+      && putB.length === 0 && appliedA.length === 1 && appliedB.length === 0
+      && adapterB.calls.filter(c => c.method === 'me').length === 1
+      && adapterA.calls.filter(c => c.method === 'me').length === meCallsA,
+      'conflict merge after subject switch resolves with original subject manager and uploads A only');
+    ok(els.cloudConflictModal.hidden === true
+      && JSON.parse(storage.getItem('xxtquiz::bigdata::cloud')).version === 4
+      && JSON.parse(storage.getItem('xxtquiz::bigdata::cloud')).dirty === false
+      && JSON.parse(storage.getItem('xxtquiz::english::cloud')).version === 0
+      && els.cloudMsg.textContent.includes('合并'),
+      'merge updates A meta only and keeps modal closed');
   }
 
   console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED');

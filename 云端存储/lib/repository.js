@@ -1,8 +1,91 @@
 // MySQL 数据访问层：只做 SQL 读写与行映射，不包含业务校验。
 // 所有查询均为参数化查询；写操作由 Service 放进 withTransaction 里串行执行。
+import { createHash } from 'node:crypto';
+
 function num(value) {
   return Number(value) || 0;
 }
+
+// 把数据库 subjects 行转换为 Service 使用的字段。
+function mapSubject(row) {
+  if (!row) return null;
+  return {
+    subject_key: row.subject_key,
+    name: row.name,
+    dir_name: row.dir_name,
+    sort_order: num(row.sort_order),
+    status: row.status,
+    question_count: num(row.question_count),
+    single_count: num(row.single_count),
+    multi_count: num(row.multi_count),
+    judge_count: num(row.judge_count),
+    short_count: num(row.short_count),
+    hot_count: num(row.hot_count),
+    version: num(row.version),
+    updated_at_ms: num(row.updated_at_ms),
+  };
+}
+
+// 把数据库 questions 行转换为 Service 使用的字段（JSON 字段解析失败时退化为空数组）。
+function mapQuestion(row) {
+  if (!row) return null;
+  let options = [];
+  let sources = [];
+  try { options = JSON.parse(row.options_json) || []; } catch (e) { options = []; }
+  try { sources = JSON.parse(row.sources_json) || []; } catch (e) { sources = []; }
+  return {
+    subject_key: row.subject_key,
+    question_id: num(row.question_id),
+    uid: row.uid,
+    seq: num(row.seq),
+    type: row.type,
+    type_group: row.type_group,
+    stem: row.stem,
+    options,
+    answer_letters: row.answer_letters || '',
+    answer: row.answer || '',
+    answer_source: row.answer_source || '',
+    hot_count: num(row.hot_count),
+    sources,
+    explain_text: row.explain_text || '',
+    explain_source: row.explain_source || '',
+    content_hash: row.content_hash || '',
+    status: row.status,
+    updated_at_ms: num(row.updated_at_ms),
+  };
+}
+
+// LIKE 关键词转义：把 % _ \ 当成普通字符，配合 MySQL 默认反斜杠转义使用。
+function escapeLike(value) {
+  return String(value).replace(/[\\%_]/g, c => '\\' + c);
+}
+
+// 拼接题目筛选 WHERE 子句：ids 空数组由调用方短路，这里只处理非空列表。
+function buildQuestionFilter(subjectKey, opts) {
+  const where = ["subject_key = ?", "status = 'active'"];
+  const params = [subjectKey];
+  if (Array.isArray(opts.types) && opts.types.length) {
+    where.push('type_group IN (' + opts.types.map(() => '?').join(',') + ')');
+    params.push(...opts.types);
+  }
+  if (opts.kw) {
+    where.push('stem LIKE ?');
+    params.push(`%${escapeLike(opts.kw)}%`);
+  }
+  if (Array.isArray(opts.ids)) {
+    where.push('question_id IN (' + opts.ids.map(() => '?').join(',') + ')');
+    params.push(...opts.ids);
+  }
+  if (Array.isArray(opts.excludeIds) && opts.excludeIds.length) {
+    where.push('question_id NOT IN (' + opts.excludeIds.map(() => '?').join(',') + ')');
+    params.push(...opts.excludeIds);
+  }
+  if (opts.hotOnly) where.push('hot_count > 1');
+  return {where, params};
+}
+
+// 随机顺序排序表达式：相同 seed 下跨页顺序稳定；seed 不同顺序不同。
+const RAND_ORDER_SQL = "ORDER BY MD5(CONCAT(?, ':', uid)) ASC, question_id ASC";
 
 // 把数据库 users 行转换为 Service 使用的字段（数字字段统一转 Number）。
 function mapUser(row) {
@@ -236,6 +319,159 @@ export function createMySqlRepository(db) {
     // 吊销邀请码（已吊销时不重复写）。
     async revokeInvite(id, nowMs) {
       await db.execute('UPDATE invite_codes SET revoked_at_ms = ? WHERE id = ? AND revoked_at_ms = 0', [nowMs, id]);
+    },
+
+    // 删除学习记录（旧中文科目键迁移到稳定 key 后清理旧行）。
+    async deleteRecord(userId, subjectKey) {
+      await db.execute('DELETE FROM quiz_records WHERE user_id = ? AND subject_key = ?', [userId, subjectKey]);
+    },
+
+    // 把旧中文科目键（如 大数据分析）迁移为稳定 key（bigdata）：同用户新旧并存时保留新键。
+    async migrateRecordKeys(fromKey, toKey) {
+      const [del] = await db.execute(
+        'DELETE legacy FROM quiz_records legacy '
+        + 'INNER JOIN quiz_records current ON current.user_id = legacy.user_id AND current.subject_key = ? '
+        + 'WHERE legacy.subject_key = ?',
+        [toKey, fromKey]
+      );
+      const [upd] = await db.execute(
+        'UPDATE quiz_records SET subject_key = ? WHERE subject_key = ?',
+        [toKey, fromKey]
+      );
+      return {deleted: num(del && del.affectedRows), moved: num(upd && upd.affectedRows)};
+    },
+
+    // 全部科目（含 planned/archived），供导入脚本和注册表同步使用。
+    async listSubjects() {
+      const [rows] = await db.execute(
+        'SELECT subject_key, name, dir_name, sort_order, status, question_count, single_count, '
+        + 'multi_count, judge_count, short_count, hot_count, version, updated_at_ms '
+        + 'FROM subjects ORDER BY sort_order ASC, subject_key ASC'
+      );
+      return rows.map(mapSubject);
+    },
+
+    // 按稳定 key 查科目。
+    async getSubject(subjectKey) {
+      const [rows] = await db.execute(
+        'SELECT subject_key, name, dir_name, sort_order, status, question_count, single_count, '
+        + 'multi_count, judge_count, short_count, hot_count, version, updated_at_ms '
+        + 'FROM subjects WHERE subject_key = ? LIMIT 1',
+        [subjectKey]
+      );
+      return mapSubject(rows[0]);
+    },
+
+    // 导入脚本写入/更新科目汇总。
+    async upsertSubject(subject) {
+      await db.execute(
+        'INSERT INTO subjects (subject_key, name, dir_name, sort_order, status, question_count, single_count, '
+        + 'multi_count, judge_count, short_count, hot_count, version, updated_at_ms) '
+        + 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) '
+        + 'ON DUPLICATE KEY UPDATE name = VALUES(name), dir_name = VALUES(dir_name), sort_order = VALUES(sort_order), '
+        + 'status = VALUES(status), question_count = VALUES(question_count), single_count = VALUES(single_count), '
+        + 'multi_count = VALUES(multi_count), judge_count = VALUES(judge_count), short_count = VALUES(short_count), '
+        + 'hot_count = VALUES(hot_count), version = VALUES(version), updated_at_ms = VALUES(updated_at_ms)',
+        [subject.subjectKey, subject.name, subject.dirName, subject.sortOrder, subject.status,
+         subject.questionCount, subject.singleCount, subject.multiCount, subject.judgeCount,
+         subject.shortCount, subject.hotCount, subject.version, subject.updatedAtMs]
+      );
+    },
+
+    // 分页查询某科目题目：支持题型、关键词、hot、ids/exclude 与 seq/rand 排序。
+    async listQuestions(subjectKey, opts) {
+      if (Array.isArray(opts.ids) && opts.ids.length === 0) return {rows: [], total: 0};
+      const filter = buildQuestionFilter(subjectKey, opts);
+      const whereSql = 'WHERE ' + filter.where.join(' AND ');
+      const [countRows] = await db.execute(
+        `SELECT COUNT(*) AS n FROM questions ${whereSql}`,
+        filter.params
+      );
+      const total = num(countRows[0] && countRows[0].n);
+      const params = filter.params.slice();
+      let orderSql;
+      if (opts.order === 'rand') {
+        orderSql = RAND_ORDER_SQL;
+        params.push(String(opts.seed || '0'));
+      } else if (opts.order === 'ids' && Array.isArray(opts.ids) && opts.ids.length) {
+        orderSql = 'ORDER BY FIELD(question_id, ' + opts.ids.map(() => '?').join(',') + ') ASC';
+        params.push(...opts.ids);
+      } else if (opts.hotOnly) {
+        orderSql = 'ORDER BY hot_count DESC, seq ASC, question_id ASC';
+      } else {
+        orderSql = 'ORDER BY seq ASC, question_id ASC';
+      }
+      params.push(opts.limit, opts.offset);
+      const [rows] = await db.execute(
+        'SELECT subject_key, question_id, uid, seq, type, type_group, stem, options_json, answer_letters, '
+        + 'answer, answer_source, hot_count, sources_json, explain_text, explain_source, content_hash, '
+        + `status, updated_at_ms FROM questions ${whereSql} ${orderSql} LIMIT ? OFFSET ?`,
+        params
+      );
+      return {rows: rows.map(mapQuestion), total};
+    },
+
+    // 模考组卷候选池：只取客观题（单选/多选/判断），按 seed 随机排序后由 Service 分组截取。
+    async listExamPool(subjectKey, opts) {
+      if (Array.isArray(opts.ids) && opts.ids.length === 0) return [];
+      const filter = buildQuestionFilter(subjectKey, opts);
+      filter.where.push("type_group IN ('single', 'multi', 'judge')");
+      const [rows] = await db.execute(
+        'SELECT subject_key, question_id, uid, seq, type, type_group, stem, options_json, answer_letters, '
+        + 'answer, answer_source, hot_count, sources_json, explain_text, explain_source, content_hash, '
+        + `status, updated_at_ms FROM questions WHERE ${filter.where.join(' AND ')} `
+        + RAND_ORDER_SQL,
+        filter.params.concat([String(opts.seed || '0')])
+      );
+      return rows.map(mapQuestion);
+    },
+
+    // 导入脚本读取某科目已有题目索引（含 archived，用于 hash 比较与归档判断）。
+    async listQuestionsForImport(subjectKey) {
+      const [rows] = await db.execute(
+        'SELECT question_id, uid, seq, status, content_hash, updated_at_ms FROM questions WHERE subject_key = ?',
+        [subjectKey]
+      );
+      return rows.map(row => ({
+        question_id: num(row.question_id), uid: row.uid, seq: num(row.seq),
+        status: row.status, content_hash: row.content_hash || '', updated_at_ms: num(row.updated_at_ms),
+      }));
+    },
+
+    // 导入脚本写入/更新一道题（主键 subject_key + question_id）。
+    async upsertQuestion(q) {
+      await db.execute(
+        'INSERT INTO questions (subject_key, question_id, uid, seq, type, type_group, stem, options_json, '
+        + 'answer_letters, answer, answer_source, hot_count, sources_json, explain_text, explain_source, '
+        + 'content_hash, status, updated_at_ms) '
+        + 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) '
+        + 'ON DUPLICATE KEY UPDATE uid = VALUES(uid), seq = VALUES(seq), type = VALUES(type), '
+        + 'type_group = VALUES(type_group), stem = VALUES(stem), options_json = VALUES(options_json), '
+        + 'answer_letters = VALUES(answer_letters), answer = VALUES(answer), answer_source = VALUES(answer_source), '
+        + 'hot_count = VALUES(hot_count), sources_json = VALUES(sources_json), explain_text = VALUES(explain_text), '
+        + 'explain_source = VALUES(explain_source), content_hash = VALUES(content_hash), status = VALUES(status), '
+        + 'updated_at_ms = VALUES(updated_at_ms)',
+        [q.subjectKey, q.questionId, q.uid, q.seq, q.type, q.typeGroup, q.stem, q.optionsJson,
+         q.answerLetters, q.answer, q.answerSource, q.hotCount, q.sourcesJson, q.explainText,
+         q.explainSource, q.contentHash, q.status, q.updatedAtMs]
+      );
+    },
+
+    // 把某科目本次未出现的旧题标记 archived（软删除，保留 UID 不复用）。
+    async archiveQuestions(subjectKey, keepIds, nowMs) {
+      if (!Array.isArray(keepIds) || keepIds.length === 0) {
+        const [result] = await db.execute(
+          "UPDATE questions SET status = 'archived', updated_at_ms = ? WHERE subject_key = ? AND status = 'active'",
+          [nowMs, subjectKey]
+        );
+        return num(result && result.affectedRows);
+      }
+      const [result] = await db.execute(
+        "UPDATE questions SET status = 'archived', updated_at_ms = ? WHERE subject_key = ? AND status = 'active' "
+        + 'AND question_id NOT IN (' + keepIds.map(() => '?').join(',') + ')',
+        [nowMs, subjectKey].concat(keepIds)
+      );
+      return num(result && result.affectedRows);
     },
 
     // 事务包装：传入绑定到同一连接的仓库副本，回调抛错则回滚。

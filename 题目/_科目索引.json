@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "subjects": [
+    {
+      "key": "bigdata",
+      "name": "大数据分析",
+      "dir": "大数据分析",
+      "order": 10,
+      "status": "active"
+    },
+    {
+      "key": "mysql",
+      "name": "MySQL数据库",
+      "dir": "MySQL数据库",
+      "order": 20,
+      "status": "planned"
+    },
+    {
+      "key": "ai",
+      "name": "人工智能",
+      "dir": "人工智能",
+      "order": 30,
+      "status": "planned"
+    },
+    {
+      "key": "digital-ops",
+      "name": "数字化生产运作管理",
+      "dir": "数字化生产运作管理",
+      "order": 40,
+      "status": "planned"
+    },
+    {
+      "key": "digital-marketing",
+      "name": "数字营销",
+      "dir": "数字营销",
+      "order": 50,
+      "status": "planned"
+    },
+    {
+      "key": "research-design",
+      "name": "科研设计",
+      "dir": "科研设计",
+      "order": 60,
+      "status": "planned"
+    },
+    {
+      "key": "project-mgmt",
+      "name": "项目管理",
+      "dir": "项目管理",
+      "order": 70,
+      "status": "planned"
+    },
+    {
+      "key": "english",
+      "name": "英语",
+      "dir": "英语",
+      "order": 80,
+      "status": "planned"
+    }
+  ]
+}

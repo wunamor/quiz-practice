@@ -11,6 +11,11 @@ export const MAX_STATE_BYTES = 16 * 1024 * 1024 - 1;
 const MAX_QUOTA_BYTES = 100 * 1024 * 1024 * 1024;
 const USERNAME_RE = /^[a-z0-9_]{3,32}$/;
 const DAY_MS = 86400000;
+const SUBJECT_KEY_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const TYPE_GROUPS = ['single', 'multi', 'judge', 'short'];
+const DEFAULT_PAGE_LIMIT = 30;
+export const MAX_PAGE_LIMIT = 200;
+const MAX_FILTER_IDS = 1000;
 
 // 读取环境变量配置，非法或缺失时使用默认值。
 export function loadConfig(env = process.env) {
@@ -91,6 +96,152 @@ function publicRecord(row) {
     state,
     size_bytes: row.size_bytes,
     updated_at_ms: row.updated_at_ms,
+  };
+}
+
+// ---- 统一题库：科目注册表与题目分页查询 ----
+
+// 科目 key：小写字母/数字/连字符，稳定 ASCII，避免中文路径与 URL 转义。
+function normalizeSubjectKey(value) {
+  const key = typeof value === 'string' ? value.trim() : '';
+  if (!SUBJECT_KEY_RE.test(key)) throw badRequest('科目 key 不合法', 'invalid_subject_key');
+  return key;
+}
+
+// 对外返回的科目结构（含题型统计），不含内部排序/目录细节以外的字段。
+function publicSubject(subject) {
+  return {
+    key: subject.subject_key,
+    name: subject.name,
+    dir: subject.dir_name,
+    order: subject.sort_order,
+    status: subject.status,
+    questionCount: subject.question_count,
+    counts: {
+      single: subject.single_count,
+      multi: subject.multi_count,
+      judge: subject.judge_count,
+      short: subject.short_count,
+    },
+    hotCount: subject.hot_count,
+    version: subject.version,
+    updatedAtMs: subject.updated_at_ms,
+  };
+}
+
+// 对外返回的题目结构：与前端 QuizBank 题目字段保持一致，运行时不暴露原始 HTML。
+function publicQuestion(q) {
+  return {
+    uid: q.uid,
+    id: q.question_id,
+    type: q.type,
+    stem: q.stem,
+    options: q.options || [],
+    answerLetters: q.answer_letters || '',
+    answer: q.answer || '',
+    answerSource: q.answer_source || '',
+    count: q.hot_count,
+    sources: q.sources || [],
+    explain: q.explain_text || '',
+    explainSource: q.explain_source || '',
+  };
+}
+
+// 解析分页参数：非负整数，缺省用 fallback。
+function parseNonNegativeInt(value, fallback, code) {
+  if (value === undefined || value === null || value === '') return fallback;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 0) throw badRequest('分页参数需为非负整数', code);
+  return n;
+}
+
+// 每页题量：1–200，默认 30；前端 30/50 分页与模考按 UID 拉题都在范围内。
+function parsePageLimit(value) {
+  if (value === undefined || value === null || value === '') return DEFAULT_PAGE_LIMIT;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1 || n > MAX_PAGE_LIMIT) {
+    throw badRequest(`limit 需为 1–${MAX_PAGE_LIMIT} 的整数`, 'invalid_limit');
+  }
+  return n;
+}
+
+// 题型分组过滤：只接受 single/multi/judge/short，空串表示全部。
+function parseTypes(value) {
+  if (value === undefined || value === null || value === '') return [];
+  const raw = Array.isArray(value) ? value.join(',') : String(value);
+  const out = [];
+  for (const token of raw.split(',')) {
+    const t = token.trim();
+    if (!t) continue;
+    if (!TYPE_GROUPS.includes(t)) throw badRequest('题型筛选不合法', 'invalid_types');
+    if (!out.includes(t)) out.push(t);
+  }
+  return out;
+}
+
+// 题干搜索词：去掉首尾空白并限制长度，避免超长 LIKE 扫描。
+function parseKeyword(value) {
+  if (value === undefined || value === null) return '';
+  const kw = String(value).trim();
+  if (kw.length > 100) throw badRequest('搜索关键词过长', 'invalid_kw');
+  return kw;
+}
+
+// 题目顺序：seq 按题库稳定顺序；rand 用 seed 产生跨页一致的随机顺序；ids 按传入 ids 的顺序分页。
+function parseOrder(value) {
+  if (value === undefined || value === null || value === '') return 'seq';
+  if (value === 'seq' || value === 'rand' || value === 'ids') return value;
+  throw badRequest('order 只能为 seq、rand 或 ids', 'invalid_order');
+}
+
+// 随机种子：仅影响 rand 排序，限制长度避免超长 SQL 表达式参数。
+function parseSeed(value) {
+  if (value === undefined || value === null || value === '') return '0';
+  const seed = String(value);
+  if (seed.length > 64 || /[\u0000-\u001f\u007f]/.test(seed)) {
+    throw badRequest('seed 不合法', 'invalid_seed');
+  }
+  return seed;
+}
+
+// 按 ids/exclude 限定题号：支持纯数字 id 与 subjectKey:id 两种写法（兼容按 UID 批量拉题）。
+// 返回 null 表示没传该参数；返回数组表示显式传入（空数组表示空集合）。
+function parseIdList(value, subjectKey, code) {
+  if (value === undefined) return null;
+  const tokens = Array.isArray(value) ? value : String(value).split(',');
+  const out = [];
+  for (const raw of tokens) {
+    const token = String(raw == null ? '' : raw).trim();
+    if (!token) continue;
+    let idPart = token;
+    const sep = token.lastIndexOf(':');
+    if (sep >= 0) {
+      if (token.slice(0, sep) !== subjectKey) throw badRequest('题目标识不属于当前科目', code);
+      idPart = token.slice(sep + 1);
+    }
+    if (!/^\d+$/.test(idPart)) throw badRequest('题目标识不合法', code);
+    const n = Number(idPart);
+    if (!Number.isSafeInteger(n) || n <= 0 || n > 4294967295) throw badRequest('题目标识不合法', code);
+    if (!out.includes(n)) out.push(n);
+  }
+  if (out.length > MAX_FILTER_IDS) throw badRequest('一次最多筛选 1000 道题', code);
+  return out;
+}
+
+// 解析题目查询参数（列表接口与模考组卷共用）。
+function parseQuestionQuery(query, subjectKey) {
+  query = query || {};
+  const ids = parseIdList(query.ids, subjectKey, 'invalid_ids');
+  const order = parseOrder(query.order);
+  if (order === 'ids' && !ids) throw badRequest('order=ids 需同时提供 ids', 'invalid_order');
+  return {
+    types: parseTypes(query.types),
+    kw: parseKeyword(query.kw),
+    order,
+    seed: parseSeed(query.seed),
+    ids,
+    excludeIds: parseIdList(query.exclude, subjectKey, 'invalid_exclude'),
+    hotOnly: query.hot === true || query.hot === '1' || query.hot === 'true',
   };
 }
 
@@ -291,15 +442,29 @@ export function createService(opts) {
     return {user: publicUser(updated || user, used)};
   }
 
+  // 旧记录键兼容：稳定 key（如 bigdata）与科目中文名（如 大数据分析）视为同一科目的新旧键。
+  async function legacyAliasFor(repo, subjectKey) {
+    if (!SUBJECT_KEY_RE.test(subjectKey)) return null;
+    const subject = await repo.getSubject(subjectKey);
+    if (subject && subject.name && subject.name !== subjectKey) return subject.name;
+    return null;
+  }
+
   // 读取当前用户的某个科目学习记录；没有时 record 为 null。
+  // 旧版页面用中文科目名当 subject_key，新页面用稳定 key；新键没有记录时回退读取旧键。
   async function getRecord(user, subject) {
     if (!user) throw unauthorized();
     const subjectKey = validateSubject(subject);
-    const row = await repository.getRecord(user.id, subjectKey);
+    let row = await repository.getRecord(user.id, subjectKey);
+    if (!row) {
+      const alias = await legacyAliasFor(repository, subjectKey);
+      if (alias) row = await repository.getRecord(user.id, alias);
+    }
     return {record: publicRecord(row)};
   }
 
   // 写入学习记录：事务内锁用户行做乐观锁版本检查与容量校验，再写入新版本。
+  // 新键第一次写入时会接管旧中文键的版本号，并删除旧键，避免同一账号重复占用配额。
   async function putRecord(user, subject, input = {}) {
     if (!user) throw unauthorized();
     const subjectKey = validateSubject(subject);
@@ -312,7 +477,15 @@ export function createService(opts) {
       await tx.lockUser(user.id);
       const fresh = await tx.findUserById(user.id);
       if (!fresh || fresh.status !== 'active') throw unauthorized('账号不可用');
-      const existing = await tx.getRecord(user.id, subjectKey);
+      let existing = await tx.getRecord(user.id, subjectKey);
+      let legacyKey = null;
+      if (!existing) {
+        const alias = await legacyAliasFor(tx, subjectKey);
+        if (alias) {
+          const legacy = await tx.getRecord(user.id, alias);
+          if (legacy) { existing = legacy; legacyKey = alias; }
+        }
+      }
       const currentVersion = existing ? existing.version : 0;
       if (baseVersion !== currentVersion) {
         throw conflict('云端记录已被其他设备更新', publicRecord(existing));
@@ -325,12 +498,75 @@ export function createService(opts) {
         version: currentVersion + 1, updatedAtMs,
       };
       await tx.putRecord(row);
+      if (legacyKey) await tx.deleteRecord(user.id, legacyKey);
       return {
         user_id: fresh.id, subject_key: subjectKey, state_json: json, size_bytes: size,
         version: currentVersion + 1, updated_at_ms: updatedAtMs,
       };
     });
     return {record: publicRecord(saved)};
+  }
+
+  // 公开：当前开放且有题库的科目列表（按注册表顺序）。
+  async function listSubjects() {
+    const rows = await repository.listSubjects();
+    const active = rows.filter(s => s.status === 'active' && s.question_count > 0).map(publicSubject);
+    const version = active.reduce((max, s) => Math.max(max, s.version), 0);
+    return {subjects: active, version};
+  }
+
+  // 校验科目存在且已开放，返回数据库科目行（含统计与 version）。
+  async function requireActiveSubject(rawKey) {
+    const subjectKey = normalizeSubjectKey(rawKey);
+    const subject = await repository.getSubject(subjectKey);
+    if (!subject || subject.status !== 'active') {
+      throw notFound('科目不存在或未开放', 'subject_not_found');
+    }
+    return subject;
+  }
+
+  // 公开：分页获取某科目题目；搜索/题型/集合/随机顺序全部由后端过滤与排序，兼容未加载题目。
+  async function listQuestions(rawKey, query = {}) {
+    const subject = await requireActiveSubject(rawKey);
+    const subjectKey = subject.subject_key;
+    const opts = parseQuestionQuery(query, subjectKey);
+    const offset = parseNonNegativeInt(query.offset, 0, 'invalid_offset');
+    const limit = parsePageLimit(query.limit);
+    const {rows, total} = await repository.listQuestions(subjectKey, Object.assign({}, opts, {offset, limit}));
+    const items = rows.map(publicQuestion);
+    const nextOffset = offset + items.length;
+    return {
+      subjectKey,
+      subjectName: subject.name,
+      version: subject.version,
+      items,
+      offset,
+      limit,
+      total,
+      nextOffset,
+      hasMore: nextOffset < total,
+      stats: publicSubject(subject),
+    };
+  }
+
+  // 公开：全真模考由后端组卷——按当前筛选池随机排序后取 60 单选 + 5 多选 + 10 判断（不足按实际）。
+  async function createExam(rawKey, input = {}) {
+    const subject = await requireActiveSubject(rawKey);
+    const subjectKey = subject.subject_key;
+    const opts = parseQuestionQuery(input, subjectKey);
+    const rows = await repository.listExamPool(subjectKey, Object.assign({}, opts, {order: 'rand'}));
+    const pick = (type, n) => rows.filter(r => r.type_group === type).slice(0, n);
+    const singles = pick('single', 60);
+    const multis = pick('multi', 5);
+    const judges = pick('judge', 10);
+    return {
+      subjectKey,
+      subjectName: subject.name,
+      version: subject.version,
+      seed: opts.seed,
+      items: singles.concat(multis, judges).map(publicQuestion),
+      counts: {single: singles.length, multi: multis.length, judge: judges.length},
+    };
   }
 
   // 管理员：用户列表（含已用容量）。
@@ -462,6 +698,7 @@ export function createService(opts) {
   return {
     setup, register, login, authenticate, logout, me, updateUsername, updatePassword,
     getRecord, putRecord,
+    listSubjects, listQuestions, createExam,
     listUsers, adminCreateUser, adminUpdateUser,
     listInvites, createInvite, revokeInvite,
   };

@@ -19,6 +19,16 @@ function normalizePath(rawUrl) {
   return p.startsWith('/') ? (p || '/') : '/' + p;
 }
 
+// 解析 URL 查询串为对象：重复参数取最后一个；值保持字符串（如 ?ids= 会得到空串）。
+function parseQuery(rawUrl) {
+  const out = {};
+  try {
+    const url = new URL(String(rawUrl || '/'), 'http://localhost');
+    for (const [key, value] of url.searchParams.entries()) out[key] = value;
+  } catch (e) {}
+  return out;
+}
+
 // 把路径拆成已解码的片段；非法百分号编码按 400 处理。
 function splitSegments(pathname) {
   return pathname.split('/').filter(Boolean).map(seg => {
@@ -147,6 +157,7 @@ export function createApp(opts = {}) {
     try {
       const method = String((req && req.method) || 'GET').toUpperCase();
       const pathname = normalizePath(req && req.url);
+      const query = parseQuery(req && req.url);
       const corsHeaders = buildCorsHeaders(req, config);
       if (corsHeaders && res && typeof res.setHeader === 'function') {
         for (const key of Object.keys(corsHeaders)) res.setHeader(key, corsHeaders[key]);
@@ -251,6 +262,21 @@ export function createApp(opts = {}) {
         return;
       }
 
+      // 公开：统一题库科目列表（active 且有题库）与分页题目查询。
+      if (head === 'subjects' && segments.length === 1 && method === 'GET') {
+        sendJson(res, 200, await service.listSubjects());
+        return;
+      }
+      if (head === 'subjects' && segments.length === 3 && segments[2] === 'questions' && method === 'GET') {
+        sendJson(res, 200, await service.listQuestions(segments[1], query));
+        return;
+      }
+      // 公开：全真模考由后端按当前筛选池组卷。
+      if (head === 'subjects' && segments.length === 3 && segments[2] === 'exam' && method === 'POST') {
+        sendJson(res, 200, await service.createExam(segments[1], body));
+        return;
+      }
+
       // 学习记录：GET /records/:subject、PUT /records/:subject。
       if (head === 'records' && segments.length === 2) {
         const subject = segments[1];
@@ -301,4 +327,4 @@ export function createApp(opts = {}) {
   };
 }
 
-export { sendJson, normalizePath };
+export { sendJson, normalizePath, parseQuery };

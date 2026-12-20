@@ -9,6 +9,14 @@
   let pendingConflict = null;
   let lastInviteCode = '';
   let busy = false;
+  let listenerBound = false;
+
+  // 当前科目的同步管理器：单页应用切换科目时会换新管理器，旧模板仍可直接传 manager。
+  function currentManager() {
+    if (!deps) return null;
+    if (typeof deps.getManager === 'function') return deps.getManager();
+    return deps.manager || null;
+  }
 
   // 按 id 取元素；页面没有该节点时返回 null。
   function $(id) { return document.querySelector('#' + id); }
@@ -98,14 +106,18 @@
   // 按当前账号刷新同步元数据；改名后会把旧用户名同步成新用户名，保留版本与脏标记。
   function ensureMetaForMe() {
     if (!me) return;
-    deps.manager.ensureMeta(me.username, global.QuizCore.hasData(deps.getState()), me.id);
+    const mgr = currentManager();
+    if (!mgr) return;
+    mgr.ensureMeta(me.username, global.QuizCore.hasData(deps.getState()), me.id);
   }
 
   // 根据同步元数据展示当前同步状态（未同步 / 有改动 / 已同步版本）。
   function renderSyncStatus() {
     const el = $('cloudStatus');
     if (!el || !me) return;
-    const meta = deps.manager.readMeta();
+    const mgr = currentManager();
+    if (!mgr) return;
+    const meta = mgr.readMeta();
     let text = '尚未同步';
     if (metaBelongsToMe(meta)) {
       if (meta.dirty) text = `本地有未上传改动${meta.version ? '（已同步过 v' + meta.version + '）' : ''}`;
@@ -248,13 +260,14 @@
 
   // 智能同步：自动判断上传 / 下载 / 已是最新 / 冲突；source=record 时同步结果弹轻提示。
   async function runSync(source) {
-    if (!me || busy) return;
+    const mgr = currentManager();
+    if (!me || busy || !mgr) return;
     busy = true;
     feedback('正在同步…', '', source);
     try {
-      const res = await deps.manager.sync();
+      const res = await mgr.sync();
       if (res.status === 'conflict') {
-        openConflict(res.cloudRecord);
+        openConflict(res.cloudRecord, mgr);
         feedback('云端记录有更新，请选择冲突处理方式。', 'warn', source);
         return;
       }
@@ -274,11 +287,12 @@
 
   // 强制上传：确认后用本机记录覆盖云端。
   async function runUpload() {
-    if (!me || busy) return;
+    const mgr = currentManager();
+    if (!me || busy || !mgr) return;
     if (!deps.confirmImpl('上传会用本机记录覆盖云端记录，确定继续吗？')) return;
     busy = true;
     try {
-      const res = await deps.manager.upload();
+      const res = await mgr.upload();
       setMsg(syncResultText(res), 'ok');
       renderSyncStatus();
       await refreshMe();
@@ -287,20 +301,21 @@
 
   // 强制下载：确认后用云端记录覆盖本机。
   async function runDownload() {
-    if (!me || busy) return;
+    const mgr = currentManager();
+    if (!me || busy || !mgr) return;
     if (!deps.confirmImpl('下载会用云端记录覆盖本机记录，确定继续吗？')) return;
     busy = true;
     try {
-      const res = await deps.manager.download();
+      const res = await mgr.download();
       setMsg(syncResultText(res), 'ok');
       renderSyncStatus();
       await refreshMe();
     } catch (err) { handleActionError(err); } finally { busy = false; }
   }
 
-  // 打开冲突弹窗并记录云端记录附件。
-  function openConflict(cloudRecord) {
-    pendingConflict = {cloudRecord};
+  // 打开冲突弹窗并记录云端记录与所属科目的同步管理器（切科后仍处理原科目冲突）。
+  function openConflict(cloudRecord, manager) {
+    pendingConflict = {cloudRecord, manager: manager || currentManager()};
     renderConflictText();
     if ($('cloudConflictModal')) $('cloudConflictModal').hidden = false;
   }
@@ -322,10 +337,11 @@
   // 处理冲突弹窗按钮：cloud / local / merge / cancel。
   async function conflictAction(action) {
     if (action === 'cancel') { closeConflict(); setMsg('已取消同步，本机记录未变。', ''); return; }
-    if (!pendingConflict || busy) return;
+    const mgr = (pendingConflict && pendingConflict.manager) || currentManager();
+    if (!pendingConflict || busy || !mgr) return;
     busy = true;
     try {
-      const res = await deps.manager.resolveConflict(action, pendingConflict);
+      const res = await mgr.resolveConflict(action, pendingConflict);
       closeConflict();
       setMsg(syncResultText(res), 'ok');
       renderSyncStatus();
@@ -333,7 +349,7 @@
     } catch (err) {
       // 上传 / 合并期间云端又被更新：保留弹窗，换成最新的云端记录让用户重新选择
       if (err && err.code === 'conflict' && err.record) {
-        pendingConflict = {cloudRecord: err.record};
+        pendingConflict = {cloudRecord: err.record, manager: mgr};
         renderConflictText();
         setMsg('云端刚刚又被更新了，请重新选择处理方式。', 'warn');
       } else {
@@ -565,10 +581,31 @@
     const fold = $('cloudFold');
     if (!fold) return;
     fold.hidden = false;
-    document.addEventListener('click', onDocumentClick);
+    if (!listenerBound) {
+      document.addEventListener('click', onDocumentClick);
+      listenerBound = true;
+    }
     renderAuthMode();
-    restoreSession();
+    if (me) {
+      renderWho();
+      renderQuota();
+      ensureMetaForMe();
+      renderSyncStatus();
+    } else {
+      restoreSession();
+    }
   }
 
-  global.QuizCloudUI = { init, conflictAction, handleRecordAction };
+  // 切换科目或更换适配器后刷新面板：保留登录态，改用新科目的同步管理器并刷新状态。
+  function refresh(options) {
+    if (!deps) { init(options || {}); return; }
+    deps = Object.assign({}, deps, options || {});
+    if (!me) return;
+    ensureMetaForMe();
+    renderWho();
+    renderQuota();
+    renderSyncStatus();
+  }
+
+  global.QuizCloudUI = { init, refresh, conflictAction, handleRecordAction };
 })(typeof window !== 'undefined' ? window : globalThis);

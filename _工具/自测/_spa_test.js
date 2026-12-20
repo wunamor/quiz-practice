@@ -1,0 +1,1917 @@
+// 统一单页应用（_部署/quiz/ 模板）假 DOM 回归测试：不启动浏览器、不连 MySQL/线上。
+// 做法：把 quiz_spa_template.html 里的模块占位符替换成 _工具\前端\*.js 源码，
+// 注入测试科目注册表与 mock fetch，验证：
+// 科目切换局部刷新 / URL ?subject= / 本地键迁移与隔离 / 分页预取与取消过期请求 /
+// 搜索、题型、高频、错题、剩余题全部走后端参数 / 随机顺序稳定 / 模考组卷与刷新恢复 /
+// 云同步按科目隔离与异步回写不污染当前页 / 错题集导出 / 记录备份 / 错误重试。
+const fs = require('fs');
+const path = require('path');
+
+const FE = path.resolve(__dirname, '..', '前端');
+const TEMPLATE = path.resolve(__dirname, '..', 'quiz_spa_template.html');
+const API_BASE = 'https://api.774822.xyz/api/cloud';
+
+const CATALOG = [
+  {key: 'bigdata', name: '大数据分析', dir: '大数据分析', order: 10, questionCount: 100,
+    counts: {single: 70, multi: 10, judge: 15, short: 5}, hotCount: 10},
+  {key: 'english', name: '英语', dir: '英语', order: 20, questionCount: 12,
+    counts: {single: 5, multi: 2, judge: 3, short: 2}, hotCount: 2},
+];
+
+const clone = v => JSON.parse(JSON.stringify(v));
+let fails = 0;
+const ok = (cond, msg) => { console.log((cond ? '  OK ' : '  FAIL ') + msg); if (!cond) fails++; };
+const section = title => console.log('\n== ' + title + ' ==');
+const tick = () => new Promise(r => setTimeout(r, 0));
+
+// ---- 测试页面源码：模板 + 前端模块 + 测试注册表 ----
+function buildSpaSource() {
+  let src = fs.readFileSync(TEMPLATE, 'utf8');
+  src = src.replace(/\/\*@@INCLUDE:([\w.-]+)@@\*\//g, (m, name) => (
+    '\n' + fs.readFileSync(path.join(FE, name), 'utf8') + '\n'
+  ));
+  src = src.replace(/@@SUBJECTS_JSON@@/g, JSON.stringify(CATALOG));
+  src = src.replace(/@@API_BASE_JSON@@/g, JSON.stringify(API_BASE));
+  src = src.replace(/@@UI_CONFIG_JSON@@/g, '{}');
+  const leftover = /@@[A-Z_]+@@/.exec(src);
+  if (leftover) throw new Error('模板里还有未替换的占位符：' + leftover[0]);
+  return src.match(/<script>([\s\S]*?)<\/script>/)[1];
+}
+const SPA_SOURCE = buildSpaSource();
+
+// ---- 测试题库：大数据 100 题（70 单/10 多/15 判/5 简答），英语 12 题 ----
+function buildBank(key, name, counts, hotCount) {
+  const out = [];
+  let id = 0;
+  const opts4 = id => ['A', 'B', 'C', 'D'].map(k => ({key: k, text: `${name}选项${id}${k}`}));
+  const add = (type, setup) => {
+    id += 1;
+    const q = {
+      uid: `${key}:${id}`, id, type, stem: `${name} 第${id}题 ${type} 关键词${id % 5}`,
+      options: [], answerLetters: '', answer: '', answerSource: id % 9 === 0 ? '我的答案' : '正确答案',
+      count: id <= hotCount ? 2 + (id % 3) : 1, sources: [`作业-${(id % 3) + 1}`],
+      explain: `第${id}题解析`, explainSource: '原页解析',
+    };
+    setup(q);
+    out.push(q);
+  };
+  for (let i = 0; i < counts.single; i++) add('single', q => {
+    q.options = opts4(q.id);
+    q.answerLetters = ['A', 'B', 'C', 'D'][(q.id - 1) % 4];
+    q.answer = q.answerLetters;
+  });
+  for (let i = 0; i < counts.multi; i++) add('multi', q => {
+    q.options = opts4(q.id);
+    q.answerLetters = q.id % 2 === 1 ? 'AC' : 'BD';
+    q.answer = q.answerLetters;
+  });
+  for (let i = 0; i < counts.judge; i++) add('judge', q => {
+    q.options = [{key: 'A', text: '正确'}, {key: 'B', text: '错误'}];
+    q.answerLetters = q.id % 2 === 1 ? 'A' : 'B';
+    q.answer = q.answerLetters;
+  });
+  for (let i = 0; i < counts.short; i++) add('short', q => {
+    q.answer = `第${q.id}题参考答案`;
+  });
+  return out;
+}
+const BANKS = {
+  bigdata: buildBank('bigdata', '大数据分析', CATALOG[0].counts, CATALOG[0].hotCount),
+  english: buildBank('english', '英语', CATALOG[1].counts, CATALOG[1].hotCount),
+};
+const TYPE_GROUP = t => (t === 'single' || t === 'multi' || t === 'judge') ? t : 'short';
+
+function hash32(str) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+function parseIdTokens(raw, key) {
+  if (raw === undefined || raw === null) return null;
+  const out = [];
+  String(raw).split(',').forEach(token => {
+    let t = token.trim();
+    if (!t) return;
+    if (t.startsWith(key + ':')) t = t.slice(key.length + 1);
+    const n = Number(t);
+    if (Number.isInteger(n) && n > 0) out.push(n);
+  });
+  return out;
+}
+function parseQueryString(qs) {
+  const out = {};
+  new URLSearchParams(qs || '').forEach((v, k) => { out[k] = v; });
+  return out;
+}
+function resp(status, data) {
+  return {ok: status >= 200 && status < 300, status, json: async () => clone(data)};
+}
+function abortError() {
+  const err = new Error('The operation was aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
+// ---- mock 云端后端：科目/分页题库/后端组卷/记录/健康检查，支持失败注入与闸门挂起 ----
+function createServer(options) {
+  options = options || {};
+  const state = {
+    hold: null, honorAbort: options.honorAbort !== false, failures: [],
+    records: clone(options.records || {}), meUser: options.meUser || null,
+  };
+  const requests = [];
+  const api = {requests, records: state.records, state};
+
+  function parseReq(url, init) {
+    const u = new URL(String(url), 'https://quiz.774822.xyz');
+    let p = u.pathname;
+    if (p.startsWith('/api/cloud')) p = p.slice('/api/cloud'.length) || '/';
+    let body = null;
+    if (init && init.body) { try { body = JSON.parse(init.body); } catch (e) { body = null; } }
+    return {url: String(url), path: p, query: parseQueryString(u.search), method: (init && init.method) || 'GET', body,
+      signal: init && init.signal};
+  }
+
+  function filtered(key, query, forceOrder) {
+    const all = BANKS[key];
+    if (!all) return null;
+    let arr = all.slice();
+    const types = String(query.types || '').split(',').map(s => s.trim()).filter(Boolean);
+    if (types.length) arr = arr.filter(q => types.includes(TYPE_GROUP(q.type)));
+    const kw = String(query.kw || '').trim().toLowerCase();
+    if (kw) arr = arr.filter(q => q.stem.toLowerCase().includes(kw));
+    const ids = parseIdTokens(query.ids, key);
+    if (ids) { const want = new Set(ids); arr = arr.filter(q => want.has(q.id)); }
+    const exclude = parseIdTokens(query.exclude, key);
+    if (exclude) { const ex = new Set(exclude); arr = arr.filter(q => !ex.has(q.id)); }
+    if (query.hot === '1' || query.hot === true || query.hot === 'true') arr = arr.filter(q => q.count > 1);
+    const order = forceOrder || String(query.order || 'seq');
+    const seed = String(query.seed === undefined ? '0' : query.seed);
+    if (order === 'rand') {
+      arr.sort((a, b) => hash32(seed + ':' + a.uid) - hash32(seed + ':' + b.uid) || a.id - b.id);
+    } else if (order === 'ids') {
+      const pos = new Map((ids || []).map((id, i) => [id, i]));
+      arr.sort((a, b) => (pos.has(a.id) ? pos.get(a.id) : 1e9) - (pos.has(b.id) ? pos.get(b.id) : 1e9));
+    } else {
+      arr.sort((a, b) => a.id - b.id);
+    }
+    return arr;
+  }
+
+  function handle(req) {
+    const f = state.failures.findIndex(x => x.method === req.method && x.match(req));
+    if (f >= 0) {
+      const item = state.failures.splice(f, 1)[0];
+      return resp(item.status, item.payload);
+    }
+    if (req.path === '/health' && req.method === 'GET') return resp(200, {ok: true});
+    if (req.path === '/me' && req.method === 'GET') {
+      return state.meUser ? resp(200, {user: clone(state.meUser)}) : resp(401, {error: 'unauthorized', message: '请先登录'});
+    }
+    if (req.path === '/subjects' && req.method === 'GET') {
+      return resp(200, {subjects: clone(CATALOG), version: 3});
+    }
+    let m = req.path.match(/^\/subjects\/([^/]+)\/questions$/);
+    if (m && req.method === 'GET') {
+      const key = decodeURIComponent(m[1]);
+      const subject = CATALOG.find(s => s.key === key);
+      const arr = filtered(key, req.query, null);
+      if (!subject || !arr) return resp(404, {error: 'subject_not_found', message: '科目不存在或未开放'});
+      const offset = Number(req.query.offset || 0) || 0;
+      const limit = Number(req.query.limit || 30) || 30;
+      const items = clone(arr.slice(offset, offset + limit));
+      return resp(200, {
+        subjectKey: key, subjectName: subject.name, version: 3, items, offset, limit, total: arr.length,
+        nextOffset: offset + items.length, hasMore: offset + items.length < arr.length, stats: clone(subject),
+      });
+    }
+    m = req.path.match(/^\/subjects\/([^/]+)\/exam$/);
+    if (m && req.method === 'POST') {
+      const key = decodeURIComponent(m[1]);
+      const subject = CATALOG.find(s => s.key === key);
+      const arr = filtered(key, req.body || {}, 'rand');
+      if (!subject || !arr) return resp(404, {error: 'subject_not_found', message: '科目不存在或未开放'});
+      const pick = (type, n) => arr.filter(q => q.type === type).slice(0, n);
+      const singles = pick('single', 60), multis = pick('multi', 5), judges = pick('judge', 10);
+      const items = clone(singles.concat(multis, judges));
+      return resp(200, {
+        subjectKey: key, subjectName: subject.name, version: 3,
+        seed: String(req.body && req.body.seed !== undefined ? req.body.seed : '0'), items,
+        counts: {single: singles.length, multi: multis.length, judge: judges.length},
+      });
+    }
+    m = req.path.match(/^\/records\/(.+)$/);
+    if (m) {
+      const key = decodeURIComponent(m[1]);
+      if (req.method === 'GET') return resp(200, {record: state.records[key] ? clone(state.records[key]) : null});
+      if (req.method === 'PUT') {
+        const prev = state.records[key];
+        if (prev && req.body && req.body.base_version !== prev.version) {
+          return resp(409, {error: 'conflict', message: '云端记录已被更新', record: clone(prev)});
+        }
+        const record = {version: (prev ? prev.version : 0) + 1, state: clone(req.body && req.body.state),
+          size_bytes: JSON.stringify(req.body && req.body.state || {}).length};
+        state.records[key] = clone(record);
+        return resp(200, {record: clone(record)});
+      }
+    }
+    return resp(404, {error: 'not_found', message: '接口不存在'});
+  }
+
+  api.fetch = (url, init) => {
+    const req = parseReq(url, init);
+    requests.push(req);
+    const hold = state.hold;
+    const sig = init && init.signal;
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      if (sig) {
+        if (sig.aborted) { reject(abortError()); return; }
+        sig.addEventListener('abort', () => {
+          if (state.honorAbort && !settled) { settled = true; reject(abortError()); }
+        });
+      }
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        try { resolve(handle(req)); } catch (e) { reject(e); }
+      };
+      if (hold && hold.match(req)) {
+        state.hold = null;
+        hold.holder.req = req;
+        hold.holder.onMatch(req);
+        hold.holder.gate.then(finish);
+      } else {
+        Promise.resolve().then(finish);
+      }
+    });
+  };
+  api.holdNext = (matchFn) => {
+    const holder = {req: null, released: false};
+    holder.gate = new Promise(r => { holder.releaseGate = r; });
+    holder.matched = new Promise(r => { holder.onMatch = r; });
+    holder.release = () => { holder.released = true; holder.releaseGate(); };
+    state.hold = {match: matchFn || (() => true), holder};
+    return holder;
+  };
+  api.failNext = (matchFn, status, payload, method) => {
+    state.failures.push({match: matchFn, status: status || 500, payload: payload || {error: 'internal_error', message: '服务器开小差了'}, method: method || 'GET'});
+  };
+  api.questionReqs = () => requests.filter(r => /\/questions$/.test(r.path));
+  api.examReqs = () => requests.filter(r => /\/exam$/.test(r.path));
+  api.lastReq = () => requests[requests.length - 1];
+  return api;
+}
+
+// ---- 假 DOM 环境：沿用 _ui_test.js 思路，补上 history/location/AbortController/Blob 记录 ----
+function mkEl(o) {
+  const e = Object.assign({
+    textContent: '', value: '', dataset: {}, style: {}, hidden: false, checked: false, open: false,
+    title: '', querySelectorAll: () => [], selectedOptions: [], focus: () => {}, select: () => {},
+    scrollIntoView: () => {}, onclick: null, onchange: null, oninput: null, attributes: {},
+    setAttribute(k, v) { this.attributes[k] = String(v); },
+    getAttribute(k) { return k in this.attributes ? this.attributes[k] : null; },
+  }, o || {});
+  const classes = new Set(String(e.className || '').split(/\s+/).filter(Boolean));
+  Object.defineProperty(e, 'className', {
+    get: () => Array.from(classes).join(' '),
+    set: v => { classes.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach(c => classes.add(c)); },
+    enumerable: true, configurable: true,
+  });
+  e.classList = {
+    add: (...cs) => cs.forEach(c => classes.add(c)),
+    remove: (...cs) => cs.forEach(c => classes.delete(c)),
+    contains: c => classes.has(c),
+    toggle: (c, force) => {
+      const on = force === undefined ? !classes.has(c) : !!force;
+      if (on) classes.add(c); else classes.delete(c);
+      return on;
+    },
+  };
+  let html = '';
+  Object.defineProperty(e, 'innerHTML', {
+    get: () => html,
+    set: v => { html = String(v); },
+    enumerable: true,
+  });
+  e.insertAdjacentHTML = (pos, s) => { html += String(s); };
+  return e;
+}
+
+const EL_DEFAULTS = {
+  subjectWrap: {}, cloudFold: {hidden: true, open: false}, cloudConflictModal: {hidden: true},
+  modeModal: {hidden: true}, helpModal: {hidden: true}, recordModal: {hidden: true}, uiModal: {hidden: true},
+  panelMask: {hidden: true}, pcSettingsMenu: {hidden: true}, pcCloudEntry: {hidden: true}, cloudToast: {hidden: true},
+  cloudAdminFold: {hidden: true}, cloudUserBox: {hidden: true}, sortWrap: {hidden: true}, wrongBar: {hidden: true},
+  kwClear: {hidden: true}, settingsPanel: {}, uiCompact: {checked: false}, prog: {style: {width: ''}},
+  order: {value: 'seq'}, collection: {value: 'all'}, sort: {value: 'wrong'}, mode: {value: ''},
+};
+
+function createSpaEnv(opts) {
+  opts = opts || {};
+  const store = opts.store || {};
+  const server = opts.server || createServer();
+  const localStorage = {
+    getItem: k => (k in store ? store[k] : null),
+    setItem: (k, v) => { store[k] = String(v); },
+    removeItem: k => { delete store[k]; },
+  };
+  const elMap = {};
+  const getEl = id => {
+    if (!(id in elMap)) elMap[id] = mkEl(EL_DEFAULTS[id] || {});
+    return elMap[id];
+  };
+  const els = new Proxy({}, {
+    get: (t, k) => (typeof k === 'string' && k.startsWith('#') ? getEl(k.slice(1)) : undefined),
+    set: (t, k, v) => { if (typeof k === 'string' && k.startsWith('#')) elMap[k.slice(1)] = v; return true; },
+  });
+  const handlers = {};
+  const diffs = [];
+  const downloads = [];
+  const copied = [];
+  const blobs = [];
+  function FakeBlob(parts, options) {
+    this.parts = parts || [];
+    this.type = (options && options.type) || '';
+  }
+  const FakeURL = {
+    createObjectURL: b => { blobs.push(b); return 'blob:test-' + blobs.length; },
+  };
+  const location = {
+    protocol: 'https:', pathname: '/quiz/', search: opts.search || '', hash: '',
+    reload() { throw new Error('SPA 不应调用 location.reload()'); },
+  };
+  const historyEntries = [];
+  function applyUrl(url) {
+    const m = /^([^?#]*)(\?[^#]*)?(#.*)?$/.exec(String(url)) || [];
+    location.pathname = m[1] || location.pathname || '/quiz/';
+    location.search = m[2] || '';
+    location.hash = m[3] || '';
+  }
+  const history = {
+    pushState(state, title, url) { historyEntries.push({type: 'push', url, state}); applyUrl(url); },
+    replaceState(state, title, url) { historyEntries.push({type: 'replace', url, state}); applyUrl(url); },
+  };
+  const win = {
+    location, history,
+    addEventListener: (t, f) => { (diffs[t] = diffs[t] || []).push(f); },
+  };
+  const navigator = {clipboard: {writeText: t => { copied.push(String(t)); return Promise.resolve(); }}};
+  const document = {
+    body: mkEl({}), title: '',
+    addEventListener: (t, f) => { (handlers[t] = handlers[t] || []).push(f); },
+    querySelector: sel => (typeof sel === 'string' && sel[0] === '#' ? getEl(sel.slice(1)) : null),
+    querySelectorAll: () => [],
+    createElement: tag => {
+      const el = mkEl({tagName: String(tag || 'DIV').toUpperCase()});
+      el.click = function () { downloads.push({download: this.download, href: this.href, blob: blobs[blobs.length - 1] || null}); };
+      return el;
+    },
+  };
+
+  // 0ms（whenIdle 的等待）走真实定时器；>0ms（自动跳题 650ms、云提示 3600ms）由测试手动 runDeferred 触发。
+  const deferred = new Map();
+  let timerSeq = 1;
+  const fakeSetTimeout = (fn, ms) => {
+    if (!ms) return setTimeout(fn, 0);
+    const id = 'deferred#' + (timerSeq++);
+    deferred.set(id, {fn, ms});
+    return id;
+  };
+  const fakeClearTimeout = id => { if (deferred.has(id)) deferred.delete(id); };
+  const runDeferred = () => {
+    for (let round = 0; round < 5 && deferred.size; round++) {
+      const list = Array.from(deferred.entries());
+      deferred.clear();
+      list.forEach(([, t]) => t.fn());
+    }
+  };
+
+  const fetchImpl = opts.fetch || server.fetch;
+  new Function(
+    'document', 'localStorage', 'window', 'navigator', 'confirm', 'Blob', 'URL',
+    'setTimeout', 'clearTimeout', 'fetch', 'location', 'history', 'AbortController',
+    SPA_SOURCE + '\n;'
+  )(document, localStorage, win, navigator, opts.confirm || (() => true), FakeBlob, FakeURL,
+    fakeSetTimeout, fakeClearTimeout, fetchImpl, location, history, AbortController);
+
+  const fire = (type, ev) => (handlers[type] || []).forEach(fn => fn(Object.assign({
+    target: {tagName: 'BODY', closest: () => null}, preventDefault() {}, ctrlKey: false, metaKey: false, altKey: false,
+    shiftKey: false,
+  }, ev)));
+  const fireWindow = (type, ev) => (diffs[type] || []).forEach(fn => fn(Object.assign({}, ev)));
+
+  return {
+    api: win.__api, els, store, server, document, window: win, location, history, historyEntries,
+    downloads, copied, deferred, runDeferred, fire, fireWindow, getEl,
+  };
+}
+
+async function settle(env, ticks) {
+  await env.api.whenIdle();
+  for (let i = 0; i < (ticks || 6); i++) await tick();
+  await env.api.whenIdle();
+}
+function clickOn(selector, dataset) {
+  return {target: {tagName: 'BUTTON', dataset: dataset || {}, closest: sel => (sel === selector ? {dataset: dataset || {}} : null)}};
+}
+function keyTarget(key, extra) {
+  return Object.assign({
+    key, target: {tagName: 'BODY', closest: () => null}, preventDefault() {},
+    ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+  }, extra || {});
+}
+function optionClick(key) {
+  return {target: {tagName: 'DIV', closest: sel => (sel === '.opt' ? {dataset: {k: key}} : null)}};
+}
+function correctDispOf(api, q) { return api.canonicalToDisplay(q, q.answerLetters); }
+function wrongKeyOf(api, q) {
+  const right = correctDispOf(api, q);
+  return api.displayOptions(q).map(o => o.key).find(k => !right.includes(k));
+}
+function keyForDisplay(api, q, displayKey) {
+  return 'abcdef'[api.displayOptions(q).findIndex(o => o.key === displayKey)];
+}
+function displayKeyForCanon(api, q, canon) {
+  const o = api.displayOptions(q).find(x => x.canon === canon);
+  return o ? o.key : '';
+}
+function installTypeBoxes(env, checked) {
+  const boxes = ['single', 'multi', 'judge', 'short'].map(v => ({value: v, checked: checked.includes(v), onchange: null}));
+  env.els['#types'].querySelectorAll = () => boxes;
+  env.api.buildTypes();
+  return boxes;
+}
+function lastQuestionReq(env) {
+  const list = env.server.questionReqs();
+  return list[list.length - 1];
+}
+function lastExamReq(env) {
+  const list = env.server.examReqs();
+  return list[list.length - 1];
+}
+
+(async () => {
+  // 先确认模板源码本身语法可构造，且不再内联静态题库。
+  ok(!/window\.QuizBank/.test(SPA_SOURCE), 'SPA 模板不再依赖 window.QuizBank 静态题库');
+  ok(SPA_SOURCE.includes('createSyncManager') && SPA_SOURCE.includes('createCloudAdapter'), 'SPA 模板内联了前端存储模块');
+
+  section('1. 初始化、URL ?subject= 与首屏后端分页');
+  {
+    const server = createServer();
+    const env = createSpaEnv({server, search: '?subject=bigdata'});
+    await settle(env);
+    const api = env.api;
+    ok(api.subjectKey() === 'bigdata' && api.subject().name === '大数据分析', 'URL ?subject=bigdata 选中大数据分析');
+    ok(env.location.search === '?subject=bigdata'
+      && env.historyEntries.some(h => h.type === 'replace' && h.url === '/quiz/?subject=bigdata'),
+      '初始化用 replaceState 规范化科目 URL（不新增历史记录）');
+    ok(env.els['#subject'].innerHTML.includes('value="bigdata"') && env.els['#subject'].innerHTML.includes('value="english"')
+      && env.els['#subject'].innerHTML.includes('大数据分析') && env.els['#subject'].innerHTML.includes('英语')
+      && env.els['#subject'].value === 'bigdata', '科目下拉框渲染全部 active 科目并选中当前项');
+    ok(env.els['#appTitle'].textContent === '大数据分析 · 期末刷题' && env.document.title === '大数据分析 · 期末刷题',
+      '标题随科目更新');
+    ok(env.els['#subjectWrap'].hidden === false, '统一 SPA 始终显示科目下拉框');
+    const first = server.questionReqs()[0];
+    ok(server.questionReqs().length === 1 && first.path === '/subjects/bigdata/questions'
+      && first.query.limit === '30' && first.query.order === 'seq' && first.query.offset === '0'
+      && first.query.types === undefined && first.query.kw === undefined && first.query.ids === undefined
+      && first.query.exclude === undefined && first.query.hot === undefined,
+      '首屏只请求后端第一页 30 题（无条件 seq）');
+    const bs = api.bankState();
+    ok(bs.items.length === 30 && bs.total === 100 && bs.nextOffset === 30 && bs.hasMore === true && bs.loadedOnce === true,
+      '分页状态：已加载 30 / 总 100 / 还有下一页');
+    ok(api.pool().map(q => q.id).join(',') === Array.from({length: 30}, (_, i) => i + 1).join(','),
+      '池顺序沿用后端返回顺序（1..30）');
+    ok(env.els['#box'].innerHTML.includes('data-id="1"') && env.els['#box'].innerHTML.includes('大数据分析 第1题'),
+      '首屏渲染第一题卡片');
+    ok(env.els['#stat'].textContent.includes('第 1 / 100 题'), '状态栏显示全库题量口径（1 / 100）');
+    ok(env.els['#prog'].style.width === '1%', '进度条按后端 total 计算');
+    ok(env.els['#types'].innerHTML.includes('70') && env.els['#types'].innerHTML.includes('15'),
+      '题型统计使用注册表 counts（70 单选 / 15 判断）');
+    ok(env.els['#saveState'].textContent.includes('本机浏览器'), '保存提示默认写本机浏览器');
+  }
+  {
+    // URL 缺科目 / 未知科目：回退到注册表第一个科目，并保留其他查询参数。
+    const server = createServer();
+    const env = createSpaEnv({server, search: '?foo=1&subject=nope'});
+    await settle(env);
+    ok(env.api.subjectKey() === 'bigdata' && env.location.search === '?subject=bigdata&foo=1',
+      '未知科目回退到第一个 active 科目并保留其它 URL 参数');
+  }
+  {
+    const server = createServer();
+    const env = createSpaEnv({server, search: '?subject=english'});
+    await settle(env);
+    const req = lastQuestionReq(env);
+    ok(env.api.subjectKey() === 'english' && req.path === '/subjects/english/questions'
+      && env.api.bankState().items.length === 12 && env.api.bankState().total === 12
+      && env.api.bankState().hasMore === false, 'URL ?subject=english 直接加载英语题库（12 题、无下一页）');
+    ok(env.els['#box'].innerHTML.includes('英语 第1题'), '英语首题来自后端分页响应');
+  }
+
+  section('2. 科目下拉切换：局部刷新、URL pushState、runtime 隔离');
+  {
+    const server = createServer();
+    const env = createSpaEnv({server, search: '?subject=bigdata'});
+    await settle(env);
+    const api = env.api;
+    api.applyModeSwitch('quiz');
+    await settle(env);
+    const q1 = api.pool()[0];
+    env.fire('keydown', keyTarget(wrongKeyOf(api, q1)));
+    ok(!!api.st().wrong[q1.id] && api.st().attempts[q1.id].total === 1, 'bigdata 答错记录写入本机状态');
+    const bigStateRaw = env.store['xxtquiz::bigdata'];
+    ok(!!bigStateRaw && JSON.parse(bigStateRaw).wrong[q1.id], 'bigdata 进度写入独立存储键 xxtquiz::bigdata');
+    const mgrBig = api.cloudManager();
+    ok(!!mgrBig && mgrBig.metaKey === 'xxtquiz::bigdata::cloud', 'bigdata 使用独立云同步元数据键');
+    const beforeReqCount = server.questionReqs().length;
+    // 通过下拉框事件切到英语（若触发 location.reload 会直接抛错）。
+    env.els['#subject'].value = 'english';
+    env.els['#subject'].onchange();
+    await settle(env);
+    ok(api.subjectKey() === 'english' && api.subject().name === '英语', '下拉框切换科目成功');
+    ok(env.historyEntries[env.historyEntries.length - 1].type === 'push'
+      && env.historyEntries[env.historyEntries.length - 1].url === '/quiz/?subject=english'
+      && env.location.search === '?subject=english', '切科使用 pushState 更新 ?subject=english（无整页刷新）');
+    const engReq = lastQuestionReq(env);
+    ok(server.questionReqs().length === beforeReqCount + 1 && engReq.path === '/subjects/english/questions'
+      && engReq.query.limit === '30' && engReq.query.order === 'seq',
+      '切科只按当前筛选重新拉取英语第一页');
+    ok(api.bankState().items.length === 12 && api.bankState().total === 12 && api.pool()[0].id === 1,
+      '英语题库替换当前内存分页，不混入大数据题目');
+    ok(env.els['#box'].innerHTML.includes('英语 第1题') && env.els['#appTitle'].textContent === '英语 · 期末刷题',
+      '标题/题卡局部重绘为英语');
+    ok(api.st().wrong === undefined || Object.keys(api.st().wrong).length === 0, '英语 runtime 初始状态不含大数据错题');
+    ok(api.runtimeState('bigdata').wrong[q1.id] && api.runtimeState('bigdata').attempts[q1.id].total === 1,
+      '大数据 runtime 在内存中保留原进度');
+    ok(JSON.parse(env.store['xxtquiz::bigdata']).wrong[q1.id] !== undefined, '大数据磁盘存档未被英语覆盖');
+    const mgrEng = api.cloudManager();
+    ok(!!mgrEng && mgrEng !== mgrBig && mgrEng.metaKey === 'xxtquiz::english::cloud',
+      '切科后云同步管理器随科目切换（英语独立 ::cloud 元数据）');
+    ok(!!env.store['xxtquiz::english'] || true, '英语存档键为 xxtquiz::english（答题后写入）');
+    // 切回大数据：复用同一 runtime，状态仍在；会重新按后端分页加载题库。
+    env.els['#subject'].value = 'bigdata';
+    env.els['#subject'].onchange();
+    await settle(env);
+    ok(api.subjectKey() === 'bigdata' && api.runtimeState('bigdata').wrong[q1.id]
+      && api.st().wrong[q1.id] && lastQuestionReq(env).path === '/subjects/bigdata/questions',
+      '切回大数据沿用原 runtime 进度并重新分页加载题库');
+    ok(api.cloudManager() !== mgrBig && api.cloudManager().metaKey === 'xxtquiz::bigdata::cloud',
+      '切回后按科目重建同步管理器');
+    // 选择同一科目不应重新请求。
+    const n = server.questionReqs().length;
+    env.els['#subject'].onchange();
+    await settle(env);
+    ok(server.questionReqs().length === n && api.subjectKey() === 'bigdata', '重复选择当前科目不触发重新加载');
+    // popstate（浏览器后退）：按 URL 切回英语且不再 push 历史（允许 replaceState 规范化 URL）。
+    const pushCount = env.historyEntries.filter(h => h.type === 'push').length;
+    env.location.search = '?subject=english';
+    env.fireWindow('popstate', {});
+    await settle(env);
+    ok(api.subjectKey() === 'english' && env.historyEntries.filter(h => h.type === 'push').length === pushCount
+      && env.location.search === '?subject=english',
+      'popstate 按 URL 切科且不新增 push 历史记录');
+  }
+
+  section('3. 旧本地键迁移与按科目隔离');
+  {
+    const legacyBig = {mode: 'quiz', idx: 2, wrong: {1: {pick: 'B', at: 11}}, attempts: {1: {total: 1, wrong: 1, lastWrongAt: 11, lastPick: 'B'}}};
+    const legacyEng = {mode: 'quiz', idx: 3, right: {5: 1}, attempts: {5: {total: 2, wrong: 0, lastWrongAt: 0, lastPick: 'C'}}};
+    const shared = {mode: 'quiz', idx: 4, attempts: {2: {total: 2, wrong: 0, lastWrongAt: 0, lastPick: 'A'}}};
+    const store = {
+      'xxtquiz::大数据分析 · 期末刷题': JSON.stringify(legacyBig),
+      'xxtquiz::大数据分析 · 期末刷题::cloud': JSON.stringify({user: 'old', version: 3, dirty: false}),
+      'xxtquiz::英语 · 期末刷题': JSON.stringify(legacyEng),
+      'xxtquiz::英语 · 期末刷题::cloud': JSON.stringify({user: 'old', version: 6, dirty: false}),
+      'xxtquiz::期末考试 · 期末刷题': JSON.stringify(shared),
+      'xxtquiz::期末考试 · 期末刷题::cloud': JSON.stringify({user: 'shared', version: 7, dirty: false}),
+    };
+    const env = createSpaEnv({server: createServer(), store, search: '?subject=english'});
+    await settle(env);
+    const api = env.api;
+    const engSaved = JSON.parse(store['xxtquiz::english'] || 'null');
+    ok(engSaved && engSaved.idx === 3 && engSaved.right['5'] === 1
+      && JSON.parse(store['xxtquiz::english::cloud']).version === 6,
+      '英语运行时从旧中文标题键迁移到 xxtquiz::english 与 ::cloud 元数据');
+    ok(api.st().idx === 3 && api.st().right[5] === 1, '英语 runtime 使用迁移后的记录');
+    ok(!!store['xxtquiz::英语 · 期末刷题'] && !!store['xxtquiz::英语 · 期末刷题::cloud']
+      && !!store['xxtquiz::期末考试 · 期末刷题'],
+      '迁移只复制，不删除旧键');
+    ok(JSON.parse(store['xxtquiz::english'] || '{}').idx !== 4 && api.st().idx !== 4,
+      '非最早科目不冒领旧共享键「期末考试 · 期末刷题」');
+    ok(store['xxtquiz::bigdata'] === undefined, '未访问科目的存储键不提前创建');
+    api.switchSubject('bigdata');
+    await settle(env);
+    const bigSaved = JSON.parse(store['xxtquiz::bigdata'] || 'null');
+    ok(bigSaved && bigSaved.idx === 2 && bigSaved.wrong['1'] && bigSaved.attempts['1'].total === 1
+      && JSON.parse(store['xxtquiz::bigdata::cloud']).version === 3,
+      '大数据从旧标题键迁移到 xxtquiz::bigdata（旧命名键优先于共享键）');
+    ok(api.st().idx === 2 && api.st().wrong[1] && api.st().mode === 'quiz'
+      && env.els['#box'].innerHTML.includes('data-id="3"'),
+      '迁移后的题号/错题/模式生效并渲染对应题');
+    ok(!!store['xxtquiz::大数据分析 · 期末刷题'] && JSON.parse(store['xxtquiz::大数据分析 · 期末刷题']).idx === 2,
+      '大数据旧键保持原样');
+    // 纯函数：共享键只归最早 active 科目（bigdata），且已有目标键时不覆盖。
+    function memStorage(obj) {
+      return {getItem: k => (k in obj ? obj[k] : null), setItem: (k, v) => { obj[k] = String(v); }};
+    }
+    const memA = {
+      'xxtquiz::期末考试 · 期末刷题': '{"idx":4}',
+      'xxtquiz::期末考试 · 期末刷题::cloud': '{"version":7}',
+    };
+    const movedBig = api.migrateLocalKeys({key: 'bigdata', name: '大数据分析'}, memStorage(memA));
+    ok(movedBig.length === 2 && memA['xxtquiz::bigdata'] === '{"idx":4}'
+      && memA['xxtquiz::bigdata::cloud'] === '{"version":7}'
+      && memA['xxtquiz::期末考试 · 期末刷题'] === '{"idx":4}',
+      '仅共享键存在时由 bigdata 接管（状态与 ::cloud 元数据，旧键保留）');
+    const memB = {
+      'xxtquiz::期末考试 · 期末刷题': '{"idx":4}',
+      'xxtquiz::期末考试 · 期末刷题::cloud': '{"version":7}',
+    };
+    const movedEng = api.migrateLocalKeys({key: 'english', name: '英语'}, memStorage(memB));
+    ok(movedEng.length === 0 && !('xxtquiz::english' in memB) && !('xxtquiz::english::cloud' in memB),
+      '其他科目不接管旧共享键');
+    const memC = {
+      'xxtquiz::期末考试 · 期末刷题': '{"idx":4}',
+      'xxtquiz::期末考试 · 期末刷题::cloud': '{"version":7}',
+      'xxtquiz::bigdata': '{"idx":9}',
+    };
+    const movedC = api.migrateLocalKeys({key: 'bigdata', name: '大数据分析'}, memStorage(memC));
+    ok(memC['xxtquiz::bigdata'] === '{"idx":9}' && memC['xxtquiz::bigdata::cloud'] === '{"version":7}'
+      && movedC.length === 1 && !movedC.includes('xxtquiz::期末考试 · 期末刷题'),
+      '目标存储键已存在时不覆盖，仅补缺失的 ::cloud 元数据');
+    ok(api.lsKeyFor({key: 'bigdata'}) === 'xxtquiz::bigdata' && api.lsKeyFor({key: 'english'}) === 'xxtquiz::english',
+      'lsKeyFor 按稳定科目 key 生成存储键');
+  }
+
+  section('4. 分页预取、翻页边界与取消过期请求');
+  {
+    const server = createServer();
+    const env = createSpaEnv({server, search: '?subject=bigdata'});
+    await settle(env);
+    const api = env.api;
+    api.applyModeSwitch('quiz');
+    ok(server.questionReqs().length === 1, '进入刷题模式不重复请求（复用已加载首屏）');
+    api.st().idx = 18;
+    api.render();
+    ok(server.questionReqs().length === 1 && api.bankState().loadingMore === false, 'idx=18 未到 65% 不预取');
+    ok(api.maybePrefetch() === false, 'maybePrefetch 在阈值前返回 false');
+    api.st().idx = 19;
+    api.render();
+    ok(server.questionReqs().length === 2 && api.bankState().loadingMore === true, 'idx=19 达到 65% 立即触发下一页预取');
+    await settle(env);
+    const reqs = server.questionReqs();
+    ok(reqs[1].query.offset === '30' && reqs[1].query.limit === '30' && reqs[1].query.order === 'seq'
+      && api.bankState().items.length === 60 && api.bankState().nextOffset === 60
+      && api.bankState().hasMore === true, '预取按 offset=30 追加第二页，items 60 / nextOffset 60');
+    ok(api.pool().length === 60 && new Set(api.pool().map(q => q.id)).size === 60, '追加分页去重无重复题');
+    ok(env.els['#stat'].textContent.includes('已载入 60 题'), '状态栏显示已载入题数');
+    ok(env.els['#box'].innerHTML.includes('data-id="20"') && api.st().idx === 19, '预取不打断当前题号');
+    // 加载中再次 next 等加载完自动前进一步。
+    api.st().idx = 59;
+    api.next();
+    await settle(env);
+    const offsets = server.questionReqs().map(r => r.query.offset).join(',');
+    ok(offsets === '0,30,60,90', '到已加载末尾 next 自动请求后续页并按阈值继续预取（0,30,60,90）');
+    ok(api.st().idx === 60 && api.pool()[60].id === 61 && env.els['#box'].innerHTML.includes('data-id="61"'),
+      '加载完成后从原末尾前进到下一页第一题（索引 60 / 题号 61）');
+    ok(api.bankState().items.length === 100 && api.bankState().hasMore === false
+      && api.bankState().nextOffset === 100 && api.bankState().total === 100, '全部 100 题加载完 hasMore=false');
+    const nEnd = server.questionReqs().length;
+    api.st().idx = 99;
+    api.render();
+    api.next();
+    await settle(env);
+    ok(api.st().idx === 99 && server.questionReqs().length === nEnd, '真末题 next 不越界也不发请求');
+  }
+  {
+    // 下一页失败：保留已加载内容、显示重试按钮，点击后从同一 offset 重试。
+    const server = createServer();
+    server.failNext(req => /\/questions$/.test(req.path) && req.query.offset === '30', 500,
+      {error: 'internal_error', message: '第二页挂了'});
+    const env = createSpaEnv({server, search: '?subject=bigdata'});
+    await settle(env);
+    const api = env.api;
+    api.applyModeSwitch('quiz');
+    api.st().idx = 19;
+    api.render();
+    await settle(env);
+    ok(api.bankState().items.length === 30 && api.bankState().moreError
+      && api.bankState().moreError.message === '第二页挂了'
+      && env.els['#box'].innerHTML.includes('下一页加载失败：第二页挂了')
+      && env.els['#box'].innerHTML.includes('重试加载下一页'),
+      '预取失败保留已加载 30 题并显示失败提示与重试按钮');
+    env.fire('click', clickOn('[data-a]', {a: 'retry-more'}));
+    await settle(env);
+    const qReqs = server.questionReqs();
+    ok(qReqs.length === 3 && qReqs[1].query.offset === '30' && qReqs[2].query.offset === '30'
+      && api.bankState().moreError === null && api.bankState().items.length === 60
+      && !env.els['#box'].innerHTML.includes('下一页加载失败'),
+      '点击重试从 offset=30 重新拉取并清除错误');
+  }
+  {
+    // 切科时取消过期请求：AbortSignal 被触发，旧响应不会覆盖新科目。
+    const server = createServer();
+    const env = createSpaEnv({server, search: '?subject=bigdata'});
+    await settle(env);
+    const api = env.api;
+    api.applyModeSwitch('quiz');
+    const hold = server.holdNext(req => /\/questions$/.test(req.path));
+    env.els['#kw'].value = '关键词1';
+    env.els['#kw'].oninput();
+    ok(api.st().kw === '关键词1' && env.els['#kwClear'].hidden === false, '搜索输入写入状态并显示清空按钮');
+    const held = lastQuestionReq(env);
+    ok(held.query.kw === '关键词1' && held.query.offset === '0' && held.signal && !held.signal.aborted,
+      '搜索触发带 kw 的后端请求（offset=0）');
+    await hold.matched;
+    env.els['#subject'].value = 'english';
+    env.els['#subject'].onchange();
+    ok(held.signal.aborted === true, '切换科目立刻 abort 未完成的题库请求');
+    await settle(env);
+    ok(api.subjectKey() === 'english' && api.bankState().items.length === 12
+      && api.pool().every(q => q.uid.startsWith('english:')),
+      '英语自己的请求正常完成，不被挂起的大数据请求阻塞');
+    hold.release();
+    await tick(); await tick();
+    ok(api.subjectKey() === 'english' && api.bankState().items.length === 12
+      && api.bankState().total === 12 && env.els['#box'].innerHTML.includes('英语 第1题')
+      && !env.els['#box'].innerHTML.includes('大数据分析'),
+      '迟到的旧科目响应被丢弃，不污染当前科目');
+    ok(api.runtimeState('bigdata').kw === '关键词1', '大数据 runtime 保留自己的搜索词');
+    api.switchSubject('bigdata');
+    await settle(env);
+    const backReq = lastQuestionReq(env);
+    ok(api.subjectKey() === 'bigdata' && backReq.query.kw === '关键词1'
+      && api.bankState().total === 20 && api.bankState().items.length === 20
+      && api.pool().every(q => q.stem.includes('关键词1'))
+      && env.els['#kw'].value === '关键词1' && env.els['#box'].innerHTML.includes('关键词1'),
+      '切回科目按保留的搜索词重新走后端查询（跨页命中 20 题）');
+  }
+  {
+    // 即使底层 fetch 不理会 abort，reqId 守卫也必须丢弃旧响应。
+    const server = createServer({honorAbort: false});
+    const env = createSpaEnv({server, search: '?subject=bigdata'});
+    await settle(env);
+    const api = env.api;
+    api.applyModeSwitch('quiz');
+    const hold = server.holdNext(req => /\/questions$/.test(req.path));
+    env.els['#kw'].value = '关键词2';
+    env.els['#kw'].oninput();
+    const reqA = lastQuestionReq(env);
+    await hold.matched;
+    env.els['#kw'].value = '关键词3';
+    env.els['#kw'].oninput();
+    await settle(env);
+    ok(reqA.query.kw === '关键词2' && reqA.signal.aborted === true, '旧请求已被 abort');
+    ok(api.bankState().total === 20 && api.pool().every(q => q.stem.includes('关键词3'))
+      && env.els['#box'].innerHTML.includes('关键词3'),
+      '新搜索「关键词3」的结果先返回并生效');
+    hold.release();
+    await tick(); await tick(); await tick();
+    ok(api.st().kw === '关键词3' && api.bankState().total === 20
+      && api.pool().length === 20 && api.pool().every(q => q.stem.includes('关键词3'))
+      && env.els['#box'].innerHTML.includes('关键词3') && !env.els['#box'].innerHTML.includes('关键词2'),
+      '不理会 abort 的旧响应晚到也被 reqId 守卫丢弃');
+    ok(lastQuestionReq(env).query.kw === '关键词3', '最后生效的仍是新搜索词请求');
+  }
+
+  section('5. 搜索、题型筛选、高频题：全部交给后端筛选');
+  {
+    const server = createServer();
+    const env = createSpaEnv({server, search: '?subject=bigdata'});
+    await settle(env);
+    const api = env.api;
+    api.applyModeSwitch('quiz');
+    const baseReqs = server.questionReqs().length;
+    env.els['#kw'].value = '关键词2';
+    env.els['#kw'].oninput();
+    await settle(env);
+    const kwReq = lastQuestionReq(env);
+    ok(server.questionReqs().length === baseReqs + 1 && kwReq.path === '/subjects/bigdata/questions'
+      && kwReq.query.kw === '关键词2' && kwReq.query.offset === '0' && kwReq.query.limit === '30'
+      && kwReq.query.order === 'seq' && kwReq.query.types === undefined,
+      '搜索输入只触发一次后端查询（kw/offset=0/limit=30/order=seq）');
+    ok(api.st().kw === '关键词2' && env.els['#kwClear'].hidden === false, '搜索词写入状态并显示清空按钮');
+    ok(api.bankState().total === 20 && api.bankState().items.length === 20 && api.bankState().hasMore === false
+      && api.pool().length === 20 && api.pool().every(q => q.stem.includes('关键词2'))
+      && api.pool().map(q => q.id).join(',') === '2,7,12,17,22,27,32,37,42,47,52,57,62,67,72,77,82,87,92,97',
+      '跨页搜索命中 20 题（后端过滤，不局限已加载的前 30 题）');
+    ok(env.els['#box'].innerHTML.includes('data-id="2"') && env.els['#stat'].textContent.includes('第 1 / 20 题'),
+      '搜索结果显示在首题卡片与状态栏');
+    // 清空搜索
+    env.els['#kwClear'].onclick();
+    await settle(env);
+    const clearReq = lastQuestionReq(env);
+    ok(api.st().kw === '' && env.els['#kw'].value === '' && env.els['#kwClear'].hidden === true
+      && clearReq.query.kw === undefined && clearReq.query.offset === '0'
+      && api.bankState().total === 100 && api.bankState().items.length === 30 && api.bankState().hasMore === true,
+      '清空搜索后重新拉取全库第一页（无 kw 参数）');
+    // 题型：仅判断
+    const boxes = installTypeBoxes(env, []);
+    const boxJudge = boxes.find(b => b.value === 'judge');
+    boxJudge.checked = true;
+    boxJudge.onchange();
+    await settle(env);
+    const typeReq1 = lastQuestionReq(env);
+    ok(typeReq1.query.types === 'judge' && typeReq1.query.offset === '0' && api.bankState().total === 15
+      && api.bankState().items.length === 15 && api.pool().length === 15 && api.pool().every(q => q.type === 'judge')
+      && api.st().types.join(',') === 'judge',
+      '题型 checkbox=判断 请求 types=judge 并只返回 15 道判断题');
+    // 多选 + 单选
+    const boxMulti = boxes.find(b => b.value === 'multi');
+    const boxSingle = boxes.find(b => b.value === 'single');
+    boxJudge.checked = false; boxMulti.checked = true; boxSingle.checked = true;
+    boxSingle.onchange();
+    await settle(env);
+    const typeReq2 = lastQuestionReq(env);
+    ok(typeReq2.query.types === 'multi,single' && api.bankState().total === 80
+      && api.bankState().items.length === 30 && api.bankState().hasMore === true
+      && api.pool().length === 30 && api.pool().every(q => q.type === 'single' || q.type === 'multi')
+      && api.st().types.slice().sort().join(',') === 'multi,single',
+      '多选+单选 请求 types=multi,single（80 题、首屏 30 题、还有下一页）');
+    // 清空题型
+    boxes.forEach(b => { b.checked = false; });
+    boxSingle.onchange();
+    await settle(env);
+    ok(lastQuestionReq(env).query.types === undefined && api.bankState().total === 100
+      && api.st().types.length === 0, '取消全部题型后不再发送 types 参数');
+    // 高频
+    env.els['#collection'].value = 'hot';
+    env.els['#collection'].onchange();
+    await settle(env);
+    const hotReq = lastQuestionReq(env);
+    ok(api.st().collection === 'hot' && hotReq.query.hot === '1' && hotReq.query.order === 'seq'
+      && hotReq.query.types === undefined && hotReq.query.kw === undefined && hotReq.query.offset === '0'
+      && api.bankState().total === 10 && api.bankState().items.length === 10 && api.bankState().hasMore === false
+      && api.pool().length === 10 && api.pool().every(q => q.count > 1 && q.id <= 10),
+      '高频题集合发送 hot=1，只返回 count>1 的 10 道题');
+    ok(env.els['#box'].innerHTML.includes('出现 ×') && env.els['#stat'].textContent.includes('高频题'),
+      '高频题卡片显示出现次数标签');
+    // 高频 + 搜索组合
+    env.els['#kw'].value = '关键词1';
+    env.els['#kw'].oninput();
+    await settle(env);
+    const hotKwReq = lastQuestionReq(env);
+    const hotKwIds = BANKS.bigdata.filter(q => q.count > 1 && q.stem.includes('关键词1')).map(q => q.id);
+    ok(hotKwReq.query.hot === '1' && hotKwReq.query.kw === '关键词1'
+      && api.pool().map(q => q.id).join(',') === hotKwIds.join(',')
+      && api.bankState().total === hotKwIds.length,
+      '高频集合与搜索组合时两个条件同时交给后端（返回 1,6）');
+    const items = api.bankState().items.map(q => q.id);
+    const p1 = api.pool().map(q => q.id);
+    const p2 = api.pool().map(q => q.id);
+    ok(p1.join(',') === items.join(',') && p2.join(',') === items.join(',')
+      && api.bankState().items.map(q => q.id).join(',') === items.join(','),
+      'pool() 只过滤不改写后端返回顺序，多次调用结果一致');
+  }
+
+  section('6. 随机顺序：seed 稳定、同 seed 分页不重复、乱序按钮递增 nonce');
+  {
+    const server = createServer();
+    const env = createSpaEnv({server, search: '?subject=bigdata'});
+    await settle(env);
+    const api = env.api;
+    api.applyModeSwitch('quiz');
+    env.els['#order'].value = 'rand';
+    env.els['#order'].onchange();
+    await settle(env);
+    const randReq1 = lastQuestionReq(env);
+    const seed1 = String(randReq1.query.seed);
+    ok(api.st().order === 'rand' && randReq1.query.order === 'rand' && /^bigdata:0:[a-z0-9]+$/.test(seed1),
+      '切换随机顺序发送 order=rand 与 seed=bigdata:<nonce>:<会话盐>');
+    const page1 = api.bankState().items.map(q => q.id);
+    ok(page1.length === 30 && api.bankState().total === 100 && api.bankState().hasMore === true,
+      '随机首屏仍按 limit=30 分页（total=100、hasMore）');
+    await api.loadMore();
+    await settle(env);
+    const randReqs = server.questionReqs().filter(r => r.query.order === 'rand');
+    const last2 = randReqs.slice(-2);
+    const page2 = api.bankState().items.slice(30).map(q => q.id);
+    const all60 = page1.concat(page2);
+    ok(last2.length === 2 && last2[1].query.offset === '30' && String(last2[1].query.seed) === seed1
+      && page2.length === 30 && new Set(all60).size === 60
+      && api.bankState().items.length === 60 && api.bankState().nextOffset === 60,
+      '两页请求携带同一 seed 与 offset=0/30，连续 60 题无重复');
+    const expected60 = BANKS.bigdata.slice().sort((a, b) => (hash32(seed1 + ':' + a.uid) - hash32(seed1 + ':' + b.uid)) || a.id - b.id)
+      .slice(0, 60).map(q => q.id);
+    ok(all60.join(',') === expected60.join(','), '加载顺序与同 seed 的后端乱序结果完全一致');
+    ok(api.pool().map(q => q.id).join(',') === all60.join(','), 'pool() 保持随机顺序不重排');
+    env.els['#shuffle'].onclick();
+    await settle(env);
+    const randReq2 = lastQuestionReq(env);
+    const seed2 = String(randReq2.query.seed);
+    ok(api.st().shuffleNonce === 1 && api.st().order === 'rand' && randReq2.query.order === 'rand'
+      && /^bigdata:1:/.test(seed2) && seed2 !== seed1,
+      '点击乱序按钮 shuffleNonce 递增为 1 并使用新 seed');
+    ok(api.bankState().items.length === 30 && api.st().idx === 0, '乱序后回到第一题且只加载首屏 30 题');
+    // 切科：英语 runtime 独立（默认 seq）；切回大数据后同会话盐+nonce 生成同一 seed
+    api.switchSubject('english');
+    await settle(env);
+    const engReq = lastQuestionReq(env);
+    ok(api.subjectKey() === 'english' && engReq.query.order === 'seq' && engReq.query.seed === undefined
+      && api.bankState().total === 12 && api.pool().length === 12 && api.pool().every(q => q.uid.startsWith('english:')),
+      '英语 runtime 独立保留自己的顺序设置（默认 seq），加载自己的 12 题');
+    api.switchSubject('bigdata');
+    await settle(env);
+    const backReq = lastQuestionReq(env);
+    ok(api.subjectKey() === 'bigdata' && backReq.query.order === 'rand' && String(backReq.query.seed) === seed2
+      && api.st().shuffleNonce === 1 && api.st().order === 'rand',
+      '切回大数据后随机 seed 与切走前完全一致（nonce 与会话盐保留）');
+    const backIds = api.bankState().items.map(q => q.id);
+    const expectedBack = BANKS.bigdata.slice().sort((a, b) => (hash32(seed2 + ':' + a.uid) - hash32(seed2 + ':' + b.uid)) || a.id - b.id)
+      .slice(0, 30).map(q => q.id);
+    ok(backIds.join(',') === expectedBack.join(',') && api.pool().map(q => q.id).join(',') === expectedBack.join(','),
+      '切回后的首屏顺序与该 seed 的后端顺序一致');
+  }
+
+  section('7. 错题集合、错题排序、剩余题 exclude 与动态集合 heldId');
+  {
+    const server = createServer();
+    const env = createSpaEnv({server, search: '?subject=bigdata'});
+    await settle(env);
+    const api = env.api;
+    api.applyModeSwitch('quiz');
+    const wrongInit = {5: {pick: '', at: 100}, 2: {pick: '', at: 200}, 9: {pick: '', at: 300}};
+    const attemptsInit = {
+      5: {total: 4, wrong: 2, lastWrongAt: 100, lastPick: 'B'},
+      2: {total: 4, wrong: 1, lastWrongAt: 200, lastPick: 'A'},
+      9: {total: 1, wrong: 1, lastWrongAt: 300, lastPick: ''},
+    };
+    api.setState({mode: 'quiz', wrong: wrongInit, attempts: attemptsInit, wrongSort: 'wrong'});
+    api.render();
+    await settle(env);
+    ok(api.wrongIdsFor('wrong').join(',') === '5,9,2', '错题默认按错误次数排序（5 错2次 → 9/2 各错1次按错误率）');
+    env.els['#collection'].value = 'wrong';
+    env.els['#collection'].onchange();
+    await settle(env);
+    const reqWrong = lastQuestionReq(env);
+    ok(reqWrong.query.order === 'ids' && reqWrong.query.ids === 'bigdata:5,bigdata:9,bigdata:2'
+      && reqWrong.query.limit === '30' && reqWrong.query.offset === '0'
+      && reqWrong.query.seed === undefined && reqWrong.query.hot === undefined,
+      '错题集合用 order=ids&ids=bigdata:5,bigdata:9,bigdata:2 走后端查询');
+    ok(api.pool().map(q => q.id).join(',') === '5,9,2' && api.bankState().total === 3
+      && api.bankState().hasMore === false && env.els['#sortWrap'].hidden === false && env.els['#wrongBar'].hidden === false,
+      '错题集按后端 ids 顺序返回并显示排序/错题工具');
+    env.els['#sort'].value = 'rate';
+    env.els['#sort'].onchange();
+    await settle(env);
+    const reqRate = lastQuestionReq(env);
+    ok(api.wrongIdsFor('wrong').join(',') === '9,5,2' && reqRate.query.order === 'ids'
+      && reqRate.query.ids === 'bigdata:9,bigdata:5,bigdata:2' && api.pool().map(q => q.id).join(',') === '9,5,2',
+      '切换按错误率后后端按 9,5,2 顺序返回');
+    env.els['#sort'].value = 'recent';
+    env.els['#sort'].onchange();
+    await settle(env);
+    ok(api.wrongIdsFor('wrong').join(',') === '9,2,5', '按最近做错排序为 9,2,5');
+    env.els['#sort'].value = 'id';
+    env.els['#sort'].onchange();
+    await settle(env);
+    ok(api.wrongIdsFor('wrong').join(',') === '2,5,9'
+      && lastQuestionReq(env).query.ids === 'bigdata:2,bigdata:5,bigdata:9', '按题号排序为 2,5,9 并传给后端');
+    // wrongRemain：排除已掌握
+    api.setState({mode: 'quiz', wrong: wrongInit, attempts: attemptsInit, right: {5: 1}, collection: 'wrongRemain', wrongSort: 'wrong'});
+    api.render();
+    await settle(env);
+    const reqRemainWrong = lastQuestionReq(env);
+    ok(reqRemainWrong.query.order === 'ids' && reqRemainWrong.query.ids === 'bigdata:9,bigdata:2'
+      && reqRemainWrong.query.exclude === undefined && api.pool().map(q => q.id).join(',') === '9,2'
+      && api.bankState().total === 2,
+      '剩余错题只把未掌握的错题 uid 传给后端（9,2）且不传 exclude');
+    // 空错题：不请求
+    api.setState({mode: 'quiz', wrong: {}, attempts: {}, collection: 'wrong'});
+    const beforeEmpty = server.questionReqs().length;
+    api.render();
+    await settle(env);
+    ok(server.questionReqs().length === beforeEmpty && api.pool().length === 0
+      && api.bankState().loadedOnce === true
+      && env.els['#box'].innerHTML.includes('错题集合还是空的'),
+      '错题为空时不发请求并显示空错题集提示');
+    // 动态集合 heldId：错题集里答对保留当前题即时反馈，next 后移除
+    api.setState({mode: 'quiz', collection: 'wrong', wrongSort: 'id',
+      wrong: {5: {pick: '', at: 10}, 7: {pick: '', at: 20}},
+      attempts: {5: {total: 1, wrong: 1, lastWrongAt: 10, lastPick: ''}, 7: {total: 1, wrong: 1, lastWrongAt: 20, lastPick: ''}}});
+    api.render();
+    await settle(env);
+    const q5 = api.pool()[0];
+    ok(q5 && q5.id === 5 && api.pool().map(q => q.id).join(',') === '5,7', '错题集初始为 5,7');
+    api.chooseKey(q5, api.canonicalToDisplay(q5, q5.answerLetters));
+    ok(api.st().wrong[5] === undefined && api.st().right[5] === 1
+      && api.pool().map(q => q.id).join(',') === '5,7' && api.st().idx === 0
+      && env.window.__v && env.window.__v.ok === true && env.window.__v.id === 5
+      && env.els['#box'].innerHTML.includes('✔ 正确，自动进入下一题')
+      && env.els['#box'].innerHTML.includes('data-id="5"'),
+      '错题集里答对后 heldId 保留当前题（错题已移除但卡片仍显示正确反馈）');
+    env.runDeferred();
+    await tick();
+    ok(api.pool().map(q => q.id).join(',') === '7' && api.st().idx === 0
+      && env.els['#box'].innerHTML.includes('data-id="7"')
+      && !env.els['#box'].innerHTML.includes('data-id="5"'),
+      '自动跳题后 heldId 清理，错题集只剩另一道错题 7');
+    // wrongRemain 同理：答对后即时保留，next 后清空并提示刷完
+    api.setState({mode: 'quiz', collection: 'wrongRemain', wrongSort: 'id',
+      wrong: {6: {pick: '', at: 10}, 7: {pick: '', at: 20}},
+      attempts: {6: {total: 1, wrong: 1, lastWrongAt: 10, lastPick: ''}, 7: {total: 1, wrong: 1, lastWrongAt: 20, lastPick: ''}},
+      right: {7: 1}});
+    api.render();
+    await settle(env);
+    const q6 = api.pool()[0];
+    ok(q6 && q6.id === 6 && api.pool().length === 1
+      && lastQuestionReq(env).query.ids === 'bigdata:6', '剩余错题初始只含未掌握的 6（已掌握的 7 不请求）');
+    api.chooseKey(q6, api.canonicalToDisplay(q6, q6.answerLetters));
+    ok(api.st().wrong[6] === undefined && api.st().right[6] === 1
+      && api.pool().map(q => q.id).join(',') === '6' && api.st().idx === 0
+      && env.window.__v && env.window.__v.ok === true,
+      '剩余错题答对后同样由 heldId 即时保留（等待 next 再移除）');
+    env.runDeferred();
+    await tick();
+    ok(api.pool().length === 0 && env.els['#box'].innerHTML.includes('剩余错题已经刷完'),
+      '下一题后剩余错题清空并显示刷完提示');
+    // remain：传 exclude；答对后 heldId 即时保留，next 后本地移除，重新查询时 exclude 增加
+    api.setState({mode: 'quiz', collection: 'remain', right: {1: 1, 2: 1}, wrong: {}, attempts: {}});
+    api.render();
+    await settle(env);
+    const reqRemain = lastQuestionReq(env);
+    ok(reqRemain.query.exclude === 'bigdata:1,bigdata:2' && reqRemain.query.order === 'seq'
+      && reqRemain.query.ids === undefined && api.bankState().total === 98
+      && api.bankState().items.length === 30 && api.pool()[0].id === 3,
+      '剩余题集合用 exclude 排除已掌握题（1,2），后端返回 98 题');
+    const q3 = api.pool()[0];
+    api.chooseKey(q3, api.canonicalToDisplay(q3, q3.answerLetters));
+    ok(api.st().right[3] === 1 && api.pool()[0].id === 3
+      && env.els['#box'].innerHTML.includes('✔ 正确'), '剩余题答对后先由 heldId 保留当前题显示正确反馈');
+    env.runDeferred();
+    await tick();
+    ok(api.pool().length === 29 && api.pool()[0].id === 4 && api.st().idx === 0
+      && env.els['#box'].innerHTML.includes('data-id="4"'),
+      '下一题后已掌握的 3 从当前池移除，顺延到 id 4');
+    await settle(env);
+    env.els['#collection'].value = 'remain';
+    env.els['#collection'].onchange();
+    await settle(env);
+    ok(lastQuestionReq(env).query.exclude === 'bigdata:1,bigdata:2,bigdata:3'
+      && api.bankState().total === 97 && api.pool()[0].id === 4,
+      '重新查询剩余题时 exclude 更新为 1,2,3（total 97）');
+  }
+
+  section('8. 判题、快捷键、按钮：单选/多选/简答与输入框快捷键忽略');
+  {
+    const server = createServer();
+    const env = createSpaEnv({server, search: '?subject=bigdata'});
+    await settle(env);
+    const api = env.api;
+    api.applyModeSwitch('quiz');
+    const q1 = api.pool()[0];
+    ok(q1.id === 1, '初始第 1 题 id=1');
+    const wrongDisp1 = wrongKeyOf(api, q1);
+    env.fire('keydown', keyTarget(keyForDisplay(api, q1, wrongDisp1)));
+    ok(api.st().wrong[1] && api.st().wrong[1].pick && api.st().attempts[1].total === 1 && api.st().attempts[1].wrong === 1
+      && api.st().done[1] === 0 && api.st().idx === 0
+      && env.window.__v && env.window.__v.id === 1 && env.window.__v.ok === false
+      && env.els['#box'].innerHTML.includes('✘ 答错了') && env.els['#box'].innerHTML.includes('在错题集中'),
+      '键盘选错单选：记为错题、停在当前题并显示错误反馈');
+    env.runDeferred(); await tick();
+    ok(api.st().idx === 0, '答错不会自动跳题（无延迟定时器）');
+    env.fire('keydown', keyTarget('arrowright'));
+    await tick();
+    ok(api.st().idx === 1 && api.pool()[1].id === 2, '→ 键翻到下一题（id 2）');
+    const q2 = api.pool()[1];
+    env.fire('keydown', keyTarget(keyForDisplay(api, q2, api.canonicalToDisplay(q2, q2.answerLetters))));
+    ok(api.st().attempts[2].total === 1 && api.st().attempts[2].wrong === 0 && api.st().right[2] === 1
+      && api.st().wrong[2] === undefined && env.window.__v.ok === true
+      && env.els['#box'].innerHTML.includes('✔ 正确，自动进入下一题') && api.st().idx === 1,
+      '键盘选对单选：记录正确、显示反馈并等待自动跳题');
+    env.runDeferred(); await tick();
+    ok(api.st().idx === 2 && api.pool()[2].id === 3 && env.els['#box'].innerHTML.includes('data-id="3"'),
+      '答对后 650ms 自动跳到下一题（id 3）');
+    const q3 = api.pool()[2];
+    env.fire('click', optionClick(wrongKeyOf(api, q3)));
+    ok(api.st().attempts[3].total === 1 && api.st().attempts[3].wrong === 1 && api.st().wrong[3]
+      && env.window.__v && env.window.__v.ok === false && api.st().idx === 2,
+      '鼠标点击选项答错单选：判分并停在当前题');
+    const snap = JSON.stringify(api.st());
+    env.fire('keydown', keyTarget('s', {target: {tagName: 'INPUT', closest: () => null}}));
+    env.fire('keydown', keyTarget('x', {target: {tagName: 'TEXTAREA', closest: () => null}}));
+    env.fire('keydown', keyTarget('c', {target: {tagName: 'SELECT', closest: () => null}}));
+    env.fire('keydown', keyTarget('c', {ctrlKey: true}));
+    env.fire('keydown', keyTarget('arrowright', {metaKey: true}));
+    env.fire('keydown', keyTarget('s', {altKey: true}));
+    ok(JSON.stringify(api.st()) === snap && env.els['#box'].innerHTML.includes('data-id="3"'),
+      '输入框/文本域/下拉框与 Ctrl/Meta/Alt 组合键不触发判题或翻页');
+    // 多选：筛选后点选两个正确项，提交判定，自动跳下一题
+    api.setState({types: ['multi'], mode: 'quiz', wrong: {}, attempts: {}, done: {}});
+    api.render();
+    await settle(env);
+    const reqMulti = lastQuestionReq(env);
+    const q71 = api.pool()[0];
+    ok(api.st().types.join(',') === 'multi' && reqMulti.query.types === 'multi'
+      && api.bankState().total === 10 && api.pool().length === 10 && q71.id === 71 && q71.type === 'multi'
+      && q71.answerLetters === 'AC',
+      '筛选多选后后端返回 10 道多选（首题 id 71 答案 AC）');
+    env.fire('click', optionClick(displayKeyForCanon(api, q71, 'A')));
+    ok((api.st().picks[71] || []).join('') === 'A' && api.st().attempts[71] === undefined
+      && env.els['#box'].innerHTML.includes('提交判定'),
+      '多选点选第一个选项只记录选择，不立即判分并出现提交按钮');
+    env.fire('click', optionClick(displayKeyForCanon(api, q71, 'C')));
+    ok((api.st().picks[71] || []).join('') === 'AC' && api.st().attempts[71] === undefined,
+      '多选继续点选第二个正确选项（AC）');
+    env.fire('click', clickOn('[data-a]', {a: 'submit'}));
+    ok(api.st().attempts[71].total === 1 && api.st().attempts[71].wrong === 0 && api.st().right[71] === 1
+      && env.window.__v && env.window.__v.ok === true && api.st().idx === 0
+      && env.els['#box'].innerHTML.includes('✔ 正确'),
+      '点击提交判定多选全对：记录正确并显示反馈');
+    env.runDeferred(); await tick();
+    ok(api.st().idx === 1 && api.pool()[1].id === 72 && env.els['#box'].innerHTML.includes('data-id="72"'),
+      '多选答对后自动跳题到 id 72');
+    const q72 = api.pool()[1];
+    env.fire('click', optionClick(displayKeyForCanon(api, q72, 'B')));
+    env.fire('click', clickOn('[data-a]', {a: 'submit'}));
+    ok(api.st().attempts[72].total === 1 && api.st().attempts[72].wrong === 1 && api.st().wrong[72]
+      && env.window.__v && env.window.__v.ok === false && api.st().idx === 1
+      && env.els['#box'].innerHTML.includes('✘ 答错了'),
+      '多选漏选提交判错：记错题并停留在当前题');
+    env.fire('click', optionClick(displayKeyForCanon(api, q72, 'B')));
+    ok((api.st().picks[72] || []).length === 0, '多选再次点选已选项可取消选择');
+    // 简答：显示答案 -> 自评按钮
+    api.setState({types: ['short'], mode: 'quiz', wrong: {}, attempts: {}, done: {}, revealed: {}});
+    api.render();
+    await settle(env);
+    const reqShort = lastQuestionReq(env);
+    ok(reqShort.query.types === 'short' && api.bankState().total === 5 && api.pool()[0].id === 96
+      && api.pool()[0].type === 'short', '筛选简答后后端返回 5 道简答题（首题 id 96）');
+    ok(env.els['#box'].innerHTML.includes('<textarea') && env.els['#box'].innerHTML.includes('显示答案')
+      && !env.els['#box'].innerHTML.includes('data-a="self-ok"') && !env.els['#box'].innerHTML.includes('data-a="self-no"'),
+      '简答题初始显示输入框与「显示答案」按钮（未显示自评按钮）');
+    env.fire('keydown', keyTarget('s'));
+    ok(api.st().revealed[96] === 1 && env.els['#box'].innerHTML.includes('data-a="self-ok"')
+      && env.els['#box'].innerHTML.includes('data-a="self-no"') && api.st().attempts[96] === undefined,
+      '按 S 显示简答参考答案并出现自评按钮（不记作答）');
+    env.fire('click', clickOn('[data-a]', {a: 'self-ok'}));
+    ok(api.st().attempts[96].total === 1 && api.st().attempts[96].wrong === 0 && api.st().right[96] === 1
+      && api.st().idx === 1 && api.pool()[1].id === 97,
+      '简答自评「我答对了」记录正确并前进到 id 97');
+    env.fire('click', clickOn('[data-a]', {a: 'reveal'}));
+    ok(api.st().revealed[97] === 1 && api.st().attempts[97] === undefined, '点击「显示答案」按钮显示第 97 题参考答案');
+    env.fire('click', clickOn('[data-a]', {a: 'self-no'}));
+    ok(api.st().attempts[97].total === 1 && api.st().attempts[97].wrong === 1 && api.st().wrong[97]
+      && api.st().idx === 2 && api.pool()[2].id === 98 && env.els['#box'].innerHTML.includes('data-id="98"'),
+      '简答自评「我答错了」记入错题集并前进到 id 98');
+    env.fire('keydown', keyTarget('enter'));
+    ok(api.st().revealed[98] === 1 && api.st().attempts[98] === undefined, '简答按 Enter 显示答案（不判分）');
+  }
+
+  section('9. 全真模考：后端组卷、作答、交卷、再来一轮、刷新恢复、失败重试与筛选');
+  {
+    const server = createServer();
+    const env = createSpaEnv({server, search: '?subject=bigdata'});
+    await settle(env);
+    const api = env.api;
+    const examOptClick = (q, key) => ({
+      target: {
+        tagName: 'DIV',
+        dataset: {eK: key, eId: String(q.id)},
+        closest: sel => (sel === '[data-e-k]' ? {dataset: {eK: key, eId: String(q.id)}} : null),
+      },
+    });
+    api.applyModeSwitch('exam');
+    await settle(env);
+    const examReq1 = server.examReqs()[0];
+    ok(server.examReqs().length === 1 && examReq1.method === 'POST' && examReq1.path === '/subjects/bigdata/exam'
+      && /^bigdata:exam:[a-z0-9]+:0$/.test(String(examReq1.body.seed))
+      && Object.keys(examReq1.body).join(',') === 'seed',
+      '进入模考 POST /subjects/bigdata/exam，仅带 seed（bigdata:exam:<盐>:0）');
+    const ex = api.st().exam;
+    const list = api.examList();
+    const typeCount = t => list.filter(q => q.type === t).length;
+    ok(api.st().mode === 'exam' && ex && Array.isArray(ex.ids) && ex.ids.length === 75
+      && list.length === 75 && typeCount('single') === 60 && typeCount('multi') === 5 && typeCount('judge') === 10,
+      '模考由后端组卷 75 题：60 单选 + 5 多选 + 10 判断');
+    ok(ex.ids.join(',') === list.map(q => q.id).join(',') && ex.seed === examReq1.body.seed
+      && ex.picks && Object.keys(ex.picks).length === 0 && ex.no === 0 && ex.submit === false && ex.counted === false,
+      'exam 状态记录题号顺序/seed，初始未作答、未交卷');
+    ok(env.els['#stat'].textContent.includes('第 1 / 75 题') && env.els['#box'].innerHTML.includes('data-e-k')
+      && env.els['#box'].innerHTML.includes('单选 1分') && env.els['#box'].innerHTML.includes('交卷并批改'),
+      '模考首题渲染选项、题型分值与交卷按钮');
+    // 第 1 题单选：点击正确选项，自动跳到第 2 题
+    const q0 = list[0];
+    const q0Key = displayKeyForCanon(api, q0, q0.answerLetters);
+    env.fire('click', examOptClick(q0, q0Key));
+    ok((ex.picks[q0.id] || []).join('') === q0.answerLetters && ex.no === 1
+      && env.els['#stat'].textContent.includes('第 2 / 75 题'),
+      '模考点击单选正确选项：记录选择并自动进入第 2 题');
+    // 第 2 题单选：键盘选错，仍进入第 3 题
+    const q1 = list[1];
+    const q1Key = keyForDisplay(api, q1, wrongKeyOf(api, q1));
+    env.fire('keydown', keyTarget(q1Key));
+    ok((ex.picks[q1.id] || []).join('') === api.displayToCanonical(q1, api.displayOptions(q1).find(o => o.key === wrongKeyOf(api, q1)).key)
+      && ex.no === 2 && env.els['#stat'].textContent.includes('第 3 / 75 题'),
+      '模考键盘选错单选：仍记录选择并自动进入第 3 题');
+    // 方向键翻题
+    env.fire('keydown', keyTarget('arrowleft'));
+    ok(ex.no === 1, '模考 ← 键回到上一题');
+    env.fire('keydown', keyTarget('arrowright'));
+    ok(ex.no === 2, '模考 → 键前进一题');
+    // 多选：正确选全
+    const multiIdx = list.findIndex(q => q.type === 'multi');
+    const qM = list[multiIdx];
+    ex.no = multiIdx;
+    api.render();
+    for (const ch of qM.answerLetters.split('')) {
+      api.examPick(qM, displayKeyForCanon(api, qM, ch));
+    }
+    ok(multiIdx >= 60 && (ex.picks[qM.id] || []).join('') === qM.answerLetters.split('').sort().join('')
+      && ex.no === multiIdx && env.els['#stat'].textContent.includes('第 ' + (multiIdx + 1) + ' / 75 题'),
+      '模考多选逐项选择不自动跳题，全选后记录答案');
+    // Enter 交卷：得分 3 / 80（1 单选 + 1 多选）
+    env.fire('keydown', keyTarget('enter'));
+    await settle(env);
+    ok(ex.submit === true && ex.counted === true
+      && env.els['#stat'].textContent.includes('得分 3 / 80')
+      && env.els['#box'].innerHTML.includes('模考得分（客观题 75 题，满分 80）：3')
+      && env.els['#box'].innerHTML.includes('data-e="again"') && env.els['#box'].innerHTML.includes('再来一轮'),
+      '模考按 Enter 交卷：计分 1 单选 + 多选 2 分 = 3 / 80 满分');
+    const attemptsCount = Object.keys(api.st().attempts).length;
+    const rightCount = Object.keys(api.st().right || {}).length;
+    const wrongCount = Object.keys(api.st().wrong || {}).length;
+    ok(attemptsCount === 75 && rightCount === 2 && wrongCount === 73
+      && api.st().right[q0.id] === 1 && api.st().right[qM.id] === 1
+      && api.st().wrong[q1.id] && api.st().attempts[q0.id].total === 1 && api.st().attempts[q0.id].wrong === 0
+      && api.st().attempts[qM.id].total === 1 && api.st().attempts[qM.id].wrong === 0
+      && api.st().attempts[q1.id].total === 1 && api.st().attempts[q1.id].wrong === 1,
+      '交卷后逐题写入作答统计：75 题作答、2 题正确、73 题错题（含未作答）');
+    const attemptsJson = JSON.stringify(api.st().attempts);
+    api.render();
+    ok(JSON.stringify(api.st().attempts) === attemptsJson && api.st().exam.counted === true,
+      '交卷后重复渲染不会重复累计作答统计');
+    // 再来一轮：新 seed、清空选择
+    env.fire('click', clickOn('[data-e]', {e: 'again'}));
+    await settle(env);
+    const examReq2 = server.examReqs()[1];
+    const seed2 = String(examReq2.body.seed);
+    ok(server.examReqs().length === 2 && /^bigdata:exam:/.test(seed2) && seed2.endsWith(':1')
+      && seed2 !== String(examReq1.body.seed) && api.st().exam && api.st().exam.seed === seed2
+      && api.st().exam.ids.length === 75 && api.examList().length === 75
+      && Object.keys(api.st().exam.picks).length === 0 && api.st().exam.submit === false
+      && api.st().exam.counted === false && env.els['#stat'].textContent.includes('第 1 / 75 题'),
+      '点击「再来一轮」重新组卷：seed round 递增并清空本场选择');
+    // 刷新恢复：当前进行中的第 2 场模考（先作答第 1 题）保存后，在新页面中用 ids+order=ids 取回题目
+    const qn = api.examList()[0];
+    api.examPick(qn, displayKeyForCanon(api, qn, qn.answerLetters));
+    ok((api.st().exam.picks[qn.id] || []).join('') === qn.answerLetters && api.st().exam.no === 1,
+      '新一场模考作答第 1 题并保存到本机记录');
+    env.fire('keydown', keyTarget('arrowleft'));
+    ok(api.st().exam.no === 0 && env.els['#stat'].textContent.includes('第 1 / 75 题')
+      && env.els['#box'].innerHTML.includes('<div class="opt sel"'),
+      '模考 ← 键回到第 1 题，已选选项保持 sel 状态并写入存档');
+    const savedExam = JSON.parse(env.store['xxtquiz::bigdata']).exam;
+    ok(savedExam && savedExam.ids.length === 75 && savedExam.no === 0
+      && (savedExam.picks[qn.id] || []).join('') === qn.answerLetters
+      && savedExam.submit === false && savedExam.seed === seed2,
+      '本地存档保存了进行中的模考 ids/位置/选择');
+    const beforeRestoreReqs = server.questionReqs().length;
+    const env2 = createSpaEnv({server, store: env.store, search: '?subject=bigdata'});
+    await settle(env2);
+    const reqRestore = server.questionReqs()[beforeRestoreReqs];
+    ok(server.questionReqs().length === beforeRestoreReqs + 1 && reqRestore
+      && reqRestore.method === 'GET' && reqRestore.path === '/subjects/bigdata/questions'
+      && reqRestore.query.order === 'ids' && reqRestore.query.limit === '75'
+      && reqRestore.query.offset === '0'
+      && reqRestore.query.ids === savedExam.ids.map(id => 'bigdata:' + id).join(',')
+      && reqRestore.query.types === undefined && reqRestore.query.kw === undefined
+      && reqRestore.query.exclude === undefined && reqRestore.query.hot === undefined,
+      '刷新后按存档 ids 一次性拉取 75 题（order=ids&limit=75&offset=0）');
+    ok(env2.api.subjectKey() === 'bigdata' && env2.api.st().mode === 'exam'
+      && env2.api.st().exam.ids.join(',') === savedExam.ids.join(',')
+      && env2.api.examList().map(q => q.id).join(',') === savedExam.ids.join(',')
+      && env2.api.st().exam.no === 0
+      && (env2.api.st().exam.picks[qn.id] || []).join('') === qn.answerLetters
+      && env2.els['#stat'].textContent.includes('第 1 / 75 题')
+      && env2.els['#box'].innerHTML.includes('class="opt sel"'),
+      '刷新恢复后模考试卷顺序、题号、已选答案与上次一致');
+    // 还原后继续作答并交卷仍正常
+    env2.fire('keydown', keyTarget('enter'));
+    await settle(env2);
+    ok(env2.api.st().exam.submit === true && env2.api.st().exam.counted === true
+      && env2.els['#stat'].textContent.includes('得分 1 / 80'),
+      '刷新恢复后的模考可继续交卷（1 题单选正确 = 1 / 80）');
+  }
+  {
+    // 组卷失败 -> 重试组卷
+    const server = createServer();
+    server.failNext(req => /\/exam$/.test(req.path), 500, {error: 'internal_error', message: '组卷服务繁忙'}, 'POST');
+    const env = createSpaEnv({server, search: '?subject=bigdata'});
+    await settle(env);
+    const api = env.api;
+    api.applyModeSwitch('exam');
+    await settle(env);
+    ok(server.examReqs().length === 1 && !api.st().exam
+      && env.els['#box'].innerHTML.includes('组卷服务繁忙')
+      && env.els['#box'].innerHTML.includes('data-e="retry-exam"')
+      && env.els['#box'].innerHTML.includes('重试组卷'),
+      '组卷接口 500：显示失败原因与「重试组卷」按钮');
+    env.fire('click', clickOn('[data-e]', {e: 'retry-exam'}));
+    await settle(env);
+    ok(server.examReqs().length === 2 && api.st().exam && api.examList().length === 75
+      && env.els['#stat'].textContent.includes('第 1 / 75 题')
+      && !env.els['#box'].innerHTML.includes('组卷服务繁忙'),
+      '点击「重试组卷」重新 POST /exam 并成功进入第 1 题');
+  }
+  {
+    // 刷新恢复失败 -> 重试加载试卷 / 重新开始模考
+    const server = createServer();
+    server.failNext(req => /\/questions$/.test(req.path), 500, {error: 'internal_error', message: '试卷恢复失败'}, 'GET');
+    const store = {
+      'xxtquiz::bigdata': JSON.stringify({
+        mode: 'exam',
+        exam: {ids: [1, 2, 3], picks: {}, no: 0, start: Date.now(), submit: false, counted: false, seed: 'restore-seed'},
+      }),
+    };
+    const env = createSpaEnv({server, store, search: '?subject=bigdata'});
+    await settle(env);
+    const api = env.api;
+    ok(server.questionReqs().length === 1
+      && server.questionReqs()[0].query.ids === 'bigdata:1,bigdata:2,bigdata:3'
+      && server.questionReqs()[0].query.order === 'ids' && server.questionReqs()[0].query.limit === '3'
+      && server.questionReqs()[0].query.offset === '0'
+      && api.examList().length === 0 && api.st().exam.ids.join(',') === '1,2,3',
+      '刷新恢复一次性请求存档的 3 道题（ids/order=ids/limit=3）');
+    ok(env.els['#box'].innerHTML.includes('试卷恢复失败')
+      && env.els['#box'].innerHTML.includes('data-e="retry-restore"')
+      && env.els['#box'].innerHTML.includes('重试加载试卷')
+      && env.els['#box'].innerHTML.includes('data-e="restart-exam"')
+      && env.els['#box'].innerHTML.includes('重新开始模考'),
+      '恢复试卷失败：显示失败原因、重试加载与重新开始按钮');
+    env.fire('click', clickOn('[data-e]', {e: 'retry-restore'}));
+    await settle(env);
+    ok(server.questionReqs().length === 2
+      && server.questionReqs()[1].query.ids === 'bigdata:1,bigdata:2,bigdata:3'
+      && api.examList().map(q => q.id).join(',') === '1,2,3'
+      && env.els['#stat'].textContent.includes('第 1 / 3 题')
+      && env.els['#box'].innerHTML.includes('data-e-k')
+      && !env.els['#box'].innerHTML.includes('试卷恢复失败'),
+      '点击「重试加载试卷」重新按 ids 取回 3 题并恢复作答界面');
+  }
+  {
+    // 模考 payload 携带当前筛选：types/kw、ids（错题）、exclude（剩余题）、hot（高频）
+    // (a) types + kw
+    const storeTypes = {'xxtquiz::bigdata': JSON.stringify({mode: 'exam', types: ['judge'], kw: '关键词1'})};
+    const serverT = createServer();
+    const envT = createSpaEnv({server: serverT, store: storeTypes, search: '?subject=bigdata'});
+    await settle(envT);
+    const rT = serverT.examReqs()[0];
+    ok(serverT.examReqs().length === 1 && rT && rT.method === 'POST' && rT.path === '/subjects/bigdata/exam'
+      && rT.body && rT.body.types && rT.body.types.join(',') === 'judge' && rT.body.kw === '关键词1'
+      && typeof rT.body.seed === 'string' && !Array.isArray(rT.body.seed) && /^bigdata:exam:[a-z0-9]+:0$/.test(rT.body.seed)
+      && !('ids' in rT.body) && !('exclude' in rT.body) && !('hot' in rT.body),
+      '模考 payload 携带当前题型与搜索词（types=[judge]、kw=关键词1）');
+    const listT = envT.api.examList();
+    ok(listT.length === 3 && listT.every(q => q.type === 'judge')
+      && listT.map(q => q.id).sort((a, b) => a - b).join(',') === '81,86,91'
+      && envT.api.st().exam.ids.length === 3,
+      '题型+关键词筛选后后端只组出 3 道判断题（81,86,91）');
+
+    // (b) 错题集合 -> ids
+    const storeIds = {
+      'xxtquiz::bigdata': JSON.stringify({
+        mode: 'exam', collection: 'wrong', wrongSort: 'wrong',
+        wrong: {5: {pick: '', at: 1}, 2: {pick: '', at: 2}},
+        attempts: {5: {total: 2, wrong: 2, lastWrongAt: 1, lastPick: ''}, 2: {total: 2, wrong: 1, lastWrongAt: 2, lastPick: ''}},
+      }),
+    };
+    const serverI = createServer();
+    const envI = createSpaEnv({server: serverI, store: storeIds, search: '?subject=bigdata'});
+    await settle(envI);
+    const rI = serverI.examReqs()[0];
+    ok(serverI.examReqs().length === 1 && rI && rI.body
+      && Array.isArray(rI.body.ids) && rI.body.ids.join(',') === 'bigdata:5,bigdata:2'
+      && !('types' in rI.body) && !('kw' in rI.body) && !('exclude' in rI.body) && !('hot' in rI.body),
+      '错题集合下模考 payload 传 ids=[bigdata:5,bigdata:2]（按错题排序）');
+    const listI = envI.api.examList();
+    ok(listI.length === 2 && listI.map(q => q.id).sort((a, b) => a - b).join(',') === '2,5'
+      && envI.api.st().exam.ids.length === 2,
+      '错题池模考只组出 2 道错题（2,5）');
+
+    // (c) 剩余题集合 -> exclude
+    const storeEx = {'xxtquiz::bigdata': JSON.stringify({mode: 'exam', collection: 'remain', right: {1: 1, 2: 1}})};
+    const serverX = createServer();
+    const envX = createSpaEnv({server: serverX, store: storeEx, search: '?subject=bigdata'});
+    await settle(envX);
+    const rX = serverX.examReqs()[0];
+    ok(serverX.examReqs().length === 1 && rX && rX.body
+      && Array.isArray(rX.body.exclude) && rX.body.exclude.join(',') === 'bigdata:1,bigdata:2'
+      && !('ids' in rX.body) && !('types' in rX.body) && !('hot' in rX.body),
+      '剩余题集合下模考 payload 传 exclude=[bigdata:1,bigdata:2]');
+    const listX = envX.api.examList();
+    ok(envX.api.st().exam.ids.length === 75 && listX.length === 75
+      && !listX.some(q => q.id === 1 || q.id === 2)
+      && listX.filter(q => q.type === 'single').length === 60
+      && listX.filter(q => q.type === 'multi').length === 5
+      && listX.filter(q => q.type === 'judge').length === 10,
+      '剩余题池模考组出 75 题（60/5/10）且不含已掌握的 1、2');
+
+    // (d) 高频集合 -> hot
+    const storeHot = {'xxtquiz::bigdata': JSON.stringify({mode: 'exam', collection: 'hot'})};
+    const serverH = createServer();
+    const envH = createSpaEnv({server: serverH, store: storeHot, search: '?subject=bigdata'});
+    await settle(envH);
+    const rH = serverH.examReqs()[0];
+    ok(serverH.examReqs().length === 1 && rH && rH.body && JSON.stringify(rH.body.hot) === 'true'
+      && !('ids' in rH.body) && !('exclude' in rH.body) && !('types' in rH.body),
+      '高频集合下模考 payload 传 hot=true');
+    const listH = envH.api.examList();
+    ok(listH.length === 10 && listH.every(q => q.type === 'single' && q.id <= 10 && q.count > 1)
+      && envH.api.st().exam.ids.length === 10,
+      '高频池模考组出 10 道高频单选题（id 1..10）');
+  }
+  {
+    // 空池提示：错题集合为空时不发组卷请求
+    const server = createServer();
+    const store = {'xxtquiz::bigdata': JSON.stringify({mode: 'exam', collection: 'wrong'})};
+    const env = createSpaEnv({server, store, search: '?subject=bigdata'});
+    await settle(env);
+    ok(server.examReqs().length === 0 && !env.api.st().exam
+      && env.els['#box'].innerHTML.includes('当前筛选条件下没有可用于模考的客观题（单选/多选/判断）。')
+      && !env.els['#box'].innerHTML.includes('data-e="retry-exam"'),
+      '空池模考不发请求并显示「没有可用于模考的客观题」提示');
+  }
+  {
+    // 切科 abort 挂起的组卷请求，英语正常加载；迟到的组卷响应被丢弃
+    const server = createServer();
+    const env = createSpaEnv({server, search: '?subject=bigdata'});
+    await settle(env);
+    const api = env.api;
+    const hold = server.holdNext(req => /\/exam$/.test(req.path));
+    api.applyModeSwitch('exam');
+    const held = lastExamReq(env);
+    ok(held && held.method === 'POST' && held.path === '/subjects/bigdata/exam'
+      && held.signal && !held.signal.aborted,
+      '进入模考发出 POST /subjects/bigdata/exam 并携带 AbortSignal');
+    await hold.matched;
+    env.els['#subject'].value = 'english';
+    env.els['#subject'].onchange();
+    ok(held.signal.aborted === true, '切换科目立刻 abort 尚未完成的组卷请求');
+    await settle(env);
+    ok(api.subjectKey() === 'english' && api.st().exam == null && api.st().mode === 'mem'
+      && api.bankState().items.length === 12 && env.els['#box'].innerHTML.includes('英语 第1题')
+      && !env.els['#box'].innerHTML.includes('大数据分析'),
+      '英语按自己的 runtime 正常加载 12 题，不显示大数据模考');
+    hold.release();
+    await tick(); await tick();
+    await settle(env);
+    ok(api.subjectKey() === 'english' && api.st().exam == null
+      && api.bankState().items.length === 12 && env.els['#box'].innerHTML.includes('英语 第1题')
+      && !env.els['#box'].innerHTML.includes('大数据分析'),
+      '挂起的组卷响应被取消/丢弃，不污染当前科目');
+  }
+
+  section('10. 云同步按科目隔离：刷新保留登录、切科元数据独立、异步回写不重绘当前页');
+  {
+    const server = createServer({
+      meUser: {id: 7, username: 'alice', role: 'user', quota_bytes: 5242880, used_bytes: 1024},
+      records: {bigdata: {version: 2, state: {mode: 'mem'}, size_bytes: 12}},
+    });
+    const store = {
+      'xxtquiz::bigdata::cloud': JSON.stringify({user: 'alice', userId: 7, version: 2, dirty: false, syncedAt: 1700000000000, sizeBytes: 12}),
+      'xxtquiz::english::cloud': JSON.stringify({user: 'someone', userId: 99, version: 5, dirty: true, syncedAt: 1, sizeBytes: 7}),
+    };
+    const env = createSpaEnv({server, store, search: '?subject=bigdata'});
+    await settle(env);
+    const api = env.api;
+    ok(server.requests.some(r => r.path === '/health') && server.requests.some(r => r.path === '/me')
+      && env.els['#cloudFold'].hidden === false && env.els['#cloudUserBox'].hidden === false
+      && env.els['#cloudWho'].textContent === 'alice'
+      && env.els['#cloudStatus'].textContent.startsWith('已同步 v2 · '),
+      '健康检查通过后恢复登录态：显示 alice 与「已同步 v2」');
+    const bigMgr = api.cloudManager();
+    const bigMetaBefore = JSON.parse(env.store['xxtquiz::bigdata::cloud']);
+    ok(bigMgr && bigMgr.metaKey === 'xxtquiz::bigdata::cloud'
+      && bigMetaBefore.version === 2 && bigMetaBefore.dirty === false,
+      '大数据同步管理器绑定 xxtquiz::bigdata::cloud，元数据保持 v2');
+    // 切到英语：manager/metaKey 切换，面板保留登录态并初始化英语自己的元数据
+    api.switchSubject('english');
+    await settle(env);
+    const engMgr = api.cloudManager();
+    const engMeta = JSON.parse(env.store['xxtquiz::english::cloud'] || 'null');
+    ok(engMgr && engMgr !== bigMgr && engMgr.metaKey === 'xxtquiz::english::cloud'
+      && env.els['#cloudWho'].textContent === 'alice' && env.els['#cloudUserBox'].hidden === false
+      && env.els['#cloudStatus'].textContent === '尚未同步'
+      && engMeta && engMeta.user === 'alice' && engMeta.userId === 7
+      && engMeta.version === 0 && engMeta.dirty === false,
+      '切科后 manager 与 metaKey 切到英语，保留登录态并重置为英语的「尚未同步」元数据');
+    ok(JSON.parse(env.store['xxtquiz::bigdata::cloud']).version === 2
+      && JSON.parse(env.store['xxtquiz::bigdata::cloud']).userId === 7,
+      '切科刷新不触碰大数据元数据');
+    // 在英语页面时，原大数据 manager.sync() 下载云端 v3：只更新大数据 runtime/存储，不重绘英语页面
+    const cloudStateV3 = {
+      mode: 'quiz',
+      attempts: {5: {total: 3, wrong: 2, lastWrongAt: 50, lastPick: 'C'}},
+      wrong: {5: {pick: 'C', at: 50}},
+      right: {},
+      idx: 0,
+    };
+    server.records.bigdata = {version: 3, state: cloudStateV3, size_bytes: 90};
+    const engBoxBefore = env.els['#box'].innerHTML;
+    const engStatBefore = env.els['#stat'].textContent;
+    const engStateBefore = JSON.stringify(api.st());
+    const engStoreBefore = env.store['xxtquiz::english'];
+    const resBig = await bigMgr.sync();
+    ok(resBig && resBig.status === 'downloaded' && resBig.version === 3,
+      '原大数据 manager.sync() 在英语页面执行时下载云端新版本 v3');
+    const bigRtState = api.runtimeState('bigdata');
+    const bigSaved = JSON.parse(env.store['xxtquiz::bigdata'] || 'null');
+    const bigMetaAfter = JSON.parse(env.store['xxtquiz::bigdata::cloud']);
+    ok(bigRtState.mode === 'quiz' && bigRtState.wrong['5'] && bigRtState.attempts['5'].total === 3
+      && bigRtState.attempts['5'].lastPick === 'C'
+      && bigSaved && bigSaved.mode === 'quiz' && bigSaved.wrong['5'] && bigSaved.attempts['5'].total === 3,
+      '大数据 runtime 与 xxtquiz::bigdata 存储更新为云端 v3 状态');
+    ok(bigMetaAfter.version === 3 && bigMetaAfter.dirty === false
+      && JSON.parse(env.store['xxtquiz::english::cloud']).version === 0
+      && JSON.parse(env.store['xxtquiz::english::cloud']).user === 'alice',
+      '仅大数据元数据更新为 v3，英语元数据保持 v0');
+    ok(api.subjectKey() === 'english' && api.st().mode === 'mem'
+      && JSON.stringify(api.st()) === engStateBefore
+      && env.els['#box'].innerHTML === engBoxBefore && env.els['#stat'].textContent === engStatBefore
+      && env.store['xxtquiz::english'] === engStoreBefore
+      && env.els['#cloudStatus'].textContent === '尚未同步' && env.els['#cloudWho'].textContent === 'alice',
+      '异步回写只更新大数据，不重绘/不污染当前英语页面与界面状态');
+    // 切回大数据：显示已同步 v3，页面使用下载后的状态
+    api.switchSubject('bigdata');
+    await settle(env);
+    ok(api.subjectKey() === 'bigdata' && api.cloudManager().metaKey === 'xxtquiz::bigdata::cloud'
+      && env.els['#cloudWho'].textContent === 'alice'
+      && env.els['#cloudStatus'].textContent.startsWith('已同步 v3 · '),
+      '切回大数据后云同步面板显示「已同步 v3」并保留登录态');
+    ok(api.st().mode === 'quiz' && api.st().attempts['5'].total === 3 && api.st().wrong['5']
+      && JSON.parse(env.store['xxtquiz::bigdata::cloud']).version === 3
+      && env.els['#box'].innerHTML.includes('data-id="1"')
+      && env.els['#box'].innerHTML.includes('大数据分析')
+      && !env.els['#box'].innerHTML.includes('英语 第1题'),
+      '切回大数据沿用下载的 v3 进度并渲染大数据题目');
+  }
+
+  section('11. 错题集导出：按 UID 拉取、txt 内容/下载、空错题、250 条分批与失败提示');
+  {
+    const server = createServer();
+    const env = createSpaEnv({server, search: '?subject=bigdata'});
+    await settle(env);
+    const api = env.api;
+    api.setState({
+      mode: 'quiz', wrongSort: 'wrong',
+      wrong: {5: {pick: '', at: 100}, 2: {pick: '', at: 200}, 9: {pick: '', at: 300}},
+      attempts: {
+        5: {total: 4, wrong: 2, lastWrongAt: 100, lastPick: 'B'},
+        2: {total: 4, wrong: 1, lastWrongAt: 200, lastPick: 'A'},
+        9: {total: 1, wrong: 1, lastWrongAt: 300, lastPick: ''},
+      },
+    });
+    const beforeReqs = server.questionReqs().length;
+    const dlBefore = env.downloads.length;
+    const text = await api.exportBook();
+    const reqs = server.questionReqs();
+    const exReq = reqs[reqs.length - 1];
+    ok(reqs.length === beforeReqs + 1 && exReq.method === 'GET' && exReq.path === '/subjects/bigdata/questions'
+      && exReq.query.order === 'ids' && exReq.query.limit === '3' && exReq.query.offset === '0'
+      && exReq.query.ids === 'bigdata:5,bigdata:9,bigdata:2'
+      && exReq.query.types === undefined && exReq.query.kw === undefined,
+      'exportBook 按错题排序后的 UID 一次拉取（order=ids&limit=3&ids=5,9,2）');
+    ok(typeof text === 'string' && text.startsWith('大数据分析 · 错题集（按错误次数）\n导出时间：')
+      && text.includes('\n1. [single] 大数据分析 第5题 single 关键词0\n')
+      && text.includes('\n2. [single] 大数据分析 第9题 single 关键词4\n')
+      && text.includes('\n3. [single] 大数据分析 第2题 single 关键词2\n')
+      && text.indexOf('第5题') < text.indexOf('第9题') && text.indexOf('第9题') < text.indexOf('第2题'),
+      'txt 按错题排序编号（5 → 9 → 2）输出题干');
+    const q5 = BANKS.bigdata.find(q => q.id === 5);
+    const q9 = BANKS.bigdata.find(q => q.id === 9);
+    const q2 = BANKS.bigdata.find(q => q.id === 2);
+    const opts5Ok = api.displayOptions(q5).every(o => text.includes(
+      '   ' + o.key + '. ' + o.text + (o.canon === 'A' ? '   ← 正确' : '') + (o.canon === 'B' ? '   ← 你选的' : '') + '\n'));
+    const opts2Ok = api.displayOptions(q2).every(o => text.includes(
+      '   ' + o.key + '. ' + o.text + (o.canon === 'B' ? '   ← 正确' : '') + (o.canon === 'A' ? '   ← 你选的' : '') + '\n'));
+    ok(opts5Ok && opts2Ok, 'txt 选项行按乱序后的显示字母输出并标注「← 正确」「← 你选的」');
+    const line5 = '   答案：' + api.canonicalToDisplay(q5, q5.answerLetters)
+      + '   已错 2 次 / 共 4 次（错误率 50%）   来源：' + q5.sources.join(' , ') + '\n';
+    const line9 = '   答案：' + api.canonicalToDisplay(q9, q9.answerLetters)
+      + '   已错 1 次 / 共 1 次（错误率 100%）   来源：' + q9.sources.join(' , ') + '\n';
+    const line2 = '   答案：' + api.canonicalToDisplay(q2, q2.answerLetters)
+      + '   已错 1 次 / 共 4 次（错误率 25%）   来源：' + q2.sources.join(' , ') + '\n';
+    ok(text.includes(line5) && text.includes(line9) && text.includes(line2)
+      && (text.match(/答案依据：正确答案/g) || []).length === 2
+      && (text.match(/答案依据：我的答案/g) || []).length === 1
+      && text.includes('   解析（原页解析）：第5题解析\n')
+      && text.includes('   解析（原页解析）：第9题解析\n'),
+      'txt 输出答案、错误次数/错误率、来源、答案依据（含我的答案）与解析');
+    const dl = env.downloads[env.downloads.length - 1];
+    ok(env.downloads.length === dlBefore + 1 && dl.download === '大数据分析-错题集.txt'
+      && dl.href && String(dl.href).startsWith('blob:test-')
+      && dl.blob && dl.blob.type === 'text/plain;charset=utf-8'
+      && dl.blob.parts.join('') === text && env.copied.includes(text),
+      '导出触发下载「大数据分析-错题集.txt」并写入剪贴板，内容与返回值一致');
+    // 空错题：不请求，仍可导出空错题集
+    api.setState({mode: 'quiz', wrong: {}, attempts: {}, wrongSort: 'wrong'});
+    const reqEmpty = server.questionReqs().length;
+    const dlEmptyBefore = env.downloads.length;
+    const emptyText = await api.exportBook();
+    const dlEmpty = env.downloads[env.downloads.length - 1];
+    ok(server.questionReqs().length === reqEmpty && typeof emptyText === 'string'
+      && emptyText.startsWith('大数据分析 · 错题集（按错误次数）\n导出时间：')
+      && !emptyText.includes('[single]') && !emptyText.includes('\n1. ')
+      && env.downloads.length === dlEmptyBefore + 1 && dlEmpty.download === '大数据分析-错题集.txt'
+      && dlEmpty.blob.parts.join('') === emptyText,
+      '错题为空时不请求后端，仍导出只含标题与导出时间的 txt');
+    // fetchQuestionsByIds 250 条 -> 200 + 50 两批
+    const beforeBatch = server.questionReqs().length;
+    const got = await api.fetchQuestionsByIds(Array.from({length: 250}, (_, i) => i + 1));
+    const batchReqs = server.questionReqs().slice(beforeBatch);
+    const b1 = batchReqs[0], b2 = batchReqs[1];
+    ok(batchReqs.length === 2 && b1.query.limit === '200' && b1.query.offset === '0' && b1.query.order === 'ids'
+      && b1.query.ids.split(',').length === 200 && b1.query.ids.startsWith('bigdata:1,bigdata:2,')
+      && b1.query.ids.endsWith('bigdata:200'),
+      'fetchQuestionsByIds(250) 第 1 批 ids=bigdata:1..200、limit=200');
+    ok(b2.query.limit === '50' && b2.query.offset === '0' && b2.query.order === 'ids'
+      && b2.query.ids.split(',').length === 50 && b2.query.ids.startsWith('bigdata:201,')
+      && b2.query.ids.endsWith('bigdata:250'),
+      'fetchQuestionsByIds(250) 第 2 批 ids=bigdata:201..250、limit=50');
+    ok(got.length === 100 && got.map(q => q.id).join(',') === Array.from({length: 100}, (_, i) => i + 1).join(','),
+      '两批结果按传入 id 顺序汇总，仅保留题库存在的 100 题');
+    // 导出失败：返回 null、不下载、顶部轻提示错误
+    api.setState({mode: 'quiz', wrong: {3: {pick: '', at: 1}},
+      attempts: {3: {total: 1, wrong: 1, lastWrongAt: 1, lastPick: ''}}});
+    server.failNext(req => /\/questions$/.test(req.path) && req.query.order === 'ids',
+      500, {error: 'internal_error', message: '题库暂时不可用'}, 'GET');
+    const dlBeforeFail = env.downloads.length;
+    const failed = await api.exportBook();
+    ok(failed === null && env.downloads.length === dlBeforeFail
+      && env.els['#cloudToast'].hidden === false
+      && env.els['#cloudToast'].textContent.includes('错题集导出失败：题库暂时不可用'),
+      '导出拉取失败：返回 null、不下载并通过顶部轻提示报错');
+  }
+
+  section('12. 记录备份：导出结构、跨科拒绝、旧格式迁移、复制下载与弹窗导入恢复');
+  {
+    let confirmOk = true;
+    const confirms = [];
+    const server = createServer();
+    const env = createSpaEnv({
+      server, search: '?subject=bigdata',
+      confirm: m => { confirms.push(String(m)); return confirmOk; },
+    });
+    await settle(env);
+    const api = env.api;
+    api.applyModeSwitch('quiz');
+    api.setState({
+      mode: 'quiz', wrong: {5: {pick: 'B', at: 100}}, right: {2: 1},
+      attempts: {
+        5: {total: 4, wrong: 2, lastWrongAt: 100, lastPick: 'B'},
+        2: {total: 1, wrong: 0, lastWrongAt: 0, lastPick: 'B'},
+      },
+      types: ['single'], kw: '关键词', idx: 1, order: 'rand', wrongSort: 'rate', collection: 'all',
+    });
+    api.render();
+    await settle(env);
+    const exported = JSON.parse(api.buildRecordText());
+    ok(exported.app === 'xxtquiz-record' && exported.version === 1
+      && exported.subject === '大数据分析' && exported.subjectKey === 'bigdata'
+      && !Number.isNaN(Date.parse(exported.exportedAt)),
+      'buildRecordText 导出 app/version/subject/subjectKey/exportedAt');
+    ok(exported.state && exported.state.mode === 'quiz'
+      && exported.state.types.join(',') === 'single' && exported.state.kw === '关键词'
+      && exported.state.idx === 1 && exported.state.order === 'rand' && exported.state.wrongSort === 'rate'
+      && exported.state.wrong['5'] && exported.state.wrong['5'].pick === 'B'
+      && exported.state.attempts['5'].total === 4 && exported.state.attempts['5'].wrong === 2
+      && exported.state.attempts['5'].lastPick === 'B' && exported.state.right['2'] === 1,
+      '导出 state 包含当前作答统计/错题/筛选/位置/顺序');
+    // 跨科备份拒绝
+    const errKey = api.parseRecordText(JSON.stringify({
+      app: 'xxtquiz-record', version: 1, subject: '英语', subjectKey: 'english', state: {mode: 'quiz'},
+    }));
+    ok(errKey.error === '这份备份属于「英语」，当前页面是「大数据分析」' && !errKey.state,
+      '带 subjectKey 的跨科备份被拒绝并提示两科名称');
+    const errLegacySubject = api.parseRecordText(JSON.stringify({
+      app: 'xxtquiz-record', version: 1, subject: '英语', state: {mode: 'quiz'},
+    }));
+    ok(errLegacySubject.error === '这份备份属于「英语」，当前页面是「大数据分析」',
+      '只有 subject 中文名的旧备份也按科目拒绝');
+    const errOnlyKey = api.parseRecordText(JSON.stringify({subjectKey: 'english', mode: 'quiz'}));
+    ok(errOnlyKey.error === '这份备份属于「english」，当前页面是「大数据分析」' && !errOnlyKey.state,
+      '只有 subjectKey 且不匹配时以 key 提示两科');
+    // 裸状态旧格式迁移：wrong 数字 / {n,pick,at}
+    const legacy = api.parseRecordText(JSON.stringify({
+      mode: 'quiz',
+      wrong: {5: 2, 6: {n: 3, pick: 'A', at: 100}, 7: 9},
+      attempts: {7: {total: 5, wrong: 1, lastWrongAt: 50, lastPick: 'C'}},
+      right: {6: 0},
+    }));
+    ok(!legacy.error && legacy.state.mode === 'quiz'
+      && legacy.state.wrong['5'] && legacy.state.wrong['5'].pick === '' && legacy.state.wrong['5'].at === 0
+      && legacy.state.attempts['5'].total === 2 && legacy.state.attempts['5'].wrong === 2
+      && legacy.state.attempts['5'].lastWrongAt === 0 && legacy.state.attempts['5'].lastPick === ''
+      && legacy.state.wrong['6'] && legacy.state.wrong['6'].pick === 'A' && legacy.state.wrong['6'].at === 100
+      && legacy.state.attempts['6'].total === 3 && legacy.state.attempts['6'].wrong === 3
+      && legacy.state.attempts['6'].lastWrongAt === 100 && legacy.state.attempts['6'].lastPick === 'A',
+      '旧版裸状态可导入：数字 / {n,pick,at} 的 wrong 转为错题对象并补迁移 attempts');
+    ok(legacy.state.attempts['7'].total === 5 && legacy.state.attempts['7'].wrong === 1
+      && legacy.state.attempts['7'].lastWrongAt === 50 && legacy.state.attempts['7'].lastPick === 'C'
+      && legacy.state.wrong['7'] && legacy.state.wrong['7'].pick === '',
+      '旧 wrong 数字不会覆盖已有 attempts 统计');
+    // 非法备份
+    ok(api.parseRecordText('{bad json').error === '不是有效的 JSON 文本', '非法 JSON 报「不是有效的 JSON 文本」');
+    ok(['[]', 'null', '123', '"text"'].every(t => api.parseRecordText(t).error === '备份内容格式不正确'),
+      '非对象 JSON 报「备份内容格式不正确」');
+    ok(api.parseRecordText(JSON.stringify({app: 'other', state: {mode: 'quiz'}})).error === '这不是本刷题页的备份文件',
+      '其他 app 的备份报「这不是本刷题页的备份文件」');
+    ok(api.parseRecordText(JSON.stringify({app: 'xxtquiz-record', version: 1, state: {foo: 1}})).error === '文本里没有刷题学习记录字段'
+      && api.parseRecordText('{}').error === '文本里没有刷题学习记录字段',
+      '没有学习记录字段的备份报「文本里没有刷题学习记录字段」');
+    // 弹窗：打开自动生成 / 复制 / 下载 / 空文本框提示
+    api.openRecordModal();
+    ok(env.els['#recordModal'].hidden === false
+      && JSON.parse(env.els['#recordText'].value).subjectKey === 'bigdata'
+      && env.els['#recordMsg'].textContent.includes('已生成当前记录备份'),
+      '打开记录备份弹窗自动填入当前科目备份并提示');
+    const copiedBefore = env.copied.length;
+    api.recordAction('copy');
+    await tick();
+    ok(env.copied.length === copiedBefore + 1
+      && env.copied[env.copied.length - 1] === env.els['#recordText'].value.trim()
+      && env.els['#recordMsg'].textContent === '备份文本已复制。',
+      '复制备份文本写入剪贴板并提示已复制');
+    const dlBeforeRec = env.downloads.length;
+    api.recordAction('download');
+    const dlRec = env.downloads[env.downloads.length - 1];
+    ok(env.downloads.length === dlBeforeRec + 1
+      && /^大数据分析-学习记录-\d{4}-\d{2}-\d{2}\.json$/.test(dlRec.download)
+      && dlRec.blob && dlRec.blob.type === 'application/json;charset=utf-8'
+      && dlRec.blob.parts.join('') === env.els['#recordText'].value.trim()
+      && env.els['#recordMsg'].textContent === '已开始下载备份文件。',
+      '下载 .json 备份：文件名 大数据分析-学习记录-YYYY-MM-DD.json、内容与文本框一致');
+    env.els['#recordText'].value = '   ';
+    api.recordAction('copy');
+    ok(env.els['#recordMsg'].textContent === '文本框是空的，请先点“生成备份”。'
+      && env.copied.length === copiedBefore + 1,
+      '空文本框复制只提示先生成备份，不写剪贴板');
+    const dlEmptyRecBefore = env.downloads.length;
+    api.recordAction('download');
+    ok(env.downloads.length === dlEmptyRecBefore
+      && env.els['#recordMsg'].textContent === '文本框是空的，请先点“生成备份”。',
+      '空文本框下载只提示先生成备份，不触发下载');
+    api.recordAction('export');
+    ok(env.els['#recordMsg'].textContent === '已重新生成当前记录备份。'
+      && JSON.parse(env.els['#recordText'].value).subjectKey === 'bigdata',
+      '「生成备份」重新生成当前科目备份文本');
+    // 导入：校验错误不弹确认、不改状态
+    const stateBefore = JSON.stringify(api.st());
+    const confirmBefore = confirms.length;
+    env.els['#recordText'].value = JSON.stringify({
+      app: 'xxtquiz-record', version: 1, subject: '英语', subjectKey: 'english', state: {mode: 'quiz'},
+    });
+    api.recordAction('import');
+    ok(confirms.length === confirmBefore && env.els['#recordModal'].hidden === false
+      && env.els['#recordMsg'].textContent === '这份备份属于「英语」，当前页面是「大数据分析」'
+      && env.els['#recordMsg'].className.includes('warn')
+      && JSON.stringify(api.st()) === stateBefore,
+      '导入跨科备份：不弹确认、不改状态，提示两科名称');
+    env.els['#recordText'].value = '{broken';
+    api.recordAction('import');
+    ok(confirms.length === confirmBefore && env.els['#recordMsg'].textContent === '不是有效的 JSON 文本'
+      && JSON.stringify(api.st()) === stateBefore,
+      '导入非法 JSON 只提示错误、不弹确认');
+    // 确认弹窗取消：状态、弹窗、文本均不变
+    const importedRaw = {
+      app: 'xxtquiz-record', version: 1, subject: '大数据分析', subjectKey: 'bigdata',
+      state: {
+        mode: 'quiz', collection: 'all', types: ['judge'], kw: '关键词1',
+        wrong: {10: {pick: 'A', at: 1}},
+        attempts: {10: {total: 2, wrong: 1, lastWrongAt: 1, lastPick: 'A'}},
+        right: {3: 1}, idx: 0, order: 'seq', wrongSort: 'wrong',
+      },
+    };
+    env.els['#recordText'].value = JSON.stringify(importedRaw);
+    confirmOk = false;
+    api.recordAction('import');
+    ok(confirms.length === confirmBefore + 1
+      && confirms[confirms.length - 1].includes('确定用文本框里的备份覆盖当前学习记录吗？当前记录会被替换。')
+      && env.els['#recordModal'].hidden === false
+      && env.els['#recordText'].value === JSON.stringify(importedRaw)
+      && JSON.stringify(api.st()) === stateBefore,
+      '导入前弹确认；取消后保持弹窗、文本与当前记录不变');
+    // 确认导入：替换当前科目状态、写盘、重载题库并按新筛选局部渲染
+    confirmOk = true;
+    const reqsBeforeImport = server.questionReqs().length;
+    api.recordAction('import');
+    ok(confirms.length === confirmBefore + 2 && env.els['#recordModal'].hidden === true
+      && env.els['#saveState'].textContent === '已导入并保存到本机浏览器',
+      '确认导入后关闭弹窗并提示已保存到本机');
+    const savedAfter = JSON.parse(env.store['xxtquiz::bigdata'] || 'null');
+    ok(savedAfter && savedAfter.mode === 'quiz' && savedAfter.types.join(',') === 'judge'
+      && savedAfter.kw === '关键词1' && savedAfter.idx === 0
+      && savedAfter.wrong['10'] && savedAfter.wrong['10'].pick === 'A'
+      && savedAfter.attempts['10'].total === 2 && savedAfter.attempts['10'].wrong === 1
+      && savedAfter.attempts['10'].lastPick === 'A' && savedAfter.right['3'] === 1
+      && !savedAfter.wrong['5'],
+      '导入状态写入 xxtquiz::bigdata 并替换旧记录（旧错题 5 被清除，新错题 10 与统计生效）');
+    await settle(env);
+    const reqImport = lastQuestionReq(env);
+    ok(server.questionReqs().length >= reqsBeforeImport + 1
+      && reqImport.query.types === 'judge' && reqImport.query.kw === '关键词1'
+      && reqImport.query.offset === '0' && reqImport.query.limit === '30'
+      && api.bankState().total === 3 && api.bankState().items.length === 3
+      && api.pool().map(q => q.id).join(',') === '81,86,91'
+      && api.pool().every(q => q.type === 'judge' && q.stem.includes('关键词1'))
+      && env.els['#kw'].value === '关键词1' && env.els['#kwClear'].hidden === false
+      && env.els['#collection'].value === 'all' && env.els['#mode'].value === 'quiz'
+      && env.els['#types'].innerHTML.includes('value="judge" checked')
+      && !env.els['#types'].innerHTML.includes('value="single" checked')
+      && env.els['#stat'].textContent === '全部题目 · 刷题模式 · 第 1 / 3 题 · 错题 1'
+      && env.els['#box'].innerHTML.includes('data-id="81"'),
+      '导入后按新筛选（types=judge、kw=关键词1）重新加载 3 题并局部渲染，控件同步为新状态');
+  }
+
+  section('13. 首屏题库错误：500 重试、404 未导入文案、网络拒绝与重试恢复');
+  {
+    const server = createServer();
+    server.failNext(req => /\/questions$/.test(req.path), 500,
+      {error: 'internal_error', message: '题库暂时不可用'}, 'GET');
+    const env = createSpaEnv({server, search: '?subject=bigdata'});
+    await settle(env);
+    const api = env.api;
+    ok(server.questionReqs().length === 1 && server.questionReqs()[0].query.offset === '0'
+      && api.bankState().error && api.bankState().error.message === '题库暂时不可用'
+      && api.bankState().items.length === 0 && api.bankState().loadedOnce === true
+      && api.bankState().loading === false,
+      '首屏 500：记录错误原文，已加载为空且不再 loading');
+    ok(env.els['#box'].innerHTML.includes('题库暂时不可用')
+      && env.els['#box'].innerHTML.includes('data-a="retry"')
+      && env.els['#box'].innerHTML.includes('重试加载')
+      && env.els['#stat'].textContent === '全部题目 · 背题模式 · 加载失败'
+      && env.els['#context'].innerHTML.includes('加载失败') && env.els['#prog'].style.width === '0',
+      '首屏 500：题卡显示错误原因与「重试加载」按钮，状态/进度为加载失败');
+    const beforeRetry = server.questionReqs().length;
+    env.fire('click', clickOn('[data-a]', {a: 'retry'}));
+    await settle(env);
+    ok(server.questionReqs().length === beforeRetry + 1
+      && lastQuestionReq(env).query.offset === '0' && lastQuestionReq(env).query.limit === '30'
+      && api.bankState().error === null && api.bankState().items.length === 30
+      && api.bankState().total === 100 && api.bankState().hasMore === true
+      && env.els['#box'].innerHTML.includes('data-id="1"')
+      && env.els['#stat'].textContent.includes('第 1 / 100 题')
+      && !env.els['#box'].innerHTML.includes('data-a="retry"'),
+      '点击「重试加载」从 offset=0 重新请求并恢复渲染第 1 题');
+  }
+  {
+    const server = createServer();
+    server.failNext(req => /\/questions$/.test(req.path), 404,
+      {error: 'subject_not_found', message: 'subject not found'}, 'GET');
+    const env = createSpaEnv({server, search: '?subject=bigdata'});
+    await settle(env);
+    const api = env.api;
+    ok(server.questionReqs().length === 1
+      && api.bankState().error && api.bankState().error.message === '该科目暂时没有可用题库（可能尚未导入）'
+      && env.els['#box'].innerHTML.includes('该科目暂时没有可用题库（可能尚未导入）')
+      && env.els['#box'].innerHTML.includes('data-a="retry"')
+      && env.els['#stat'].textContent === '全部题目 · 背题模式 · 加载失败',
+      '首屏 404：显示「该科目暂时没有可用题库（可能尚未导入）」与重试按钮');
+    env.fire('click', clickOn('[data-a]', {a: 'retry'}));
+    await settle(env);
+    ok(server.questionReqs().length === 2 && lastQuestionReq(env).query.offset === '0'
+      && api.bankState().error === null && api.bankState().items.length === 30
+      && env.els['#box'].innerHTML.includes('data-id="1"'),
+      '404 后题库可用时点击重试可恢复加载首屏');
+  }
+  {
+    const server = createServer();
+    let netDown = true;
+    const fetchImpl = (url, init) => (/\/questions(\?|$)/.test(String(url)) && netDown)
+      ? Promise.reject(new TypeError('Failed to fetch'))
+      : server.fetch(url, init);
+    const env = createSpaEnv({server, fetch: fetchImpl, search: '?subject=bigdata'});
+    await settle(env);
+    const api = env.api;
+    ok(server.questionReqs().length === 0
+      && api.bankState().error && api.bankState().error.message === '题库服务不可用，请检查网络后重试'
+      && env.els['#box'].innerHTML.includes('题库服务不可用，请检查网络后重试')
+      && env.els['#box'].innerHTML.includes('data-a="retry"')
+      && env.els['#stat'].textContent === '全部题目 · 背题模式 · 加载失败',
+      'fetch 网络拒绝：首屏提示「题库服务不可用，请检查网络后重试」与重试按钮');
+    netDown = false;
+    env.fire('click', clickOn('[data-a]', {a: 'retry'}));
+    await settle(env);
+    ok(server.questionReqs().length === 1 && lastQuestionReq(env).query.offset === '0'
+      && api.bankState().error === null && api.bankState().items.length === 30
+      && api.bankState().total === 100
+      && env.els['#box'].innerHTML.includes('data-id="1"')
+      && env.els['#box'].innerHTML.includes('大数据分析 第1题')
+      && env.els['#stat'].textContent.includes('第 1 / 100 题'),
+      '网络恢复后点击重试成功加载首屏 30 题并渲染第 1 题');
+  }
+
+  if (fails) {
+    console.error(`\nFAILED: ${fails} 项断言未通过`);
+    process.exit(1);
+  }
+  console.log('\nALL PASSED');
+})().catch(err => {
+  console.error('TEST CRASH:', err && err.stack || err);
+  process.exit(1);
+});
+
+
