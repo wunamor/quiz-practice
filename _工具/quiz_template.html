@@ -563,7 +563,7 @@ const UI_MODULE_DEFS = [
   {group: '题卡', key: 'verdict', label: '判题反馈'},
   {group: '题卡', key: 'explain', label: '解析'},
   {group: '题卡', key: 'source', label: '来源行'},
-  {group: '题卡', key: 'answerNote', label: '未标答案提示'},
+  {group: '题卡', key: 'answerNote', label: '答案来源提示'},
   {group: '题卡', key: 'actions', label: '底部操作按钮'},
 ];
 const DEFAULT_UI_MODULES = UI_MODULE_KEYS.reduce((o, k) => { o[k] = true; return o; }, {});
@@ -1223,12 +1223,28 @@ function render(){
   $('#box').innerHTML = card(cur, m);
 }
 
+// 按答案来源区分提示：只有“我的答案”是作业作答记录警告，其余来源给出对应说明。
+function answerNoteText(q){
+  if (q.answerSource === '我的答案') return '⚠ 该答案取自作业作答记录，若作业被判错请以课本为准';
+  if (q.answerSource === '人工校对') return 'ℹ 该答案由人工核对补充，原页没有教师标准答案';
+  if (q.answerSource === '原页无答案') return '原页未提供答案，请结合课本或课件核对';
+  return '';
+}
+
+function noAnswerText(q){
+  return q.answerSource === '原页无答案' ? '（原页未提供答案）' : '（未标注，以课本为准）';
+}
+
 // 答案区按需拼接成连续 HTML，不夹带模板换行/缩进：避免隐藏模块或容器空白把答案框撑空。
 function buildAnsBlock(q, visible){
   const parts = [`<div class="ans-answer"><b>答案：</b>${ansText(q)}</div>`];
-  if (q.explain) parts.push(`<div class="ans-explain" data-ui="explain"><span class="stat">解析：${esc(q.explain)}</span></div>`);
+  if (q.explain) {
+    const src = q.explainSource ? `（${esc(q.explainSource)}）` : '';
+    parts.push(`<div class="ans-explain" data-ui="explain"><span class="stat">解析${src}：${esc(q.explain)}</span></div>`);
+  }
   parts.push(`<div class="ans-source" data-ui="source"><span class="stat">来源：${esc((q.sources || []).join(' , '))}</span></div>`);
-  if (q.answerSource !== '正确答案') parts.push('<div class="ans-note" data-ui="answerNote"><span class="stat">⚠ 该答案取自作业作答记录，若作业被判错请以课本为准</span></div>');
+  const note = answerNoteText(q);
+  if (note) parts.push(`<div class="ans-note" data-ui="answerNote"><span class="stat">${esc(note)}</span></div>`);
   return `<div class="ans" style="display:${visible ? 'block' : 'none'}">${parts.join('')}</div>`;
 }
 
@@ -1245,7 +1261,10 @@ function card(q, m){
   if (q.count > 1) h += `<span class="tag hot">出现 ×${q.count}</span>`;
   if (ws.wrong > 0 || inWrong) h += `<span class="tag err">错 ${ws.wrong} / 共 ${ws.total}${ws.total ? ' · ' + rateText(ws) : ''}</span>`;
   if (inWrong) h += `<span class="tag ok">在错题集中</span>`;
-  if (q.answerSource && q.answerSource !== '正确答案') h += `<span class="tag hot">答案依据:${esc(q.answerSource)}</span>`;
+  if (q.answerSource && q.answerSource !== '正确答案') {
+    const hot = q.answerSource === '我的答案' || q.answerSource === '原页无答案' ? ' hot' : '';
+    h += `<span class="tag${hot}">答案依据:${esc(q.answerSource)}</span>`;
+  }
   h += `</div><div class="stem">${esc(q.stem)}</div>`;
   if (q.options && q.options.length) {
     displayOptions(q).forEach(o => {
@@ -1263,7 +1282,8 @@ function card(q, m){
   if (v && v.id === q.id && !mem) {
     const pickedText = q.type === 'judge' ? (v.picked || '') : canonicalToDisplay(q, v.picked);
     const ansDisp = q.type === 'judge' ? (v.ans || '—') : (canonicalToDisplay(q, q.answerLetters) || v.ans || '—');
-    h += `<div class="verdict ${v.ok ? 'ok' : (v.ok === null ? '' : 'no')}" data-ui="verdict">${v.ok === true ? '✔ 正确，自动进入下一题' : v.ok === false ? '✘ 答错了 —— 已加入错题集，看完解析再下一题' : '⚠ 这道题老师没标注答案，按作业答案对照'}`
+    const nullTip = q.answerSource === '原页无答案' ? '原页未提供答案，请结合课本核对' : '这道题老师没标注答案，按作业答案对照';
+    h += `<div class="verdict ${v.ok ? 'ok' : (v.ok === null ? '' : 'no')}" data-ui="verdict">${v.ok === true ? '✔ 正确，自动进入下一题' : v.ok === false ? '✘ 答错了 —— 已加入错题集，看完解析再下一题' : '⚠ ' + nullTip}`
       + `<span>你选：${esc(pickedText || '（未选）')}　正确：${esc(ansDisp)}</span></div>`;
   }
   h += buildAnsBlock(q, showAns || done);
@@ -1291,12 +1311,12 @@ function card(q, m){
 
 function inAns(q, k){ return (q.answerLetters || '').includes(k); }
 function ansText(q){
-  if (q.type === 'judge') { const m = {A:'正确 √', B:'错误 ×'}[q.answerLetters]; return m || esc(q.answer || '（未标注）'); }
+  if (q.type === 'judge') { const m = {A:'正确 √', B:'错误 ×'}[q.answerLetters]; return m || esc(q.answer || noAnswerText(q)); }
   if (q.answerLetters) {
     const disp = canonicalToDisplay(q, q.answerLetters) || q.answerLetters;
     return disp + '　' + displayOptions(q).filter(o => q.answerLetters.includes(o.canon)).map(o => o.text).join(' / ');
   }
-  return esc(q.answer || '（未标注，以课本为准）');
+  return esc(q.answer || noAnswerText(q));
 }
 
 // 记录一次真实作答（刷题判题 / 模考交卷 / 键盘 C、X），同时维护错题集合。
@@ -1340,7 +1360,7 @@ function chooseKey(q, displayKey){
 function judge(p){
   const q = pool()[st.idx]; if (!q) return;
   if (!q.answerLetters && !q.answer) {
-    window.__v = {id: q.id, ok: null, picked: p.join(''), ans: '（老师未标注）'};
+    window.__v = {id: q.id, ok: null, picked: p.join(''), ans: noAnswerText(q)};
     st.revealed[q.id] = 1;
     save(); render(); return;
   }
@@ -1445,7 +1465,11 @@ function exportBook(){
       ? ({A: '正确 √', B: '错误 ×'}[q.answerLetters] || q.answer || '—')
       : (canonicalToDisplay(q, q.answerLetters) || q.answer || '—');
     t += `   答案：${ansDisp}   已错 ${ws.wrong} 次 / 共 ${ws.total} 次（错误率 ${rateText(ws)}）   来源：${(q.sources || []).join(' , ')}\n`;
-    if (q.explain) t += `   解析：${q.explain}\n`;
+    t += `   答案依据：${q.answerSource || '未标注'}\n`;
+    if (q.explain) {
+      const es = q.explainSource ? `（${q.explainSource}）` : '';
+      t += `   解析${es}：${q.explain}\n`;
+    }
     t += '\n';
   });
   const a = document.createElement('a');

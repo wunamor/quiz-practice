@@ -75,6 +75,60 @@ ok(q['stem'].startswith('<p>'), 'plain_question 返回副本，不修改传入�
 ok(bq.norm_stem('<p>重复题干</p>') == bq.norm_stem('重复题干') == '重复题干',
    'norm_stem 对 HTML 题干与纯文本题干得到同一 key')
 
+# 8. 代码答案保留行首缩进与换行，只清行尾空白。
+eq(bq.plain_text('    x = 1  \nif x:\n    print(x)'), '    x = 1\nif x:\n    print(x)',
+   'plain_text 保留代码行首缩进并换行')
+
+# 9. 结构化 HTML 解析：题干/解析保留换行，选项、学生答案与官方答案分字段读取。
+structured_html = '''
+<div class="questionLi singleQuesId" id="question123" data="123" typeName="单选题">
+  <h3 class="mark_name"><span class="colorShallow">(单选题)</span>
+    <span class="qtContent"><p>阅读代码：</p><pre>for i in range(2):
+    print(i)</pre><p>输出？</p></span>
+  </h3>
+  <ul class="mark_letter"><li>A. 0 1</li><li>B. 1 2</li><li>C. 0 1 2</li><li>D. 0</li></ul>
+  <div class="mark_answer"><span class="stuAnswerContent">A</span>
+    <span class="rightAnswerContent">A</span>
+    <div class="qtAnalysis"><p>range(2) 生成 0、1。</p></div>
+  </div>
+</div>'''
+items = bq.parse_page_html(structured_html, '自测页')
+eq(len(items), 1, '结构化 HTML 提取到一个 .questionLi')
+if items:
+    it = items[0]
+    eq(it['raw_id'], '123', '读取 questionLi 的 data 题号 ID')
+    eq(it['raw_type'], '单选题', '读取 typeName 题型')
+    eq(it['stem'], '阅读代码：\nfor i in range(2):\n    print(i)\n输出？', '题干保留代码换行与缩进')
+    eq(it['options'], [('A', '0 1'), ('B', '1 2'), ('C', '0 1 2'), ('D', '0')], '读取选项列表')
+    eq((it['my_answer'], it['correct_answer'], it['explain']), ('A', 'A', 'range(2) 生成 0、1。'),
+       '学生答案、正确答案、解析各自独立且不串行')
+
+# 10. 结构化字段组装：答案来源优先级、人工覆盖、解析来源与填空题编号清理。
+base = {'raw_id': '1', 'number': 1, 'raw_type': '判断题', 'stem': '判断题干',
+        'options': [('A', '对'), ('B', '错')], 'my_answer': '对', 'correct_answer': '',
+        'explain': '', 'score': '', 'marking': '', 'source': '自测页'}
+mine = bq.build_structured_question(base)
+eq((mine['answerLetters'], mine['answer'], mine['answerSource']), ('A', '对', '我的答案'),
+   '只有学生作答时标记为“我的答案”')
+ok(mine['explain'].startswith('正确答案：对') and mine['explainSource'] == '人工补充',
+   '客观题缺解析时自动补简洁说明并标“人工补充”')
+official = bq.build_structured_question(dict(base, correct_answer='错'))
+eq((official['answerLetters'], official['answer'], official['answerSource']), ('B', '错', '正确答案'),
+   '官方正确答案优先于学生作答')
+fixed = bq.build_structured_question(base, {'answer': '错', 'answerSource': '人工校对',
+                                           'explain': '人工解析', 'explainSource': '人工补充'})
+eq((fixed['answerLetters'], fixed['answer'], fixed['answerSource'], fixed['explain'], fixed['explainSource']),
+   ('B', '错', '人工校对', '人工解析', '人工补充'), '人工覆盖答案、解析及其来源')
+empty = bq.build_structured_question(dict(base, my_answer=''))
+eq((empty['answer'], empty['answerSource'], empty['explain']), ('', '原页无答案', ''),
+   '原页无答案时保持空答案并标记来源')
+blank = bq.build_structured_question(dict(base, raw_type='填空题', options=[], my_answer='',
+                                          correct_answer='(1) sort_index()'))
+eq(blank['answer'], 'sort_index()', '单个填空去掉 (1) 编号前缀')
+multi_blank = bq.build_structured_question(dict(base, raw_type='填空题', options=[], my_answer='',
+                                               correct_answer='(1) a\n(2) b'))
+eq(multi_blank['answer'], '(1) a\n(2) b', '多个填空保留编号与换行')
+
 if fails:
     print(f'\n{fails} 项失败')
     sys.exit(1)

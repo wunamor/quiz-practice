@@ -770,11 +770,12 @@ const wrongDisp = (q) => api.displayOptions(q).map((o) => o.key).find((k) => !co
   ok(mobileRecordSyncCalls === 0 && envMobile.els['#recordModal'].hidden === false,
     '手机端点记录按钮保持打开备份弹窗，不走桌面直接同步');
 
-  console.log('\n[20] 背题模式答案区：模板不夹带空白空行');
+  console.log('\n[20] 背题模式答案区：模板不夹带空白空行，按答案来源展示提示');
   const ansProbe = {
     id: 999001, type: 'single', stem: '测试题干',
     options: [{key: 'A', text: '甲'}, {key: 'B', text: '乙'}],
-    answerLetters: 'A', answerSource: '正确答案', count: 1, sources: ['自测'], explain: '测试解析',
+    answerLetters: 'A', answerSource: '正确答案', count: 1, sources: ['自测'],
+    explain: '测试解析', explainSource: '原页解析',
   };
   const ansCard = api.card(ansProbe, 'mem');
   const ansStart = ansCard.indexOf('<div class="ans"');
@@ -785,6 +786,22 @@ const wrongDisp = (q) => api.displayOptions(q).map((o) => o.key).find((k) => !co
   ok(ansHtml.endsWith('</div></div>') && /<\/div><div class="ans-explain"/.test(ansHtml)
     && /<\/div><div class="ans-source"/.test(ansHtml) && !/[\r\n]/.test(ansHtml),
     '答案/解析/来源块连续拼接，答案区不含换行空行');
+  ok(ansHtml.includes('解析（原页解析）：测试解析') && !ansHtml.includes('data-ui="answerNote"')
+    && !ansCard.includes('答案依据:'), '正确答案展示原页解析且不显示警告或答案依据标签');
+
+  const mineProbe = api.card(Object.assign({}, ansProbe, {id: 999002, answerSource: '我的答案', explainSource: '人工补充'}), 'mem');
+  ok(mineProbe.includes('⚠ 该答案取自作业作答记录') && mineProbe.includes('答案依据:我的答案')
+    && mineProbe.includes('解析（人工补充）：测试解析'), '我的答案显示作答记录警告、依据标签与解析来源');
+
+  const fixedProbe = api.card(Object.assign({}, ansProbe, {id: 999003, answerSource: '人工校对', explainSource: '人工补充'}), 'mem');
+  ok(fixedProbe.includes('人工核对补充') && !fixedProbe.includes('作业作答记录')
+    && fixedProbe.includes('答案依据:人工校对'), '人工校对显示核对说明，不误用我的答案警告');
+
+  const emptyProbe = api.card(Object.assign({}, ansProbe, {
+    id: 999004, answerLetters: '', answer: '', answerSource: '原页无答案', explain: '', explainSource: '',
+  }), 'mem');
+  ok(emptyProbe.includes('原页未提供答案') && emptyProbe.includes('答案依据:原页无答案')
+    && !emptyProbe.includes('（未标注，以课本为准）'), '原页无答案使用明确空答案文案');
 
   console.log(fails ? `\n${fails} 项失败` : '\n全部通过');
   process.exit(fails ? 1 : 0);

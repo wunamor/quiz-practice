@@ -12,7 +12,7 @@
 其余 7 门课只有 `00-复习计划.md` 占位，等用户提供《期末考试要求.docx》后照抄流程。
 
 - 考试结构（大数据分析）：60 单选×1 + 5 多选×2 + 10 判断×1 + 5 阅读程序×4 = 100 分。
-- 已提取：**342 道题**（单选 190 / 判断 65 / 简答 33 / 填空 29 / 多选 25，其中 38 道客观题老师未标答案、186 道带解析）+ **43 个章节任务点视频**（10小时14分）。
+- 已提取并按考纲清理：**337 道题**（单选 190 / 判断 65 / 简答 28 / 填空 29 / 多选 25；答案来源：正确答案 190、我的答案 111、人工校对 35、原页无答案 1；解析来源：原页解析 190、人工补充 113、无解析 34）+ **43 个章节任务点视频**（10小时14分）。
 
 ---
 
@@ -30,13 +30,14 @@
 │   ├── _inject_cards.js         浏览器 Console 用：抓章节任务点里的视频清单
 │   ├── fetch_xxt.py             备用：带 Cookie 的命令行抓取器（没在真账号上验证过）
 │   ├── build_quiz.py            ★核心：JSON → 题库 md + 刷题.html（模板在 quiz_template.html）
+│   ├── quiz_html_parser.py      结构化解学习通原始 HTML 的 .questionLi（题干/选项/答案/解析）
 │   ├── quiz_template.html       单文件刷题页模板（含 /*@@INCLUDE:xxx.js@@*/ 前端模块占位符）
 │   ├── 前端\                    题库 / 存储核心 / 本地存储 / 云端适配 / 混合同步 / 云面板 6 个模块
 │   ├── build_videos.py          JSON → 05-视频清单.md
 │   ├── 生成科目计划.py          批量生成各科目 00-复习计划.md
 │   ├── 发布.ps1                 重建静态页 `_部署\index.html` 并同步白名单文件到 `_部署仓库\`
 │   └── 自测\                    回归用；里面的 md/html/json 都是 `--dir 自测` 的输出，可随便删
-│       ├── 数据\样本.json       12 道题的假导出数据，锁住解析规则
+│       ├── 数据\样本.json       12 道原始题的假导出数据（去重后 11 题），锁住解析规则
 │       ├── _ui_test.js          假 DOM 跑 刷题.html 的交互逻辑
 │       └── _cloud_test.js       前端存储模块单元测试（不启动浏览器）
 ├── 云端存储\                    ★云同步后端（VPS Node.js + OpenResty + MySQL，用法见 云端存储\说明.md）
@@ -54,7 +55,8 @@
 │   │   │   ├── 大数据分析-章节.json      章节目录页文本
 │   │   │   ├── 大数据分析-章节视频.json  43 个视频的结构化清单
 │   │   │   ├── _章节html.html/_章节小节.json/_章节文本.txt  可重解析的中间件
-│   │   │   └── questions.json ◇         题目中间态（含 sources/explain，md 没打印的部分在这）
+│   │   │   ├── _人工校对.json           人工剔除 13 题、35 题客观题校对与旧 ID 别名
+│   │   │   └── questions.json ◇         题目中间态（含 sources/rawId/explain/explainSource）
 │   │   ├── 00-考试要求与复习指南.md  ★ 先看这个：考纲拆解 + 三轮复习法 + 视频优先级
 │   │   ├── 01-阅读程序题-模板与练法.md ★ 20 分大题的答题模板 + 6 个逐行注释样例
 │   │   ├── 01-单选题题库.md  ◇   ├── 02-多选题题库.md  ◇
@@ -102,7 +104,7 @@ cd ..\云端存储; node 自测\api_test.js          # 云端后端接口回归�
   提取学习通作业.js  → __XXT.auto({deep:true})  → 下载 xxt-大数据分析-<时间戳>.json
   _inject_cards.js   → 自动遍历 knowledge/cards → 复制变量 __CARDSJSON 到剪贴板
                                    ↓ 放进 题目\大数据分析\数据\
-  build_quiz.py   : 数据\*.json → parse_text() → 去重合并 → 01~/04~.md + 刷题.html + 数据\questions.json
+  build_quiz.py   : 数据\*.json → 原始 HTML 结构化解析（可见文本兜底） → 人工规则/去重合并 → 01~/04~.md + 刷题.html + 数据\questions.json
   build_videos.py : 大数据分析-章节视频.json + _章节小节.json + _章节文本.txt → 05-视频清单.md
 ```
 
@@ -124,10 +126,10 @@ cd ..\云端存储; node 自测\api_test.js          # 云端后端接口回归�
 2. **BOM**：PowerShell `Set-Content -Encoding UTF8` 写出的 JSON 带 BOM，Python 侧一律 `encoding='utf-8-sig'`。
 3. **题号锚点**：`RE_QSTART` 同时吃 `1.` 和 `(1)` 两种形式；**填空题的空号答案行 `(1) c=dict(zip(a,b))` 长得和题号一样**，靠「同行或次行没有题型标记 + 行首是括号」来排除（见 `parse_text` 里 `if not has_type and ...` 那段）。
 4. **选项竖排**：学习通有时把 `A` 和内容分成两行，`merge_vertical_options()` 负责拼回去。
-5. **答案优先级**：`正确答案 > 参考答案 > 标准答案 > 我的答案`，来源记在 `answerSource`；`答案解析` 单独抽到 **`explain`** 字段，**不能**当答案（早期版本把「解析：xxx」当答案，题库里出现过 `答案：解析：…`）。
+5. **答案来源与优先级**：结构化解析区分 `正确答案`（原页教师答案）、`我的答案`（作业作答记录）、`人工校对`（`数据\_人工校对.json` 覆盖）、`原页无答案`，写进 `answerSource`；`人工校对 > 正确答案 > 我的答案 > 原页无答案` 用于同题合并。`答案解析` 单独抽到 **`explain`** 并标 `explainSource`（`原页解析`/`人工补充`），**不能**当答案；原页无解析的客观题会补简洁说明。`我的答案` 才显示作业作答警告，四种来源在刷题页各有来源提示。
 6. **答案换行**：`正确答案：` 后面空、答案在下一行（填空题常见），靠 `blines[bi+1:bi+4]` 前瞻；遇到 `0分` / `（1）` / 噪声行就停。
 7. **判断题一定有 A/B 选项**（65/65），所以键盘能直接判分；填空题没有选项，只能 `S` 显示答案后自评。
-8. **改解析规则必须跑 `--dir 自测`**，样本锁的是 12 道题的期望结果。
+8. **改解析规则必须跑 `--dir 自测`**，样本锁的是去重后 11 题的期望结果（单选7/判断2/多选1/简答1）。
 
 ---
 
@@ -135,7 +137,7 @@ cd ..\云端存储; node 自测\api_test.js          # 云端后端接口回归�
 
 - 模板单独放在 `_工具\quiz_template.html`；前端模块源码在 `_工具\前端\`（`bank.js` / `storage-core.js` / `storage-local.js` / `storage-cloud.js` / `storage-hybrid.js` / `cloud-ui.js`），生成时按 `/*@@INCLUDE:xxx.js@@*/` 内联成单文件。占位符 `@@DATA@@` / `@@TITLE@@` / `@@KEY@@` 等用 `str.replace` 注入（**不能用 f-string/`%`**，CSS 里全是 `%`）。
 - 题库以 `const BANK = [...]` 内嵌（模板里解构 `window.QuizBank`），字段固定为：
-  `id,type,stem,options[{key,text}],answerLetters,answer,answerSource,count,sources,explain`（见 `write_html`）。
+  `id,type,stem,options[{key,text}],answerLetters,answer,answerSource,count,sources,explain,explainSource`（见 `write_html`）。
 - 进度全在 `localStorage['xxtquiz::' + 标题]`，结构：
   `{done:{id:1|0|'reveal'}, wrong:{id:{n,pick,at}}, right:{}, revealed:{}, tab, idx, picks, exam}`。
   **`st.wrong` 早期是数字**，`wnorm()` 兼容两种；新增字段记得在 `let st = JSON.parse(...)` 那行补默认值，否则老用户的存档会炸。
@@ -180,11 +182,9 @@ cd ..\云端存储; node 自测\api_test.js          # 云端后端接口回归�
 ## 八、待办 / 已知缺口
 
 - [ ] 其余 7 门课：等《期末考试要求.docx》放进各自目录，照 README 三步走（`build_quiz.py --dir ..\<科目>` 直接可用）。
-- [ ] `explain` 只在 `刷题.html`（`const BANK` 内 + 三处渲染：显示答案 / 错题集 / 导出 txt）和 `数据\questions.json` 里，
-      **4 个题库 md 都不打印解析**（`write_md` 加一行即可）。
-- [ ] 已知 1 处解析泄漏：`01-单选题题库.md:427-428` 第 195 题的题干尾部粘了整段「答案解析：…」
-      （该页 `答案解析` 出现在选项之前，没走 `explain` 分支）。342 题里只此一处，改 `parse_text` 时顺手收掉。
-- [ ] 38 道「老师未标答案」的客观题：目前是 `answerSource` 标了来源，理想是再抓「试卷/复习」页补齐。
+- [x] 题库解析已覆盖 `刷题.html`（显示答案 / 错题集 / 导出 txt）、`数据\questions.json` 与 4 个题库 md；原第 195 题解析泄漏已由结构化 HTML 解析消除。
+- [ ] 111 道 `我的答案`（78 道客观题、6 道填空、27 道简答）来自作业作答记录而非教师标准答案；刷题页已单独提示，若要更高把握可再抓「试卷/复习」页核对。
+- [ ] 1 道简答（作业-09-57417734）原页无答案，已如实标 `原页无答案`，未编造答案。
 - [ ] 多选题没有「漏选得一半分」的判法（期末规则未确认，现在按全对给分）。
 - [ ] `fetch_xxt.py` 从没在真账号上跑通，属于备用方案，改动前问用户。
 - [ ] 章节视频的 `enc` 过期后，`05-视频清单.md` 里的链接要重新生成（重跑 `_inject_cards.js` + `build_videos.py`）。

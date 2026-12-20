@@ -27,6 +27,8 @@ import sys
 import html as html_mod
 from collections import Counter, defaultdict
 
+from quiz_html_parser import parse_page_html
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 # ---------------------------------------------------------------- 题型定义
@@ -42,6 +44,13 @@ TYPE_CANON = {
 TYPE_CN = {'single': '单选题', 'multi': '多选题', 'judge': '判断题', 'blank': '填空题',
            'short': '简答题', 'code': '阅读程序题', 'compound': '综合题', 'match': '连线题',
            'unknown': '其他题型'}
+TYPE_ORDER = {'blank': 0, 'judge': 1, 'multi': 2, 'short': 3, 'single': 4}
+RAW_TYPE_BY_TYPE = {
+    'single': '单选题', 'multi': '多选题', 'judge': '判断题', 'blank': '填空题',
+    'short': '简答题', 'code': '阅读程序题', 'compound': '综合题', 'match': '连线题',
+}
+MANUAL_FILE = '_人工校对.json'
+ANSWER_PRIORITY = {'原页无答案': 0, '我的答案': 1, '人工校对': 2, '正确答案': 3}
 
 # 题干起点：`1、` `第1题` `(1)` `1.` 之后往往紧跟题型标记
 RE_QSTART = re.compile(
@@ -54,7 +63,7 @@ RE_TYPE = re.compile(r'[【\[(（]?\s*(单选题?|多选题?|不定项选择题?
 RE_OPT = re.compile(r'^\s*([A-J])\s*[、.．:：)）]\s*(?P<body>\S.*)$')
 RE_OPT_ALONE = re.compile(r'^\s*([A-J])\s*[、.．:：)）]?\s*$')
 RE_INLINE_OPTS = re.compile(r'(?=(?:^|\s)[A-J]\s*[、.．:：])')
-RE_ANSWER = re.compile(r'(答案解析|我的答案|学生答案|作答(?!时间)|正确答案|参考答案|标准答案|答案)\s*[:：]?')
+RE_ANSWER = re.compile(r'(答案解析|我的答案|学生答案|作答(?!时间|记录)|正确答案|参考答案|标准答案|答案)\s*[:：]?')
 RE_SCORE = re.compile(r'得\s*分\s*[:：]?\s*(?P<s>-?\d+(?:\.\d+)?)')
 
 # 只有「看起来像题目页」的页面才解析，避免把章节目录当成题目
@@ -143,8 +152,9 @@ def html_to_text(s):
     lines = []
     for line in s.split('\n'):
         line = line.replace('\u00a0', ' ').replace('\u3000', ' ').replace('\ufeff', '')
-        line = re.sub(r'[ \t]+', ' ', line).strip()
-        if line:
+        line = line.replace('\t', '    ').rstrip()
+        # 保留行首缩进供代码答案使用；纯空白行（HTML 排版换行）直接跳过。
+        if line.strip():
             lines.append(line)
     return '\n'.join(lines)
 
@@ -420,6 +430,282 @@ def load_pages(data_dir):
     return pages
 
 
+def load_manual_rules(data_dir):
+    """读取人工校对/剔除规则；文件不存在时返回空规则。"""
+    path = os.path.join(data_dir, MANUAL_FILE)
+    if not os.path.isfile(path):
+        return {'exclude': {}, 'overrides': {}, 'idAliases': {}}
+    with open(path, encoding='utf-8-sig') as f:
+        obj = json.load(f) or {}
+    aliases = {}
+    for key, value in (obj.get('idAliases') or {}).items():
+        try:
+            aliases[str(key)] = int(value)
+        except (TypeError, ValueError):
+            continue
+    return {
+        'exclude': obj.get('exclude') or {},
+        'overrides': obj.get('overrides') or {},
+        'idAliases': aliases,
+    }
+
+
+def _legacy_parsed_to_raw(item):
+    """把 parse_text 的旧字段转成结构化解析字段，供无 HTML 的样本页复用同一构建流程。"""
+    return {
+        'raw_id': f"text-{item.get('number') or 0}",
+        'number': item.get('number') or 0,
+        'raw_type': RAW_TYPE_BY_TYPE.get(item.get('type'), ''),
+        'stem': item.get('stem') or '',
+        'options': [(o.get('key', ''), o.get('text', '')) for o in item.get('options') or []],
+        'my_answer': item.get('myAnswer') or '',
+        'correct_answer': item.get('correctAnswer') or '',
+        'explain': item.get('explain') or '',
+        'score': item.get('score') or '',
+        'marking': '',
+        'source': item.get('source') or '',
+    }
+
+
+def parse_pages(pages, verbose=True):
+    """优先解析原始 HTML 的 .questionLi；仅无 HTML 的旧数据退回可见文本解析。"""
+    raw, skipped = [], []
+    for p in pages:
+        src = p['label']
+        html = p.get('html') or ''
+        items = []
+        if 'questionLi' in html:
+            items = parse_page_html(html, src)
+            mode = '结构化 HTML'
+        elif not html and p['kind'] != 'list' and not SKIP_LABEL.search(src) and RE_QPAGE.search(p['text']):
+            items = [_legacy_parsed_to_raw(item) for item in parse_text(p['text'], src)]
+            mode = '可见文本'
+        else:
+            skipped.append(f"{src}({p['kind']})")
+            continue
+        raw.extend(items)
+        if verbose:
+            print(f'  解析 {src}: {len(items)} 题（{mode}）')
+    if verbose and skipped:
+        print('  跳过非题目页: ' + ', '.join(skipped))
+    return raw
+
+
+def _judge_letter(value):
+    """把判断题的对/错、A/B、true/false 统一映射成 A/B。"""
+    v = re.sub(r'\s+', '', str(value or '')).upper()
+    if v in ('A', '对', '正确', '√', 'T', 'TRUE', '是', '1'):
+        return 'A'
+    if v in ('B', '错', '错误', '×', 'X', 'F', 'FALSE', '否', '0'):
+        return 'B'
+    return ''
+
+
+def _objective_letters(value, qtype):
+    """把客观题答案规范成排序后的选项字母；单选只保留一个字母。"""
+    if qtype == 'judge':
+        return _judge_letter(value)
+    letters = ''.join(sorted(set(re.findall(r'[A-J]', str(value or '').upper()))))
+    if qtype == 'single' and len(letters) > 1:
+        return letters[0]
+    return letters
+
+
+def normalize_blank_answer(text):
+    """去掉单个填空的 `(1)` 编号；多个填空保留 (1)/(2) 与原换行。"""
+    text = (text or '').strip()
+    nums = re.findall(r'[（(](\d+)[)）]', text)
+    if text and nums and len(set(nums)) == 1 and nums[0] == '1':
+        return re.sub(r'^\s*[（(]\s*1\s*[)）]\s*', '', text, count=1).strip()
+    return text
+
+
+def _clean_explain(text):
+    """清理解析文本并去掉可能重复出现的“答案解析：”前缀。"""
+    text = (text or '').strip()
+    return re.sub(r'^\s*(?:答案解析|解析)\s*[:：]\s*', '', text).strip()
+
+
+def _auto_explain(qtype, answer, options):
+    """为缺少原页解析的客观题生成简洁的答案说明，并标明人工补充。"""
+    if qtype == 'judge':
+        return f"正确答案：{answer}（选项 {'A' if answer == '对' else 'B'}）。"
+    hits = [f"{o['key']}（{o['text']}）" for o in options if o['key'] in answer]
+    return '正确答案：' + '、'.join(hits) + '。' if hits else f'正确答案：{answer}。'
+
+
+def _objective_value(value, qtype):
+    """把原始客观题作答转成展示文本或字母答案。"""
+    letters = _objective_letters(value, qtype)
+    if qtype == 'judge':
+        return letters, {'A': '对', 'B': '错'}.get(letters, '')
+    return letters, letters
+
+
+def _resolve_question_answer(raw, qtype, override):
+    """解析答案来源并规范化答案字段；人工覆盖优先于原页答案。"""
+    override = override or {}
+    my_raw = (raw.get('my_answer') or '').strip()
+    corr_raw = (raw.get('correct_answer') or '').strip()
+    source = '正确答案' if corr_raw else ('我的答案' if my_raw else '原页无答案')
+    chosen = corr_raw if corr_raw else my_raw
+    if override.get('answer') not in (None, ''):
+        chosen = str(override['answer']).strip()
+        source = override.get('answerSource') or '人工校对'
+    elif override.get('answerSource'):
+        source = override['answerSource']
+    if qtype in ('single', 'multi', 'judge'):
+        letters, answer = _objective_value(chosen, qtype)
+        _, my_text = _objective_value(my_raw, qtype)
+        _, corr_text = _objective_value(corr_raw, qtype)
+    else:
+        letters = ''
+        answer = normalize_blank_answer(chosen) if qtype == 'blank' else chosen
+        my_text = normalize_blank_answer(my_raw) if qtype == 'blank' else my_raw
+        corr_text = normalize_blank_answer(corr_raw) if qtype == 'blank' else corr_raw
+    return {
+        'answer': answer or '',
+        'answerLetters': letters,
+        'answerSource': source,
+        'myAnswer': my_text or '',
+        'correctAnswer': corr_text or '',
+    }
+
+
+def _resolve_question_explain(raw, qtype, answer, options, override):
+    """解析原页/人工解析；缺少解析的客观题补一句简洁的正确答案说明。"""
+    override = override or {}
+    explain = _clean_explain(raw.get('explain'))
+    explain_source = '原页解析' if explain else ''
+    if override.get('explain'):
+        explain = _clean_explain(override['explain'])
+        explain_source = override.get('explainSource') or '人工补充'
+    if qtype in ('single', 'multi', 'judge') and not explain and answer:
+        explain = _auto_explain(qtype, answer, options)
+        explain_source = '人工补充'
+    return explain, explain_source
+
+
+def build_structured_question(raw, override=None):
+    """把一条结构化原始题转成统一题库字段，并应用人工覆盖。"""
+    override = override or {}
+    raw_type = re.sub(r'（对错题）', '', (raw.get('raw_type') or '').strip())
+    qtype = TYPE_CANON.get(raw_type)
+    stem = (raw.get('stem') or '').strip()
+    if not qtype or not stem:
+        return None
+    options = [{'key': k, 'text': (v or '').strip()} for k, v in (raw.get('options') or [])]
+    fields = _resolve_question_answer(raw, qtype, override)
+    explain, explain_source = _resolve_question_explain(raw, qtype, fields['answer'], options, override)
+    fields.update({
+        'explain': explain,
+        'explainSource': explain_source,
+        'number': raw.get('number') or 0,
+        'rawId': str(raw.get('raw_id') or ''),
+        'type': qtype,
+        'stem': stem,
+        'options': options,
+        'score': raw.get('score') or '',
+        'source': raw.get('source') or '',
+        '_raw_key': f"{raw.get('source') or ''}::{raw.get('raw_id') or ''}",
+        'key': norm_stem(stem),
+    })
+    return fields
+
+
+def _merge_raw_questions(raw, rules, verbose=True):
+    """按题干去重，合并同题来源、出现次数和更可信的答案/解析。"""
+    merged, excluded = {}, []
+    for item in raw:
+        raw_key = f"{item.get('source') or ''}::{item.get('raw_id') or ''}"
+        if raw_key in rules['exclude']:
+            excluded.append(raw_key)
+            continue
+        q = build_structured_question(item, rules['overrides'].get(raw_key))
+        if not q:
+            continue
+        k = (q['type'], q['key'])
+        if k not in merged:
+            q['sources'] = [q['source']]
+            q['count'] = 1
+            merged[k] = q
+            continue
+        m = merged[k]
+        m['count'] += 1
+        if q['source'] not in m['sources']:
+            m['sources'].append(q['source'])
+        if ANSWER_PRIORITY.get(q['answerSource'], 0) > ANSWER_PRIORITY.get(m['answerSource'], 0):
+            for field in ('answer', 'answerLetters', 'answerSource', 'correctAnswer', 'myAnswer'):
+                m[field] = q[field]
+        if q['explain'] and not m['explain']:
+            m['explain'], m['explainSource'] = q['explain'], q['explainSource']
+        if not m['options'] and q['options']:
+            m['options'] = q['options']
+    if verbose:
+        print(f'  去重后 {len(merged)} 题；人工剔除 {len(excluded)} 题')
+        for raw_key in excluded:
+            reason = rules['exclude'].get(raw_key) or {}
+            if isinstance(reason, dict):
+                reason = reason.get('reason', '')
+            print(f'    - 剔除 {raw_key}：{reason}')
+    return list(merged.values())
+
+
+def _load_existing_index(data_dir):
+    """读取旧 questions.json，建立旧题 ID 的稳定映射，尽量不打断用户进度。"""
+    path = os.path.join(data_dir, 'questions.json')
+    key_map, sn_map, max_id = {}, {}, 0
+    if not os.path.isfile(path):
+        return key_map, sn_map, max_id
+    try:
+        with open(path, encoding='utf-8-sig') as f:
+            old_qs = (json.load(f) or {}).get('questions') or []
+    except Exception:
+        return key_map, sn_map, max_id
+    for q in old_qs:
+        try:
+            qid = int(q.get('id'))
+        except (TypeError, ValueError):
+            continue
+        max_id = max(max_id, qid)
+        sources = q.get('sources') or ([q.get('source')] if q.get('source') else [])
+        raw_id = q.get('rawId') or ''
+        if raw_id and sources:
+            key_map[f'{sources[0]}::{raw_id}'] = qid
+        if len(sources) == 1 and q.get('number') is not None:
+            sn_map[(sources[0], q.get('number'))] = qid
+    return key_map, sn_map, max_id
+
+
+def _assign_question_ids(qs, data_dir, rules):
+    """优先复用旧 ID；拆分新增题用大于旧最大 ID 的新号，删除题号保留空洞。"""
+    key_map, sn_map, max_existing = _load_existing_index(data_dir)
+    used = set()
+    for q in qs:
+        qid = key_map.get(q.get('_raw_key'))
+        if qid is None and len(q.get('sources') or []) == 1:
+            qid = sn_map.get((q['sources'][0], q.get('number')))
+        if qid is None:
+            qid = rules['idAliases'].get(q.get('_raw_key'))
+        if qid in used:
+            qid = None
+        q['id'] = qid
+        if qid is not None:
+            used.add(qid)
+    pending = [q for q in qs if q['id'] is None]
+    pending.sort(key=lambda q: (TYPE_ORDER.get(q['type'], 9), (q.get('sources') or [''])[0],
+                                q.get('number') or 0, q.get('rawId') or ''))
+    next_id = max([max_existing] + list(used) + [0]) + 1
+    for q in pending:
+        q['id'] = next_id
+        used.add(next_id)
+        next_id += 1
+    for q in qs:
+        for field in ('key', '_raw_key'):
+            q.pop(field, None)
+    return sorted(qs, key=lambda q: (TYPE_ORDER.get(q['type'], 9), q['id']))
+
+
 def build(data_dir, out_dir, verbose=True):
     pages = load_pages(data_dir)
     if not pages:
@@ -427,62 +713,26 @@ def build(data_dir, out_dir, verbose=True):
         return None
     if verbose:
         print(f'读入 {len(pages)} 个页面：')
-        for p in pages:
-            flag = '有答案' if ('正确答案' in p['text'] or '我的答案' in p['text']) else '-'
-            print(f"  {p['label']:<28} kind={p['kind']:<7} 文本{len(p['text']):>7}  {flag}")
-
-    raw = []
-    skipped = []
-    for p in pages:
-        src = p['label']
-        if p['kind'] == 'list' or SKIP_LABEL.search(src) or not RE_QPAGE.search(p['text']):
-            skipped.append(f"{src}({p['kind']})")
-            continue
-        for q in parse_text(p['text'], src):
-            raw.append(q)
-        if verbose:
-            print(f"  解析 {src}: {len(parse_text(p['text'], src))} 题")
-    if verbose and skipped:
-        print('  跳过非题目页: ' + ', '.join(skipped))
-
-    # 去重 + 统计出现次数
-    merged = {}
-    for q in raw:
-        k = (q['type'], q['key'])
-        if k not in merged:
-            q['sources'] = [q['source']]
-            q['count'] = 1
-            merged[k] = q
-        else:
-            m = merged[k]
-            m['count'] += 1
-            if q['source'] not in m['sources']:
-                m['sources'].append(q['source'])
-            # 更可信的答案覆盖旧的
-            if m['answerSource'] == '我的答案' and q['answerSource'] == '正确答案':
-                m['answer'], m['answerLetters'], m['answerSource'] = q['answer'], q['answerLetters'], '正确答案'
-                m['correctAnswer'] = q['correctAnswer']
-            if not m['options'] and q['options']:
-                m['options'] = q['options']
-    qs = sorted(merged.values(), key=lambda x: (x['type'], -x['count'], x['key']))
-    for i, q in enumerate(qs, 1):
-        q['id'] = i
-        q.pop('key', None)
-
+    rules = load_manual_rules(data_dir)
+    raw = parse_pages(pages, verbose)
+    qs = _merge_raw_questions(raw, rules, verbose)
+    qs = _assign_question_ids(qs, data_dir, rules)
     counts = Counter(q['type'] for q in qs)
     if verbose:
         print('\n题库统计（去重后）：')
         for t, c in counts.most_common():
             print(f'  {TYPE_CN[t]}: {c} 题')
+        src_counts = Counter(q.get('answerSource') for q in qs)
+        print('  答案来源：' + '，'.join(f'{k} {v}' for k, v in src_counts.items()))
+        exp_counts = Counter(q.get('explainSource') or '无解析' for q in qs)
+        print('  解析来源：' + '，'.join(f'{k} {v}' for k, v in exp_counts.items()))
         noans = sum(1 for q in qs if not q['answerLetters'] and q['type'] in ('single', 'multi', 'judge'))
         if noans:
-            print(f'  ⚠ 其中 {noans} 道客观题没有标注答案（老师未开放看答案，或以文字形式给出）')
-
+            print(f'  ⚠ 其中 {noans} 道客观题仍无有效答案')
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(data_dir, 'questions.json'), 'w', encoding='utf-8') as f:
         json.dump({'generatedFrom': [p['label'] for p in pages], 'counts': dict(counts),
                    'questions': qs}, f, ensure_ascii=False, indent=1)
-
     write_md(out_dir, qs)
     write_html(os.path.join(out_dir, '刷题.html'), qs, out_dir)
     return qs
@@ -491,6 +741,59 @@ def build(data_dir, out_dir, verbose=True):
 # ---------------------------------------------------------------- Markdown
 def md_escape(s):
     return (s or '').replace('|', '\\|')
+
+
+def _append_md_stem(lines, q, prefix=''):
+    """写入题目标题；多行题干（实验报告/代码）用代码块保留换行。"""
+    if '\n' in q['stem']:
+        lines.append(f"### {q['id']}. {prefix}".rstrip())
+        lines.append('')
+        lines.append('```text')
+        lines.extend(q['stem'].split('\n'))
+        lines.append('```')
+    else:
+        lines.append(f"### {q['id']}. {prefix}{q['stem']}  ")
+    lines.append('')
+    if q.get('count', 1) > 1:
+        lines.append(f"*出现 ×{q['count']}*")
+        lines.append('')
+
+
+def _append_md_explain(lines, q):
+    """有解析时写入解析块，并标出原页解析或人工补充来源。"""
+    explain = q.get('explain') or ''
+    if not explain:
+        return
+    source = q.get('explainSource') or ''
+    label = f"解析（{source}）" if source else '解析'
+    if '\n' in explain:
+        lines.append(f"**{label}：**")
+        lines.append('')
+        lines.append('```text')
+        lines.extend(explain.split('\n'))
+        lines.append('```')
+    else:
+        lines.append(f"**{label}：**{explain}")
+    lines.append('')
+
+
+def _append_md_answer(lines, q):
+    """写入答案：多行答案用代码块保留缩进，空答案明确标注原页无答案。"""
+    source = q.get('answerSource') or '未标注'
+    answer = q.get('answer') or ''
+    if q['type'] == 'judge':
+        answer = {'A': '正确 √', 'B': '错误 ×'}.get(q.get('answerLetters'), answer)
+    if answer and '\n' in answer:
+        lines.append(f"**答案（依据：{source}）：**")
+        lines.append('')
+        lines.append('```text')
+        lines.extend(answer.split('\n'))
+        lines.append('```')
+    elif answer:
+        lines.append(f"**答案：{answer}**　（依据：{source}）")
+    else:
+        lines.append(f"**答案：原页未提供答案**　（依据：{source}）")
+    lines.append('')
 
 
 def write_md(out_dir, qs):
@@ -510,24 +813,20 @@ def write_md(out_dir, qs):
     for t, (fn, cn) in files.items():
         lst = groups.get(t, [])
         L = [f'# {cn}题库（{len(lst)} 题）', '',
-             f'> 来源：超星学习通「日常作业」已交作业复习页。',
-             f'> `出现×N` = 该题在作业里重复出现的次数，次数越高越可能是期末重点。',
-             f'> 需要交互式刷题请双击同目录下的 `刷题.html`。', '']
+             '> 来源：超星学习通「日常作业」已交作业复习页。',
+             '> `出现×N` = 该题在作业里重复出现的次数，次数越高越可能是期末重点。',
+             '> 需要交互式刷题请双击同目录下的 `刷题.html`。', '']
         if not lst:
             L += ['**（本轮没有解析到该题型，可能需要用 __XXT.grabHere 手动补抓复习页）**', '']
         for q in lst:
-            L.append(f"### {q['id']}. {q['stem']}  ")
-            if q['count'] > 1:
-                L.append(f"*出现 ×{q['count']}*  ")
-            L.append('')
+            _append_md_stem(L, q)
             for o in q['options']:
                 star = '✅' if q['answerLetters'] and o['key'] in q['answerLetters'] else '　'
                 L.append(f"- {star} **{o['key']}**　{md_escape(o['text'])}")
-            ans = q['answerLetters'] or q['answer']
-            if t == 'judge':
-                ans = {'A': '正确 √', 'B': '错误 ×'}.get(ans, ans)
-            L.append('')
-            L.append(f"**答案：{ans or '（未标注）'}**　（依据：{q['answerSource']}）")
+            if q['options']:
+                L.append('')
+            _append_md_answer(L, q)
+            _append_md_explain(L, q)
             L.append(f"<sub>来源：{', '.join(q['sources'])}</sub>")
             L.append('')
         open(os.path.join(out_dir, fn), 'w', encoding='utf-8').write('\n'.join(L))
@@ -535,14 +834,13 @@ def write_md(out_dir, qs):
     L = ['# 其他题型（填空 / 简答 / 阅读程序）', '',
          f'共 {len(other)} 条。期末的 5 道简答（阅读程序写结果）在 `00-考试要求与复习指南.md` 里有逐套的知识点清单。', '']
     for q in other:
-        L.append(f"### {q['id']}. [{TYPE_CN[q['type']]}] {q['stem']}  ")
+        _append_md_stem(L, q, prefix=f"[{TYPE_CN[q['type']]}] ")
         if q['options']:
-            L.append('')
             for o in q['options']:
                 L.append(f"- **{o['key']}**　{md_escape(o['text'])}")
-        if q['answer']:
             L.append('')
-            L.append(f"**答案：{q['answer']}**　（依据：{q['answerSource']}）")
+        _append_md_answer(L, q)
+        _append_md_explain(L, q)
         L.append(f"<sub>来源：{', '.join(q['sources'])}</sub>")
         L.append('')
     open(os.path.join(out_dir, '04-主观题与其他.md'), 'w', encoding='utf-8').write('\n'.join(L))
@@ -605,7 +903,7 @@ def discover_subjects(current_subject=None, root=None):
 def write_html(path, qs, out_dir, subject=None, subjects=None, preview=False, demo=None, static_mode=False):
     """写出单科刷题 HTML；首选本地小服务读写学习记录，纯静态部署时只写浏览器 localStorage。"""
     data = json.dumps([{k: q.get(k, '') for k in ('id', 'type', 'stem', 'options', 'answerLetters', 'answer',
-                                                   'answerSource', 'count', 'sources', 'explain')}
+                                                   'answerSource', 'count', 'sources', 'explain', 'explainSource')}
                        for q in (plain_question(q) for q in qs)],
                       ensure_ascii=False)
     # 输出目录本身就是科目目录（期末考试\题目\<科目>），不能再用父目录名，否则所有科目会共用一个标题/存储键。
