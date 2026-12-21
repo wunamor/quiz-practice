@@ -2920,7 +2920,7 @@ function lastExamReq(env) {
       '深色主题：统一 color-scheme、占位符/下拉选项/输入框配色与 WebKit/Firefox 自定义滚动条');
     ok(SPA_TEMPLATE_HTML.includes('main{max-width:1040px;margin:0 auto;padding:18px 18px 28px}')
       && SPA_TEMPLATE_HTML.includes('.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:20px 22px;margin-bottom:16px;box-shadow:0 10px 28px rgba(0,0,0,.12)}')
-      && SPA_TEMPLATE_HTML.includes('.card-footer{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--bd)}')
+      && SPA_TEMPLATE_HTML.includes('.card-footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--bd)}')
       && SPA_TEMPLATE_HTML.includes('.action-main{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;flex:1 1 auto;min-width:0}')
       && !SPA_TEMPLATE_HTML.includes('.action-nav')
       && /@media\(max-width:760px\)\{[\s\S]*\.action-main button\{flex:1 1 auto;min-height:44px;font-size:14px\}/.test(SPA_TEMPLATE_HTML)
@@ -3635,7 +3635,7 @@ function lastExamReq(env) {
       && baseCss.includes('.tag.point{background:#1e2835;color:#aab8c9;font-size:10px;padding:1px 6px}'),
       'R8-③：章节/知识点标签字号调小（10px）、颜色调浅，弱于题型徽章与题干');
     // 桌面端回归保护：顶栏三行栅格、卡片底部分组与主题变量不被新样式破坏
-    ok(baseCss.includes('.card-footer{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--bd)}')
+    ok(baseCss.includes('.card-footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--bd)}')
       && baseCss.includes('.action-main{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;flex:1 1 auto;min-width:0}')
       && baseCss.includes('.nav-btn{min-width:112px;flex:0 0 auto}')
       && !baseCss.includes('.action-nav')
