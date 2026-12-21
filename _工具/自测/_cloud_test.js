@@ -128,6 +128,42 @@ const Core = env.QuizCore;
   ok(Core.normalizeState({ui: {modules: {stat: 'no'}}}).ui === null, 'normalizeUi returns null for invalid ui payload');
   ok(Core.normalizeState({ui: null}).ui === null, 'legacy state without ui stays compatible');
 
+  // R2 行为配置：normalizeOpts 默认值 / 脏数据回落
+  const optsDefault = Core.normalizeState({}).opts;
+  ok(optsDefault && optsDefault.dropWrongOnCorrect === true && optsDefault.optsAt === 0,
+    'normalizeState fills default opts {dropWrongOnCorrect:true, optsAt:0}');
+  ok(Core.normalizeOpts({dropWrongOnCorrect: false, optsAt: 42}).dropWrongOnCorrect === false
+    && Core.normalizeOpts({dropWrongOnCorrect: false, optsAt: 42}).optsAt === 42,
+    'normalizeOpts keeps valid boolean switch and numeric optsAt');
+  const optsDirty = Core.normalizeOpts({dropWrongOnCorrect: 'yes', optsAt: 'abc'});
+  const optsDirty2 = Core.normalizeOpts(null);
+  const optsDirty3 = Core.normalizeOpts({dropWrongOnCorrect: [1], optsAt: -7});
+  ok(optsDirty.dropWrongOnCorrect === true && optsDirty.optsAt === 0
+    && optsDirty2.dropWrongOnCorrect === true && optsDirty2.optsAt === 0
+    && optsDirty3.dropWrongOnCorrect === true && optsDirty3.optsAt === 0,
+    'normalizeOpts falls back to defaults for dirty/missing payloads');
+  // R2 合并：wrong 条目保留策略跟随合并后的开关；optsAt 新者胜
+  const keepLocal = {wrong: {6: {pick: 'A', at: 10}}, right: {}, opts: {dropWrongOnCorrect: false, optsAt: 50}};
+  const keepCloud = {wrong: {}, right: {6: 1}, opts: {dropWrongOnCorrect: false, optsAt: 30}};
+  const mergedKeep = Core.mergeStates(keepLocal, keepCloud);
+  ok(mergedKeep.opts.dropWrongOnCorrect === false && mergedKeep.opts.optsAt === 50
+    && mergedKeep.right['6'] === 1 && mergedKeep.wrong['6'] && mergedKeep.wrong['6'].at === 10,
+    'mergeStates keeps wrong entry when merged dropWrongOnCorrect=false (right still marks mastered)');
+  const mergedDrop = Core.mergeStates(
+    Object.assign({}, keepLocal, {opts: {dropWrongOnCorrect: true, optsAt: 60}}), keepCloud);
+  ok(mergedDrop.opts.dropWrongOnCorrect === true && mergedDrop.opts.optsAt === 60
+    && mergedDrop.right['6'] === 1 && !mergedDrop.wrong['6'],
+    'mergeStates newer local optsAt wins and drops wrong when switch is on');
+  const mergedTie = Core.mergeStates(
+    {opts: {dropWrongOnCorrect: false, optsAt: 10}}, {opts: {dropWrongOnCorrect: true, optsAt: 10}});
+  ok(mergedTie.opts.dropWrongOnCorrect === false,
+    'equal optsAt keeps local switch (same policy as pickNewerUi)');
+  const legacyWrongMerge = Core.mergeStates(
+    {right: {3: 1}, wrong: {3: {pick: 'A', at: 5}}},
+    {wrong: {3: {pick: 'B', at: 9}}});
+  ok(legacyWrongMerge.right['3'] === 1 && !legacyWrongMerge.wrong['3'],
+    'legacy states without opts keep old behavior (right removes wrong)');
+
   const localState = {
     mode: 'quiz', collection: 'wrong', idx: 5, kw: 'kw', picks: {1: ['A']}, types: ['single'],
     attempts: {

@@ -75,6 +75,8 @@ function createEnv(sharedStore, opts) {
     '#pcCloudUnavailable': mkEl({}), '#cloudFold': mkEl({ hidden: true, open: false }),
     '#cloudToast': mkEl({ hidden: true }),
     '#filterFold': mkEl({ open: true }), '#foldSummary': mkEl({}),
+    // R2 刷题设置折叠区：假 DOM 需要存在 #cfgDropWrong / #practiceFold 才能绑定与断言。
+    '#practiceFold': mkEl({ open: false }), '#cfgDropWrong': mkEl({ checked: true }),
     '#settingsPanel': mkEl({}), '#panelToggle': mkEl({}), '#panelMask': mkEl({ hidden: true }),
     '#panelClose': mkEl({}),
   };
@@ -350,7 +352,7 @@ const wrongDisp = (q) => api.displayOptions(q).map((o) => o.key).find((k) => !co
   ok(env2.els['#modeModal'].hidden === true && env2.api.st().mode === 'mem' && env2.api.st().idx === 0,
     '刷新后不再提示并直接切换模式');
 
-  console.log('\n[11] 剩余题：未掌握题目集合 + 答对后保留反馈再移出');
+  console.log('\n[11] 剩余题：没答对过且不在错题集 + 答完当次保留可回看');
   reset();
   const remWrongQ = api.BANK[0], remUnseenQ = api.BANK[api.BANK.length - 1], remMasteredQ = api.BANK[2];
   api.setState({
@@ -364,10 +366,10 @@ const wrongDisp = (q) => api.displayOptions(q).map((o) => o.key).find((k) => !co
   });
   api.syncControls(); render();
   const remPool = api.basePool();
-  ok(remPool.length === api.BANK.length - 1 && remPool.every((q) => !getSt().right[q.id]),
-    '剩余题只排除已掌握题，未作答和错题都包含');
-  ok(remPool.some((q) => q.id === remWrongQ.id) && remPool.some((q) => q.id === remUnseenQ.id),
-    '错题和从未作答的题都在剩余题中');
+  ok(remPool.length === api.BANK.length - 2 && remPool.every((q) => !getSt().right[q.id] && !getSt().wrong[q.id]),
+    'R1 剩余题 = 没答对过且不在错题集（已掌握与错题都排除）');
+  ok(!remPool.some((q) => q.id === remWrongQ.id) && remPool.some((q) => q.id === remUnseenQ.id),
+    '答错的题移出剩余题，从未作答的题仍在');
   ok(!remPool.some((q) => q.id === remMasteredQ.id), '已标记已掌握的题不在剩余题中');
   ok(api.normalizeState({ collection: 'remain' }).collection === 'remain'
     && api.normalizeState({ collection: 'wrongRemain' }).collection === 'wrongRemain',
@@ -393,13 +395,15 @@ const wrongDisp = (q) => api.displayOptions(q).map((o) => o.key).find((k) => !co
     '反馈期间当前题临时保留且已标记掌握');
   await sleep(750);
   const remAfterIds = poolIds();
-  ok(!remAfterIds.includes(remAnswerQ.id), '自动进入下一题后已掌握题从剩余题移出');
+  ok(remAfterIds.includes(remAnswerQ.id) && api.sessionKeptIds().includes(remAnswerQ.id),
+    'R3 自动进入下一题后答对的剩余题仍留在列表可回看（会话保留）');
   const remNow = api.pool()[getSt().idx];
   ok(!!remNow && remNow.id === remNextExpected, '答对剩余题后紧接下一道剩余题，不跳题');
   const remReload = createEnv(env.store);
   ok(remReload.els['#collection'].value === 'remain' && remReload.api.st().collection === 'remain',
     '刷新后恢复剩余题集合');
-  ok(!remReload.api.basePool().some((q) => q.id === remAnswerQ.id), '刷新后已掌握题不再出现在剩余题');
+  ok(!remReload.api.basePool().some((q) => q.id === remAnswerQ.id) && remReload.api.sessionKeptIds().length === 0,
+    '刷新（新会话）后已答对的剩余题不再出现，会话保留集清空');
 
   console.log('\n[12] 剩余错题：错题中的未掌握题 + 错题排序与工具栏');
   reset();
@@ -802,6 +806,106 @@ const wrongDisp = (q) => api.displayOptions(q).map((o) => o.key).find((k) => !co
   }), 'mem');
   ok(emptyProbe.includes('原页未提供答案') && emptyProbe.includes('答案依据:原页无答案')
     && !emptyProbe.includes('（未标注，以课本为准）'), '原页无答案使用明确空答案文案');
+
+  console.log('\n[20] 单科页 R1/R2/R3/R10：剩余题口径、答对移出开关、会话保留、样式回归');
+  {
+    const envR = createEnv({});
+    const rApi = envR.api;
+    const rSt = () => rApi.st();
+    const rWrongPick = (q) => {
+      const right = (q.answerLetters || '').split('').sort().join('');
+      return ['A', 'B', 'C', 'D'].filter(k => !right.includes(k)).slice(0, 1);
+    };
+    // R1 口径：剩余题 = 没答对过 且 不在错题集
+    rApi.setState({mode: 'quiz', collection: 'remain', types: [], kw: '', order: 'seq', idx: 0,
+      right: {3: 1}, wrong: {1: {pick: '', at: 10}}, attempts: {}});
+    rApi.syncControls();
+    const rPool = rApi.basePool();
+    ok(rPool.length === rApi.BANK.length - 2 && rPool.every(q => !rSt().right[q.id] && !rSt().wrong[q.id]),
+      'R1 剩余题同时排除已掌握(3)与错题(1)');
+    // R3：剩余题答错当次保留可回看，刷新后才消失
+    const rq = rApi.pool()[0];
+    rApi.judge(rWrongPick(rq));
+    ok(rSt().wrong[rq.id] && rApi.sessionKeptIds().includes(rq.id) && rApi.pool().some(q => q.id === rq.id),
+      'R3 剩余题答错后进会话保留集，当次仍留在列表');
+    // 保留 rq 的错题记录（否则刷新后 rq 又会符合剩余口径），只重置会话外状态验证 X 自评。
+    rApi.setState(Object.assign({}, rSt(), {mode: 'quiz', collection: 'remain', types: [], kw: '', order: 'seq', idx: 0}));
+    // 跳过已答错但仍被会话保留的 rq 等题，选一道还没进 sessionKept 的剩余题验证 X 自评保留。
+    const rc = rApi.pool().find(q => !rApi.sessionKeptIds().includes(q.id));
+    rSt().idx = rApi.pool().indexOf(rc);
+    rApi.markByKey(false);
+    ok(rApi.sessionKeptIds().includes(rc.id) && rApi.pool().some(q => q.id === rc.id),
+      'R3 剩余题按 X 自评（markByKey）同样当次保留可回看');
+    const rReload = createEnv(envR.store);
+    ok(rReload.api.sessionKeptIds().length === 0 && !rReload.api.basePool().some(q => q.id === rq.id),
+      'R3 刷新（新会话）后 sessionKept 为空，答过题从剩余题消失');
+    // R2 开关关闭：答对不移出错题集
+    rApi.setState({mode: 'quiz', collection: 'wrong', types: [], kw: '', order: 'seq', idx: 0,
+      right: {}, attempts: {}, wrong: {4: {pick: '', at: 5}}, opts: {dropWrongOnCorrect: false, optsAt: 1}});
+    rApi.syncControls();
+    ok(envR.els['#cfgDropWrong'].checked === false, 'R2 #cfgDropWrong 回填未勾选（opts=false）');
+    const rWrongQ = rApi.pool()[0];
+    rApi.judge((rWrongQ.answerLetters || '').split('').sort());
+    ok(rSt().wrong[rWrongQ.id] && rSt().right[rWrongQ.id] === 1,
+      'R2 关闭开关后错题集答对：计入已掌握但仍留在错题集');
+    ok(envR.els['#box'].innerHTML.includes('已答对·按设置保留'), 'R2 保留模式题卡出现「已答对·按设置保留」标签');
+    envR.els['#cfgDropWrong'].checked = true;
+    envR.els['#cfgDropWrong'].onchange();
+    ok(rSt().opts.dropWrongOnCorrect === true && rSt().opts.optsAt > 1, 'R2 勾选变更写 st.opts 并刷新 optsAt');
+    const rSaveKey = Object.keys(envR.store).find(k => k.startsWith('xxtquiz::') && !k.endsWith('::cloud'));
+    ok(rSaveKey && JSON.parse(envR.store[rSaveKey]).opts.dropWrongOnCorrect === true, 'R2 开关状态落盘 localStorage');
+    // R2 默认开启：答对自动移出错题集（老行为不变）
+    rApi.setState({mode: 'quiz', collection: 'all', right: {}, attempts: {}, wrong: {9: {pick: '', at: 1}}});
+    ok(rSt().opts && rSt().opts.dropWrongOnCorrect === true, 'R2 无 opts 的存档归一化回默认开启');
+    rApi.recordAttempt(rApi.BANK.find(q => q.id === 9), true, '');
+    ok(rSt().wrong[9] === undefined && rSt().right[9] === 1, 'R2 默认开启：答对自动移出错题集');
+    // R2 备份 round-trip 保留 opts
+    rApi.setState({mode: 'quiz', collection: 'all', right: {}, attempts: {},
+      wrong: {3: {pick: 'A', at: 1}}, opts: {dropWrongOnCorrect: false, optsAt: 99}});
+    const backR = rApi.parseRecordText(rApi.buildRecordText());
+    ok(!backR.error && backR.state.opts.dropWrongOnCorrect === false && backR.state.opts.optsAt === 99,
+      'R2 单科备份 round-trip 保留 opts');
+    // R10/文案：设置面板结构 + 空态口径 + 不引入整体压暗锁样式
+    ok(html.includes('id="practiceFold"') && html.includes('答对后自动移出错题集')
+      && html.indexOf('id="practiceFold"') < html.indexOf('id="wrongBar"'),
+      'R2 折叠区「刷题设置」在 #wrongBar 上方且含开关文案');
+    ok(html.includes('剩余题 = 没答对过、且不在错题集的题'), 'R1 空态文案说明剩余题新口径');
+    ok(!html.includes('.opt.locked{cursor:default;opacity:.62}'), 'R10 单科页未引入整体压暗的旧判题锁样式');
+  }
+
+  {
+    // R9 单科离线页模考配比：注册表未配置 → null → 回落 60/5/10；配置后按科目配比抽题。
+    ok(html.includes('const EXAM_RATIO = null;'), 'R9 未配置 exam 配比的科目注入 null');
+    ok(src.includes("take('single', ratio.single)") && !src.includes("take('single', 60)"),
+      'R9 模考抽题改用配比变量，不再硬编码 60/5/10');
+    const defEnv = createEnv();
+    const defRatio = defEnv.api.examRatioOf();
+    ok(defRatio.single === 60 && defRatio.multi === 5 && defRatio.judge === 10,
+      'R9 EXAM_RATIO 为 null 时回落默认 60/5/10（旧行为不变）');
+    defEnv.els['#mode'].value = 'exam';
+    defEnv.api.setState({mode: 'exam', types: [], collection: 'all', idx: 0, exam: null});
+    defEnv.api.render();
+    const defExam = defEnv.api.st().exam;
+    // 默认配比远大于样本量（7 单选 / 1 多选 / 2 判断）→ 客观题应被全部抽走
+    ok(defExam && defExam.ids.length === 10, 'R9 默认配比下样本题库客观题全部入卷（10 题）');
+
+    // 注入思政同款配比（40/15/15 的等比小样 2/1/1），验证按科目取题
+    const patched = src.replace('const EXAM_RATIO = null;', 'const EXAM_RATIO = {single: 2, multi: 1, judge: 1};');
+    ok(patched !== src, 'R9 测试用的 EXAM_RATIO 注入点存在');
+    const pEnv = createEnv(null, {source: patched});
+    const pRatio = pEnv.api.examRatioOf();
+    ok(pRatio.single === 2 && pRatio.multi === 1 && pRatio.judge === 1, 'R9 注入科目配比后 examRatioOf 生效');
+    pEnv.els['#mode'].value = 'exam';
+    pEnv.api.setState({mode: 'exam', types: [], collection: 'all', idx: 0, exam: null});
+    pEnv.api.render();
+    const pExam = pEnv.api.st().exam;
+    ok(pExam && pExam.ids.length === 4, 'R9 按科目配比组卷共 4 题（2 单选 + 1 多选 + 1 判断）');
+    const pExamIds = pExam ? pExam.ids : [];
+    const pTypes = pExamIds.map(id => pEnv.api.BANK.find(q => q.id === id).type);
+    ok(pExamIds.length === 4 && pTypes.filter(t => t === 'single').length === 2
+      && pTypes.filter(t => t === 'multi').length === 1 && pTypes.filter(t => t === 'judge').length === 1,
+      'R9 按科目配比组卷：2 单选 + 1 多选 + 1 判断');
+  }
 
   console.log(fails ? `\n${fails} 项失败` : '\n全部通过');
   process.exit(fails ? 1 : 0);

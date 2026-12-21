@@ -565,6 +565,34 @@ def _registry_path(root=None):
     return os.path.join(root, REGISTRY_FILE)
 
 
+EXAM_TYPE_KEYS = ('single', 'multi', 'judge')
+
+
+def _validate_exam(raw, where):
+    """校验注册表条目的 exam 模考配比：需为对象、键只允许 single/multi/judge、值为 1–200 的整数。
+
+    参数：raw 为 exam 原始值（缺省 None）；where 为告警前缀（科目 key 等描述）。
+    返回：合法时返回按 single/multi/judge 顺序重建的 dict（可能为部分键）；未配置返回 None；
+    非法时打印 ⚠ 告警并按「未配置」处理（返回 None，不让构建崩溃）。
+    副作用：仅 print 告警。"""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        print(f'  ⚠ 注册表 {where} 的 exam 需为 JSON 对象，已忽略')
+        return None
+    exam = {}
+    for key, value in raw.items():
+        if key not in EXAM_TYPE_KEYS:
+            print(f'  ⚠ 注册表 {where} 的 exam 含未知键 {key!r}（只支持 single/multi/judge），已忽略整条 exam')
+            return None
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 200:
+            print(f'  ⚠ 注册表 {where} 的 exam.{key} 需为 1–200 的整数（当前 {value!r}），已忽略整条 exam')
+            return None
+        exam[key] = value
+    # 按固定键序输出，注入前端与比较口径稳定。
+    return {k: exam[k] for k in EXAM_TYPE_KEYS if k in exam}
+
+
 def load_subject_registry(root=None):
     """读取题目目录下的统一科目注册表；缺文件或格式错误时返回空列表。"""
     path = _registry_path(root)
@@ -598,9 +626,14 @@ def load_subject_registry(root=None):
         status = str(item.get('status') or 'planned').strip().lower()
         if status not in ('active', 'planned', 'archived'):
             status = 'planned'
-        out.append({
+        entry = {
             'key': key, 'name': name, 'dir': dir_name, 'order': order, 'status': status,
-        })
+        }
+        # exam 为可选的模考题量配比；非法值已在 _validate_exam 内告警并忽略，不阻断构建。
+        exam = _validate_exam(item.get('exam'), f'科目 {key}')
+        if exam:
+            entry['exam'] = exam
+        out.append(entry)
     return sorted(out, key=lambda x: (x['order'], x['key']))
 
 
@@ -635,13 +668,27 @@ def _active_subjects_with_banks(root=None):
         if not qs:
             continue
         counts = Counter('short' if q.get('type') not in ('single', 'multi', 'judge') else q.get('type') for q in qs)
-        out.append({
+        row = {
             'key': item['key'], 'name': item['name'], 'dir': item['dir'], 'order': item['order'],
             'questionCount': len(qs),
             'counts': {k: counts.get(k, 0) for k in ('single', 'multi', 'judge', 'short')},
             'hotCount': sum(1 for q in qs if (q.get('count') or 0) > 1),
-        })
+        }
+        # 透传注册表校验后的 exam 配比到 @@SUBJECTS_JSON@@；未配置的科目不带该字段（前端回落默认）。
+        if item.get('exam'):
+            row['exam'] = dict(item['exam'])
+        out.append(row)
     return out
+
+
+def _exam_ratio_for_dir(dir_name, root=None):
+    """按科目目录名取注册表里校验过的模考配比；未配置或目录不匹配返回 None，由前端回落默认配比。"""
+    if not dir_name:
+        return None
+    for item in load_subject_registry(root):
+        if item.get('dir') == dir_name:
+            return dict(item['exam']) if item.get('exam') else None
+    return None
 
 
 def _legacy_parsed_to_raw(item):
@@ -1125,7 +1172,9 @@ def write_html(path, qs, out_dir, subject=None, subjects=None, preview=False, de
          .replace('@@STATIC_JSON@@', 'true' if static_mode else 'false')
          .replace('@@DEMO_JSON@@', json.dumps(demo or {}, ensure_ascii=False))
          .replace('@@LS_JSON@@', json.dumps(ls_key, ensure_ascii=False))
-         .replace('@@UI_CONFIG_JSON@@', json.dumps(load_ui_config(), ensure_ascii=False)))
+         .replace('@@UI_CONFIG_JSON@@', json.dumps(load_ui_config(), ensure_ascii=False))
+         # 单科离线页的模考配比同样取科目注册表，保证与统一 /quiz/ 页一致（未配置时前端回落 60/5/10）。
+         .replace('@@EXAM_RATIO_JSON@@', json.dumps(_exam_ratio_for_dir(subject), ensure_ascii=False)))
     with open(path, 'w', encoding='utf-8') as f:
         f.write(h)
     print(f'  → {path}')

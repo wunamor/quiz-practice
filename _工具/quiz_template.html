@@ -224,6 +224,9 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
   /* 无字占位标签：只撑出与左侧“顺序”等标签相同的一行高度，让按钮与下拉框底部对齐。 */
   .shuffle-label{display:block;visibility:hidden;font-size:13px;line-height:inherit;margin:0}
   .shuffle-wrap>button{margin-top:auto}
+  /* 刷题设置折叠区排在错题工具栏之前（同为 order:3，按 DOM 顺序显示在 #wrongBar 上方）。 */
+  #practiceFold{order:3;margin-top:0}
+  #practiceFold>summary{min-height:42px;display:flex;align-items:center;font-size:14px}
   #wrongBar{order:3;align-items:center;padding-top:10px;border-top:1px solid var(--bd)}
   #wrongBar button{min-height:42px}
   #stat{order:4;font-size:12px;line-height:1.6;padding-top:10px;border-top:1px solid var(--bd)}
@@ -389,6 +392,13 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
           <p id="cloudMsg" class="cloud-msg" role="status"></p>
         </div>
       </details>
+      <details id="practiceFold" class="cloud-fold">
+        <summary>刷题设置</summary>
+        <div class="cloud-body">
+          <label class="chk"><input type="checkbox" id="cfgDropWrong"><span>答对后自动移出错题集</span></label>
+          <p class="cloud-tip">关闭后，答对仍计入「已掌握」，但题目会保留在错题集里，可用 <kbd>S</kbd> 或「✔ 已掌握，移出错题集」手动移出。剩余题口径：没答对过、且不在错题集的题。</p>
+        </div>
+      </details>
       <div id="wrongBar" class="row" data-ui="wrongTools" hidden style="margin-top:6px">
         <button type="button" data-w="export">⤓ 导出 错题集.txt</button>
         <button type="button" data-w="clear">✖ 清空错题记录</button>
@@ -528,6 +538,20 @@ const STATIC_MODE = @@STATIC_JSON@@;
 const DEMO = @@DEMO_JSON@@;
 const LS = @@LS_JSON@@;
 const UI_CONFIG_RAW = @@UI_CONFIG_JSON@@;
+// 科目模考配比：由 build_quiz.py 从科目注册表注入（未配置为 null）；缺省回落 60/5/10，与统一 /quiz/ 页和后端 createExam 口径一致。
+const EXAM_RATIO = @@EXAM_RATIO_JSON@@;
+const EXAM_RATIO_DEFAULT = {single: 60, multi: 5, judge: 10};
+
+// 取本机可用的模考题型配比：只接受 1–200 的整数，非法或缺失的键单独回落到默认值。
+function examRatioOf() {
+  const src = (EXAM_RATIO && typeof EXAM_RATIO === 'object' && !Array.isArray(EXAM_RATIO)) ? EXAM_RATIO : {};
+  const out = {};
+  ['single', 'multi', 'judge'].forEach(k => {
+    const n = +src[k];
+    out[k] = (Number.isInteger(n) && n >= 1 && n <= 200) ? n : EXAM_RATIO_DEFAULT[k];
+  });
+  return out;
+}
 
 // 从独立模块取公共实现，模板里只保留刷题交互逻辑。
 const {TYPE_DEFS, UI_MODULE_KEYS, normalizeState, hasData, mergeStates} = window.QuizCore;
@@ -746,6 +770,12 @@ let kw = st.kw || '';
 let orderCache = {key: '', list: []};
 // 刚答对的动态集合题先临时留在当前列表里展示反馈，翻到下一题时再移除。
 let heldId = 0;
+// R3 会话保留集：本次会话（刷新前）在「剩余题」里判定过的题号，答完当次仍留在列表可回看；不持久化。
+const sessionKept = new Set();
+// R2 开关：答对后是否自动移出错题集。缺 st.opts 的旧状态按默认（开启）处理，行为与老版本一致。
+function dropWrongOnCorrect() {
+  return !(st.opts && st.opts.dropWrongOnCorrect === false);
+}
 const canFetch = !PREVIEW && !STATIC_MODE && typeof fetch === 'function' && typeof location !== 'undefined' && /^https?:$/.test(location.protocol);
 // 云端探测只要求 HTTPS 页面和 fetch；静态部署页同样会探测跨源云端 API health，探测失败就不显示云面板。
 const canCloudProbe = !PREVIEW && typeof fetch === 'function' && typeof location !== 'undefined' && /^https?:$/.test(location.protocol);
@@ -881,7 +911,8 @@ function isWrongCollection(c){ return c === 'wrong' || c === 'wrongRemain'; }
 function isDynamicCollection(c){ return c === 'remain' || isWrongCollection(c); }
 function isMastered(q){ return !!st.right[q.id]; }
 function inCollection(q, col){
-  if (col === 'remain') return !isMastered(q);
+  // R1 剩余题 = 没答对过 且 不在错题集；R3 本会话判定过的题当次保留可回看，刷新后才消失。
+  if (col === 'remain') return sessionKept.has(q.id) || (!isMastered(q) && !st.wrong[q.id]);
   if (col === 'wrong') return !!st.wrong[q.id];
   if (col === 'wrongRemain') return !!st.wrong[q.id] && !isMastered(q);
   if (col === 'hot') return q.count > 1;
@@ -946,6 +977,8 @@ function syncControls(){
   if ($('#sort')) $('#sort').value = st.wrongSort;
   if ($('#kw')) $('#kw').value = st.kw || '';
   if ($('#kwClear')) $('#kwClear').hidden = !(st.kw || '');
+  // R2 回填「答对后自动移出错题集」勾选态。
+  if ($('#cfgDropWrong')) $('#cfgDropWrong').checked = dropWrongOnCorrect();
   applyUi();
 }
 
@@ -1084,7 +1117,7 @@ function parseRecordText(text){
     return {error: `这份备份属于「${obj.subject}」，当前页面是「${SUBJECT}」`};
   }
   const raw = (obj.state && typeof obj.state === 'object' && !Array.isArray(obj.state)) ? obj.state : obj;
-  const known = ['attempts', 'wrong', 'right', 'done', 'revealed', 'picks', 'types', 'collection', 'mode', 'idx', 'order', 'wrongSort', 'kw', 'exam', 'ui'];
+  const known = ['attempts', 'wrong', 'right', 'done', 'revealed', 'picks', 'types', 'collection', 'mode', 'idx', 'order', 'wrongSort', 'kw', 'exam', 'ui', 'opts'];
   if (!known.some(k => k in raw)) return {error: '文本里没有刷题学习记录字段'};
   return {state: normalizeState(raw)};
 }
@@ -1207,7 +1240,7 @@ function render(){
     if (isWrongCollection(st.collection) && !kw && !Object.keys(st.wrong).length) {
       msg = '错题集合还是空的。<br>切到「刷题模式」答题，答错的题会自动收进这里；也可以在题目上点「★ 加入错题集」。';
     } else if (st.collection === 'remain' && !kw && !st.types.length) {
-      msg = '剩余题目已经刷完，当前题库里的题都已掌握。可以切到「全部题目」复习，或换个题型 / 搜索条件。';
+      msg = '剩余题 = 没答对过、且不在错题集的题。当前题库里没有符合这个口径的题了（答对或收进错题集都会移出剩余题），可以切到「全部题目」复习，或换个题型 / 搜索条件。';
     } else if (st.collection === 'wrongRemain' && !kw) {
       msg = '剩余错题已经刷完，错题集里的题都已掌握或移出。';
     }
@@ -1261,6 +1294,8 @@ function card(q, m){
   if (q.count > 1) h += `<span class="tag hot">出现 ×${q.count}</span>`;
   if (ws.wrong > 0 || inWrong) h += `<span class="tag err">错 ${ws.wrong} / 共 ${ws.total}${ws.total ? ' · ' + rateText(ws) : ''}</span>`;
   if (inWrong) h += `<span class="tag ok">在错题集中</span>`;
+  // R2 保留模式的提示：答对过但因设置仍留在错题集的题，加一个短标签说明来源。
+  if (inWrong && st.right[q.id] && !dropWrongOnCorrect()) h += `<span class="tag">已答对·按设置保留</span>`;
   if (q.answerSource && q.answerSource !== '正确答案') {
     const hot = q.answerSource === '我的答案' || q.answerSource === '原页无答案' ? ' hot' : '';
     h += `<span class="tag${hot}">答案依据:${esc(q.answerSource)}</span>`;
@@ -1325,8 +1360,9 @@ function recordAttempt(q, ok, pickStr){
   a.total = Math.max(0, +a.total || 0) + 1;
   a.lastPick = pickStr || '';
   if (ok) {
-    delete st.wrong[q.id];
+    // R2：答对始终计入已掌握（right）；是否顺手移出错题集由 st.opts.dropWrongOnCorrect 决定（默认开=原行为）。
     st.right[q.id] = 1;
+    if (dropWrongOnCorrect()) delete st.wrong[q.id];
   } else {
     a.wrong = Math.max(0, +a.wrong || 0) + 1;
     a.lastWrongAt = Date.now();
@@ -1367,7 +1403,10 @@ function judge(p){
   const ok = p.join('') === (q.answerLetters || '').split('').sort().join('');
   recordAttempt(q, ok, p.join(''));
   st.revealed[q.id] = 1;
-  if (isDynamicCollection(st.collection)) heldId = ok ? q.id : 0;
+  // R3：剩余题判定后交给 sessionKept 会话保留（答完当次仍可回看），不再走 heldId；
+  // heldId 机制原样保留给 错题集/剩余错题，降低对既有行为的影响面。
+  if (st.collection === 'remain') sessionKept.add(q.id);
+  else if (isDynamicCollection(st.collection)) heldId = ok ? q.id : 0;
   window.__v = {id: q.id, ok, picked: p.join(''), ans: q.answerLetters || q.answer || ''};
   save(); render();
   if (ok) setTimeout(() => { if (window.__v && window.__v.id === q.id) next(); }, 650);
@@ -1394,7 +1433,9 @@ function markByKey(ok){
   const q = pool()[st.idx]; if (!q) return;
   recordAttempt(q, ok, (st.picks[q.id] || []).join(''));
   window.__v = null;
-  heldId = 0;
+  // R3：剩余题的 C/X 自评同样进会话保留集（当次回看，刷新后消失）；其余集合沿用 heldId 清零。
+  if (st.collection === 'remain') sessionKept.add(q.id);
+  else heldId = 0;
   const a = pool();
   if (ok && !a.some(x => x.id === q.id)) {
     // 动态集合里答对的题移出列表后，原位置就是下一道剩余题，避免多跳一题。
@@ -1455,7 +1496,9 @@ function exportBook(){
   sorted.forEach((q, i) => {
     const ws = wrongStat(q);
     const picked = (st.attempts[q.id] || {}).lastPick || (st.wrong[q.id] || {}).pick || '';
-    t += `${i + 1}. [${q.type}] ${q.stem}\n`;
+    // R2 提示联动：关闭「答对自动移出」后，导出里给已答对但仍保留的题加短标注。
+    const kept = (!dropWrongOnCorrect() && st.right[q.id]) ? '　（已答对·按设置保留）' : '';
+    t += `${i + 1}. [${q.type}] ${q.stem}${kept}\n`;
     displayOptions(q).forEach(o => {
       const correct = (q.answerLetters || '').includes(o.canon);
       const mine = !correct && picked.includes(o.canon);
@@ -1496,7 +1539,9 @@ function renderExam(){
       return;
     }
     const take = (type, n) => shuf(base.filter(q => q.type === type)).slice(0, n);
-    const ids = [...take('single', 60), ...take('multi', 5), ...take('judge', 10)].map(q => q.id);
+    // 配比按科目注册表配置（思政 40/15/15），未配置科目仍是 60/5/10。
+    const ratio = examRatioOf();
+    const ids = [...take('single', ratio.single), ...take('multi', ratio.multi), ...take('judge', ratio.judge)].map(q => q.id);
     st.exam = {ids, picks: {}, no: 0, start: Date.now(), submit: false, counted: false};
     save();
   }
@@ -1916,6 +1961,13 @@ function bindControls(){
   };
   const uiCompact = $('#uiCompact');
   if (uiCompact) uiCompact.onchange = () => setUiCompact(uiCompact.checked);
+  // R2 设置变更：写 st.opts（带 optsAt，随记录同步、跨设备按新者胜）后直接重渲（本地题库无 exclude 参数）。
+  const dropCb = $('#cfgDropWrong');
+  if (dropCb) dropCb.onchange = () => {
+    st.opts = {dropWrongOnCorrect: !!dropCb.checked, optsAt: Date.now()};
+    save();
+    render();
+  };
 }
 
 // 初始化：先按本地缓存渲染，再异步尝试从本地服务载入学习记录。
@@ -1931,6 +1983,7 @@ window.__api = {
   BANK, pool, basePool, render, buildTypes, chooseKey, judge, wrongStat, wrongSortList, normalizeState,
   mergeStates, applyCloudState, initCloud,
   recordAttempt, markMastered, markStar, markByKey, wrongAction, exportBook, examPick, card, card0,
+  examRatioOf,
   next, prev, reveal, syncControls, optionOrder, displayOptions, canonicalToDisplay, displayToCanonical,
   hasModeProgress, applyModeSwitch, requestModeSwitch, modeModalAction,
   openHelp, closeHelp, buildRecordText, parseRecordText, applyImportedState,
@@ -1940,6 +1993,8 @@ window.__api = {
   openPanel, closePanel, panelAction, panelIsOpen, initMobilePanel,
   applyUi, effectiveUi, setUiCompact, setUiModule, resetUi, openUiModal, closeUiModal, uiAction,
   uiConfig: () => UI_CONFIG,
+  // R1/R2/R3 暴露给回归测试：集合判定、会话保留集、行为开关读取。
+  inCollection, dropWrongOnCorrect, sessionKeptIds: () => Array.from(sessionKept),
   st: () => st, setState: (s) => { st = normalizeState(s); applyUi(); },
   setKw: (v) => { kw = v; },
   cloudManager: () => cloudMgr,

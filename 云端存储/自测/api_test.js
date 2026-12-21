@@ -799,6 +799,95 @@ try {
       && examAgain.json.items.map(q => q.uid).join(',') === examExclude.json.items.map(q => q.uid).join(','),
       'filtered exam stays deterministic for the same seed');
 
+    // R9：body.ratio 自定义题量配比（科目配比由注册表注入前端、前端随请求携带；未传保持旧默认）。
+    const xiRatio = await examClient.req('POST', '/subjects/xi-econ/exam', {
+      body: {seed: 'xi-40-15-15', ratio: {single: 40, multi: 15, judge: 15}},
+    });
+    ok(xiRatio.status === 200 && xiRatio.json.items.length === 70
+      && xiRatio.json.counts.single === 40 && xiRatio.json.counts.multi === 15 && xiRatio.json.counts.judge === 15,
+      'ratio 40/15/15 composes a 70-question paper');
+    ok(xiRatio.json.items.filter(q => q.type === 'single').length === 40
+      && xiRatio.json.items.filter(q => q.type === 'multi').length === 15
+      && xiRatio.json.items.filter(q => q.type === 'judge').length === 15,
+      'ratio counts match per-type grouped item numbers');
+    const xiDefault = await examClient.req('POST', '/subjects/xi-econ/exam', {body: {seed: 'xi-default'}});
+    ok(xiDefault.status === 200 && xiDefault.json.items.length === 75 && xiDefault.json.counts.single === 60
+      && xiDefault.json.counts.multi === 5 && xiDefault.json.counts.judge === 10,
+      'exam without ratio keeps the legacy 60/5/10 default');
+    const ratioEmpty = await examClient.req('POST', '/subjects/bigdata/exam', {body: {seed: 'empty-r', ratio: {}}});
+    ok(ratioEmpty.status === 200 && ratioEmpty.json.counts.single === 60 && ratioEmpty.json.counts.multi === 5
+      && ratioEmpty.json.counts.judge === 10, 'empty ratio object falls back to the default 60/5/10');
+    const ratioDetA = await examClient.req('POST', '/subjects/xi-econ/exam', {
+      body: {seed: 'xi-det', ratio: {single: 10, multi: 2, judge: 3}},
+    });
+    const ratioDetB = await examClient.req('POST', '/subjects/xi-econ/exam', {
+      body: {seed: 'xi-det', ratio: {single: 10, multi: 2, judge: 3}},
+    });
+    ok(ratioDetA.status === 200 && ratioDetA.json.items.length === 15
+      && ratioDetA.json.items.map(q => q.uid).join(',') === ratioDetB.json.items.map(q => q.uid).join(','),
+      'custom ratio stays deterministic for the same seed');
+    const ratioPartial = await examClient.req('POST', '/subjects/bigdata/exam', {
+      body: {seed: 'partial', ratio: {multi: 15}},
+    });
+    ok(ratioPartial.status === 200 && ratioPartial.json.counts.single === 60
+      && ratioPartial.json.counts.multi === 15 && ratioPartial.json.counts.judge === 10
+      && ratioPartial.json.items.length === 85, 'partial ratio keys keep other types at default counts');
+    // 池内题量不足时按实际返回（ids 构造小池：3 道多选 + 2 道单选）。
+    const fewMulti = await rawHttp('GET', '/subjects/bigdata/questions?types=multi&limit=3', {});
+    const fewSingle = await rawHttp('GET', '/subjects/bigdata/questions?types=single&limit=2', {});
+    const smallPool = fewMulti.json.items.concat(fewSingle.json.items).map(q => q.uid);
+    const ratioSmallPool = await examClient.req('POST', '/subjects/bigdata/exam', {
+      body: {seed: 'small-pool', ids: smallPool, ratio: {single: 40, multi: 15, judge: 15}},
+    });
+    ok(ratioSmallPool.status === 200 && ratioSmallPool.json.counts.single === 2
+      && ratioSmallPool.json.counts.multi === 3 && ratioSmallPool.json.counts.judge === 0
+      && ratioSmallPool.json.items.length === 5, 'ratio clamps to the questions available in a small pool');
+    const ratioTypes = await examClient.req('POST', '/subjects/bigdata/exam', {
+      body: {seed: 'rt', types: ['single'], ratio: {single: 40, multi: 15, judge: 15}},
+    });
+    ok(ratioTypes.status === 200 && ratioTypes.json.counts.single === 40 && ratioTypes.json.counts.multi === 0
+      && ratioTypes.json.counts.judge === 0 && ratioTypes.json.items.length === 40
+      && ratioTypes.json.items.every(q => q.type === 'single'), 'ratio combined with types draws only filtered types');
+    const ratioKw = await examClient.req('POST', '/subjects/bigdata/exam', {
+      body: {seed: 'rk', kw: needle, ratio: {single: 10, multi: 10, judge: 10}},
+    });
+    ok(ratioKw.status === 200 && ratioKw.json.items.every(q =>
+      q.stem.toLowerCase().includes(needle.toLowerCase()))
+      && ratioKw.json.items.length === ratioKw.json.counts.single + ratioKw.json.counts.multi + ratioKw.json.counts.judge
+      && ratioKw.json.items.length <= 30, 'ratio combined with kw stays inside the keyword pool');
+    const excludeSingles = await rawHttp('GET', '/subjects/bigdata/questions?types=single&limit=4', {});
+    const ratioExclude = await examClient.req('POST', '/subjects/bigdata/exam', {
+      body: {seed: 're', exclude: excludeSingles.json.items.map(q => q.uid), ratio: {single: 190, multi: 1, judge: 1}},
+    });
+    ok(ratioExclude.status === 200 && ratioExclude.json.counts.single === 186
+      && !ratioExclude.json.items.some(q => excludeSingles.json.items.some(e => e.uid === q.uid)),
+      'ratio combined with exclude clamps to the remaining pool');
+    const badRatioString = await examClient.req('POST', '/subjects/bigdata/exam', {body: {ratio: '60,5,10'}});
+    const badRatioArray = await examClient.req('POST', '/subjects/bigdata/exam', {body: {ratio: [60, 5, 10]}});
+    const badRatioNumber = await examClient.req('POST', '/subjects/bigdata/exam', {body: {ratio: 75}});
+    ok(badRatioString.status === 400 && badRatioString.json.error === 'invalid_ratio'
+      && badRatioArray.status === 400 && badRatioArray.json.error === 'invalid_ratio'
+      && badRatioNumber.status === 400 && badRatioNumber.json.error === 'invalid_ratio',
+      'non-object ratio returns 400 invalid_ratio');
+    const badRatioNegative = await examClient.req('POST', '/subjects/bigdata/exam', {body: {ratio: {single: -1}}});
+    const badRatioZero = await examClient.req('POST', '/subjects/bigdata/exam', {body: {ratio: {judge: 0}}});
+    const badRatioStrVal = await examClient.req('POST', '/subjects/bigdata/exam', {body: {ratio: {single: '40'}}});
+    const badRatioFloat = await examClient.req('POST', '/subjects/bigdata/exam', {body: {ratio: {multi: 2.5}}});
+    ok(badRatioNegative.status === 400 && badRatioNegative.json.error === 'invalid_ratio'
+      && badRatioZero.status === 400 && badRatioZero.json.error === 'invalid_ratio'
+      && badRatioStrVal.status === 400 && badRatioStrVal.json.error === 'invalid_ratio'
+      && badRatioFloat.status === 400 && badRatioFloat.json.error === 'invalid_ratio',
+      'negative/zero/string/float ratio values return 400 invalid_ratio');
+    const badRatioKey = await examClient.req('POST', '/subjects/bigdata/exam', {body: {ratio: {single: 40, short: 5}}});
+    ok(badRatioKey.status === 400 && badRatioKey.json.error === 'invalid_ratio', 'unknown ratio key returns 400');
+    const badRatioItem = await examClient.req('POST', '/subjects/bigdata/exam', {body: {ratio: {single: 201}}});
+    const badRatioTotal = await examClient.req('POST', '/subjects/bigdata/exam', {
+      body: {ratio: {single: 100, multi: 100, judge: 1}},
+    });
+    ok(badRatioItem.status === 400 && badRatioItem.json.error === 'invalid_ratio'
+      && badRatioTotal.status === 400 && badRatioTotal.json.error === 'invalid_ratio',
+      'ratio item >200 or total >200 returns 400 invalid_ratio');
+
     const badType = await rawHttp('GET', '/subjects/bigdata/questions?types=bad', {});
     ok(badType.status === 400 && badType.json.error === 'invalid_types', 'invalid types returns 400');
     const badLimit0 = await rawHttp('GET', '/subjects/bigdata/questions?limit=0', {});
@@ -949,6 +1038,16 @@ try {
     ok(examBadChapter.status === 400 && examBadChapter.json.error === 'invalid_chapter'
       && examBadPoint.status === 400 && examBadPoint.json.error === 'invalid_points',
       'exam rejects unknown chapter/points');
+    // ratio 与 chapter 组合：配比超过章节池内数量时按实际取（p9 共 43 题，远小于 200 配额）。
+    const examChapterRatio = await examClient.req('POST', '/subjects/bigdata/exam', {
+      body: {chapter: 'p9', seed: 'exam-ch-ratio', ratio: {single: 90, multi: 60, judge: 50}},
+    });
+    ok(examChapterRatio.status === 200 && examChapterRatio.json.items.length < 200
+      && examChapterRatio.json.items.length === examChapterRatio.json.counts.single
+        + examChapterRatio.json.counts.multi + examChapterRatio.json.counts.judge
+      && examChapterRatio.json.items.every(q => q.chapter === 'p9')
+      && examChapterRatio.json.counts.single > 0 && examChapterRatio.json.counts.judge > 0,
+      'ratio combined with chapter clamps to the chapter pool');
 
     // 临时目录导入：验证标签校验、无标签兼容、标签变化触发更新与版本递增。
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'quiz-tags-'));
@@ -1101,6 +1200,155 @@ try {
     } finally {
       fs.rmSync(tmpRoot, {recursive: true, force: true});
     }
+  }
+
+  section('14. question index endpoint (GET /subjects/:key/question-index)');
+  {
+    const idxAll = await rawHttp('GET', '/subjects/bigdata/question-index', {});
+    const topKeys = Object.keys(idxAll.json || {}).sort().join(',');
+    const itemKeys = idxAll.json && idxAll.json.items.length
+      ? Object.keys(idxAll.json.items[0]).sort().join(',') : '';
+    ok(idxAll.status === 200 && idxAll.json.subjectKey === 'bigdata' && idxAll.json.subjectName === '大数据分析'
+      && idxAll.json.version === 1 && idxAll.json.total === 337 && idxAll.json.offset === 0
+      && idxAll.json.limit === 1000 && idxAll.json.hasMore === false && idxAll.json.items.length === 337,
+      'index endpoint returns all 337 questions with default limit 1000');
+    ok(topKeys === 'hasMore,items,limit,offset,subjectKey,subjectName,total,version',
+      'index response top-level fields are exactly {subjectKey,subjectName,version,total,offset,limit,hasMore,items}');
+    ok(itemKeys === 'chapter,count,id,points,type', 'index items carry exactly {id,type,chapter,points,count}');
+    ok(!idxAll.json.items.some(q => 'stem' in q || 'options' in q || 'answer' in q
+      || 'answerLetters' in q || 'explain' in q || 'uid' in q || 'sources' in q),
+      'index items never expose stem/options/answer/explain/uid/sources');
+    ok(idxAll.json.items.every(q => ['single', 'multi', 'judge', 'short'].includes(q.type)
+      && Number.isInteger(q.id) && typeof q.chapter === 'string'
+      && Array.isArray(q.points) && Number.isInteger(q.count)),
+      'index item fields use grouped type plus id/chapter/points/count types');
+
+    const walkA = await rawHttp('GET', '/subjects/bigdata/questions?limit=200', {});
+    const walkB = await rawHttp('GET', '/subjects/bigdata/questions?limit=200&offset=200', {});
+    const walkIds = walkA.json.items.map(q => q.id).concat(walkB.json.items.map(q => q.id));
+    ok(walkA.status === 200 && walkB.status === 200
+      && walkIds.join(',') === idxAll.json.items.map(q => q.id).join(','),
+      'index id sequence equals the full /questions seq walk (index maps to page offsets)');
+
+    const b1 = await rawHttp('GET', '/subjects/bigdata/question-index?limit=100', {});
+    const b2 = await rawHttp('GET', '/subjects/bigdata/question-index?limit=100&offset=100', {});
+    const b3 = await rawHttp('GET', '/subjects/bigdata/question-index?limit=100&offset=200', {});
+    const b4 = await rawHttp('GET', '/subjects/bigdata/question-index?limit=100&offset=300', {});
+    const stitched = []
+      .concat(b1.json.items.map(q => q.id), b2.json.items.map(q => q.id),
+        b3.json.items.map(q => q.id), b4.json.items.map(q => q.id));
+    ok(b1.json.offset === 0 && b1.json.items.length === 100 && b1.json.hasMore === true
+      && b4.json.offset === 300 && b4.json.items.length === 37 && b4.json.hasMore === false
+      && stitched.join(',') === idxAll.json.items.map(q => q.id).join(','),
+      'offset+limit batches stitch back into the single-fetch id sequence with correct hasMore');
+    const overLimit = await rawHttp('GET', '/subjects/bigdata/question-index?limit=1001', {});
+    const zeroLimit = await rawHttp('GET', '/subjects/bigdata/question-index?limit=0', {});
+    ok(overLimit.status === 400 && overLimit.json.error === 'invalid_limit'
+      && /1–1000/.test(overLimit.json.message || '')
+      && zeroLimit.status === 400 && zeroLimit.json.error === 'invalid_limit',
+      'index limit range 1-1000 enforced with invalid_limit');
+
+    const baseIds = walkA.json.items.slice(0, 10).map(q => q.id);
+    const filterCases = [
+      'types=single', 'types=judge,multi', 'hot=1',
+      'kw=' + encodeURIComponent('Python'), 'chapter=p9&types=single', 'points=p1-op',
+      'exclude=' + baseIds.join(','),
+      'ids=' + encodeURIComponent(baseIds.slice(0, 5).map(id => 'bigdata:' + id).join(',')),
+    ];
+    for (const f of filterCases) {
+      const q = await rawHttp('GET', '/subjects/bigdata/questions?' + f + '&limit=200', {});
+      const x = await rawHttp('GET', '/subjects/bigdata/question-index?' + f, {});
+      const qIds = q.json.items.map(i => i.id);
+      // hot=1 在当前题库命中 0 题，只校验两端口 total 一致；其余用例要求非空避免空对空假通过。
+      const nonEmptyOk = f.startsWith('hot=') || q.json.total > 0;
+      ok(q.status === 200 && x.status === 200 && q.json.total === x.json.total && nonEmptyOk
+        && qIds.join(',') === x.json.items.map(i => i.id).slice(0, qIds.length).join(','),
+        'index matches /questions total and order for filter ' + f);
+    }
+
+    const ri1 = await rawHttp('GET', '/subjects/bigdata/question-index?order=rand&seed=idx-a', {});
+    const ri1b = await rawHttp('GET', '/subjects/bigdata/question-index?order=rand&seed=idx-a', {});
+    const ri2 = await rawHttp('GET', '/subjects/bigdata/question-index?order=rand&seed=idx-b', {});
+    const rq1 = await rawHttp('GET', '/subjects/bigdata/questions?order=rand&seed=idx-a&limit=200', {});
+    ok(ri1.status === 200 && ri1.json.items.length === 337 && ri1.json.total === 337,
+      'rand index returns the whole filtered pool in one batch');
+    ok(JSON.stringify(ri1.json.items.map(q => q.id)) === JSON.stringify(ri1b.json.items.map(q => q.id)),
+      'rand index is stable for the same seed');
+    ok(JSON.stringify(ri1.json.items.map(q => q.id)) !== JSON.stringify(ri2.json.items.map(q => q.id)),
+      'rand index changes with another seed');
+    ok(rq1.json.items.map(q => q.id).join(',') === ri1.json.items.map(q => q.id).slice(0, 200).join(','),
+      'rand index order matches /questions rand order for the same seed');
+    const idxIdsOrder = await rawHttp('GET', '/subjects/bigdata/question-index?order=ids&ids='
+      + encodeURIComponent([baseIds[3], baseIds[0], baseIds[2]].map(id => 'bigdata:' + id).join(',')), {});
+    ok(idxIdsOrder.status === 200 && idxIdsOrder.json.total === 3
+      && idxIdsOrder.json.items.map(q => q.id).join(',') === [baseIds[3], baseIds[0], baseIds[2]].join(','),
+      'index honours order=ids in the requested sequence');
+
+    const badOrder = await rawHttp('GET', '/subjects/bigdata/question-index?order=ids', {});
+    const badChapter = await rawHttp('GET', '/subjects/bigdata/question-index?chapter=p99', {});
+    const badTypes = await rawHttp('GET', '/subjects/bigdata/question-index?types=bad', {});
+    const badOffset = await rawHttp('GET', '/subjects/bigdata/question-index?offset=-1', {});
+    ok(badOrder.status === 400 && badOrder.json.error === 'invalid_order'
+      && badChapter.status === 400 && badChapter.json.error === 'invalid_chapter'
+      && badTypes.status === 400 && badTypes.json.error === 'invalid_types'
+      && badOffset.status === 400 && badOffset.json.error === 'invalid_offset',
+      'index rejects the same invalid params as /questions');
+
+    // tagScope 保护口径：手工建带标签科目并插入未打标/目录外知识点的脏题，索引与列表都应隐藏。
+    const idxBase = {type: 'single', typeGroup: 'single', optionsJson: '[]', answerLetters: 'A',
+      answer: 'A', answerSource: '正确答案', hotCount: 1, sourcesJson: '[]',
+      explainText: '解析', explainSource: '原页解析', status: 'active', updatedAtMs: clock};
+    await repository.upsertSubject({
+      subjectKey: 'idx-tag', name: '索引标签科目', dirName: '索引标签', sortOrder: 90, status: 'active',
+      questionCount: 4, singleCount: 4, multiCount: 0, judgeCount: 0, shortCount: 0, hotCount: 0,
+      version: 1, updatedAtMs: clock,
+      tags: {version: 1, chapters: [{key: 'c1', name: '章一'}, {key: 'c2', name: '章二'}],
+        points: [{key: 'c1-a', name: '点A', chapter: 'c1'}, {key: 'c2-a', name: '点B', chapter: 'c2'}]},
+    });
+    await repository.upsertQuestion(Object.assign({}, idxBase, {subjectKey: 'idx-tag', questionId: 1,
+      uid: 'idx-tag:1', seq: 1, stem: '有效一', contentHash: 'idx-h1', chapter: 'c1', pointsJson: JSON.stringify(['c1-a'])}));
+    await repository.upsertQuestion(Object.assign({}, idxBase, {subjectKey: 'idx-tag', questionId: 2,
+      uid: 'idx-tag:2', seq: 2, stem: '有效二', contentHash: 'idx-h2', chapter: 'c2', pointsJson: JSON.stringify(['c2-a'])}));
+    await repository.upsertQuestion(Object.assign({}, idxBase, {subjectKey: 'idx-tag', questionId: 3,
+      uid: 'idx-tag:3', seq: 3, stem: '未打标', contentHash: 'idx-h3', chapter: '', pointsJson: null}));
+    await repository.upsertQuestion(Object.assign({}, idxBase, {subjectKey: 'idx-tag', questionId: 4,
+      uid: 'idx-tag:4', seq: 4, stem: '目录外知识点', contentHash: 'idx-h4', chapter: 'c1', pointsJson: JSON.stringify(['c9-x'])}));
+    const tagIdx = await rawHttp('GET', '/subjects/idx-tag/question-index', {});
+    const tagQs = await rawHttp('GET', '/subjects/idx-tag/questions', {});
+    ok(tagIdx.status === 200 && tagIdx.json.total === 2 && tagQs.json.total === 2
+      && tagIdx.json.items.map(q => q.id).join(',') === '1,2'
+      && tagIdx.json.items.every(q => q.chapter && q.points.length > 0),
+      'tagged subject index applies the same tagScope protection as /questions');
+
+    // 无标签科目：不设 tagScope，全部 active 题可见，缺省 chapter=""、points=[]，且隐藏 archived。
+    await repository.upsertSubject({
+      subjectKey: 'idx-plain', name: '索引无标签科目', dirName: '索引无标签', sortOrder: 91, status: 'active',
+      questionCount: 2, singleCount: 2, multiCount: 0, judgeCount: 0, shortCount: 0, hotCount: 3,
+      version: 1, tags: null, updatedAtMs: clock,
+    });
+    await repository.upsertQuestion(Object.assign({}, idxBase, {subjectKey: 'idx-plain', questionId: 1,
+      uid: 'idx-plain:1', seq: 1, stem: '无标签题', contentHash: 'pl-h1', chapter: '', pointsJson: null, hotCount: 3}));
+    await repository.upsertQuestion(Object.assign({}, idxBase, {subjectKey: 'idx-plain', questionId: 2,
+      uid: 'idx-plain:2', seq: 2, stem: '自定义章节题', contentHash: 'pl-h2', chapter: 'zz', pointsJson: JSON.stringify(['anything'])}));
+    await repository.upsertQuestion(Object.assign({}, idxBase, {subjectKey: 'idx-plain', questionId: 3,
+      uid: 'idx-plain:3', seq: 3, stem: '归档题', contentHash: 'pl-h3', chapter: '', pointsJson: null, status: 'archived'}));
+    const plainIdx = await rawHttp('GET', '/subjects/idx-plain/question-index', {});
+    const plainQs = await rawHttp('GET', '/subjects/idx-plain/questions', {});
+    ok(plainIdx.status === 200 && plainIdx.json.total === 2 && plainQs.json.total === 2
+      && plainIdx.json.items.map(q => q.id).join(',') === '1,2'
+      && !plainIdx.json.items.some(q => q.id === 3),
+      'untagged subject index shows every active question and hides archived ones');
+    ok(plainIdx.json.items[0].chapter === '' && plainIdx.json.items[0].points.length === 0
+      && plainIdx.json.items[0].count === 3 && plainIdx.json.items[0].type === 'single',
+      'index defaults chapter to empty string, points to [] and count from hot_count');
+
+    const missingIdx = await rawHttp('GET', '/subjects/nope/question-index', {});
+    const plannedIdx = await rawHttp('GET', '/subjects/english/question-index', {});
+    const badKeyIdx = await rawHttp('GET', '/subjects/BIGDATA/question-index', {});
+    ok(missingIdx.status === 404 && missingIdx.json.error === 'subject_not_found'
+      && plannedIdx.status === 404 && plannedIdx.json.error === 'subject_not_found'
+      && badKeyIdx.status === 400 && badKeyIdx.json.error === 'invalid_subject_key',
+      'index returns the same subject errors as existing endpoints');
   }
 } catch (err) {
   failed++;

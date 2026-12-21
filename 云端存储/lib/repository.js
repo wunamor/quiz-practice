@@ -69,6 +69,21 @@ function escapeLike(value) {
   return String(value).replace(/[\\%_]/g, c => '\\' + c);
 }
 
+// 把题号索引查询行映射为 Service 需要的最小字段集（points_json 解析失败退化为空数组）。
+// 参数：row 只含 question_id/type_group/chapter_key/points_json/hot_count 的行；返回：索引行对象；无副作用。
+function mapQuestionIndexRow(row) {
+  let points = [];
+  try { points = row.points_json ? JSON.parse(row.points_json) || [] : []; } catch (e) { points = []; }
+  if (!Array.isArray(points)) points = [];
+  return {
+    question_id: num(row.question_id),
+    type_group: row.type_group,
+    chapter: row.chapter_key || '',
+    points,
+    hot_count: num(row.hot_count),
+  };
+}
+
 // 拼接题目筛选 WHERE 子句：ids 空数组由调用方短路，这里只处理非空列表。
 function buildQuestionFilter(subjectKey, opts) {
   const where = ["subject_key = ?", "status = 'active'"];
@@ -115,6 +130,23 @@ function buildQuestionFilter(subjectKey, opts) {
 
 // 随机顺序排序表达式：相同 seed 下跨页顺序稳定；seed 不同顺序不同。
 const RAND_ORDER_SQL = "ORDER BY MD5(CONCAT(?, ':', uid)) ASC, question_id ASC";
+
+// 生成题目查询的 ORDER BY 子句（列表与题号索引共用，保证两边顺序口径一致）：
+// rand 按 seed 稳定随机、ids 按传入题号顺序、hot 按出现次数降序、默认按 seq。
+// 参数：opts 查询选项；params 占位参数数组（本函数会向其中追加排序参数，追加顺序须在 where 参数之后、limit/offset 之前）。
+// 返回：ORDER BY SQL 片段；无其他副作用。
+function buildQuestionOrderSql(opts, params) {
+  if (opts.order === 'rand') {
+    params.push(String(opts.seed || '0'));
+    return RAND_ORDER_SQL;
+  }
+  if (opts.order === 'ids' && Array.isArray(opts.ids) && opts.ids.length) {
+    params.push(...opts.ids);
+    return 'ORDER BY FIELD(question_id, ' + opts.ids.map(() => '?').join(',') + ') ASC';
+  }
+  if (opts.hotOnly) return 'ORDER BY hot_count DESC, seq ASC, question_id ASC';
+  return 'ORDER BY seq ASC, question_id ASC';
+}
 
 // 把数据库 users 行转换为 Service 使用的字段（数字字段统一转 Number）。
 function mapUser(row) {
@@ -420,18 +452,7 @@ export function createMySqlRepository(db) {
       );
       const total = num(countRows[0] && countRows[0].n);
       const params = filter.params.slice();
-      let orderSql;
-      if (opts.order === 'rand') {
-        orderSql = RAND_ORDER_SQL;
-        params.push(String(opts.seed || '0'));
-      } else if (opts.order === 'ids' && Array.isArray(opts.ids) && opts.ids.length) {
-        orderSql = 'ORDER BY FIELD(question_id, ' + opts.ids.map(() => '?').join(',') + ') ASC';
-        params.push(...opts.ids);
-      } else if (opts.hotOnly) {
-        orderSql = 'ORDER BY hot_count DESC, seq ASC, question_id ASC';
-      } else {
-        orderSql = 'ORDER BY seq ASC, question_id ASC';
-      }
+      const orderSql = buildQuestionOrderSql(opts, params);
       params.push(opts.limit, opts.offset);
       const [rows] = await db.execute(
         'SELECT subject_key, question_id, uid, seq, type, type_group, stem, options_json, answer_letters, '
@@ -440,6 +461,30 @@ export function createMySqlRepository(db) {
         params
       );
       return {rows: rows.map(mapQuestion), total};
+    },
+
+    // 分页查询某科目题号索引：WHERE 与 ORDER 逻辑与 listQuestions 完全共用（buildQuestionFilter /
+    // buildQuestionOrderSql），只 SELECT 索引列（question_id/type_group/chapter_key/points_json/hot_count），
+    // 不取题干/选项/答案/解析，保证 payload 小；供 GET /subjects/:key/question-index 使用。
+    // 参数：subjectKey 科目 key；opts 含 offset/limit 与全部筛选口径；返回：{rows, total}；无副作用。
+    async listQuestionIndex(subjectKey, opts) {
+      if (Array.isArray(opts.ids) && opts.ids.length === 0) return {rows: [], total: 0};
+      const filter = buildQuestionFilter(subjectKey, opts);
+      const whereSql = 'WHERE ' + filter.where.join(' AND ');
+      const [countRows] = await db.execute(
+        `SELECT COUNT(*) AS n FROM questions ${whereSql}`,
+        filter.params
+      );
+      const total = num(countRows[0] && countRows[0].n);
+      const params = filter.params.slice();
+      const orderSql = buildQuestionOrderSql(opts, params);
+      params.push(opts.limit, opts.offset);
+      const [rows] = await db.execute(
+        'SELECT question_id, type_group, chapter_key, points_json, hot_count '
+        + `FROM questions ${whereSql} ${orderSql} LIMIT ? OFFSET ?`,
+        params
+      );
+      return {rows: rows.map(mapQuestionIndexRow), total};
     },
 
     // 模考组卷候选池：只取客观题（单选/多选/判断），按 seed 随机排序后由 Service 分组截取。

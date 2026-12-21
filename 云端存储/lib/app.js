@@ -271,6 +271,11 @@ export function createApp(opts = {}) {
         sendJson(res, 200, await service.listQuestions(segments[1], query));
         return;
       }
+      // 公开：题号索引（只含 id/type/chapter/points/count，供全量题号网格与刷新定位）。
+      if (head === 'subjects' && segments.length === 3 && segments[2] === 'question-index' && method === 'GET') {
+        sendJson(res, 200, await service.getQuestionIndex(segments[1], query));
+        return;
+      }
       // 公开：科目考纲标签目录与题目标签映射（供章节/知识点筛选与按章正确率统计）。
       if (head === 'subjects' && segments.length === 3 && segments[2] === 'tags' && method === 'GET') {
         sendJson(res, 200, await service.getSubjectTags(segments[1]));

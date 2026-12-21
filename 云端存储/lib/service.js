@@ -19,6 +19,13 @@ const MAX_FILTER_POINTS = 64;
 const DEFAULT_PAGE_LIMIT = 30;
 export const MAX_PAGE_LIMIT = 200;
 const MAX_FILTER_IDS = 1000;
+// 模考组卷默认题量配比（未传 ratio 时的旧行为，向后兼容旧前端）与总题数上限。
+const DEFAULT_EXAM_RATIO = {single: 60, multi: 5, judge: 10};
+const MAX_EXAM_TOTAL = 200;
+const EXAM_RATIO_KEYS = ['single', 'multi', 'judge'];
+// 题号索引端点专用上限：payload 只有索引字段，可以一次给更多（默认 1000 全量）。
+const DEFAULT_INDEX_LIMIT = 1000;
+const MAX_INDEX_LIMIT = 1000;
 
 // 读取环境变量配置，非法或缺失时使用默认值。
 export function loadConfig(env = process.env) {
@@ -153,6 +160,19 @@ function publicQuestion(q) {
   };
 }
 
+// 题号索引条目：只暴露题号网格需要的索引字段（id/type/chapter/points/count），
+// 刻意不含题干/选项/答案/解析——这是索引端点 payload 小的意义所在。
+// 参数：q 仓库返回的索引行（question_id/type_group/chapter/points/hot_count）；返回：对外条目对象；无副作用。
+function publicQuestionIndexItem(q) {
+  return {
+    id: q.question_id,
+    type: q.type_group,
+    chapter: q.chapter || '',
+    points: Array.isArray(q.points) ? q.points : [],
+    count: q.hot_count,
+  };
+}
+
 // 解析分页参数：非负整数，缺省用 fallback。
 function parseNonNegativeInt(value, fallback, code) {
   if (value === undefined || value === null || value === '') return fallback;
@@ -167,6 +187,17 @@ function parsePageLimit(value) {
   const n = Number(value);
   if (!Number.isInteger(n) || n < 1 || n > MAX_PAGE_LIMIT) {
     throw badRequest(`limit 需为 1–${MAX_PAGE_LIMIT} 的整数`, 'invalid_limit');
+  }
+  return n;
+}
+
+// 题号索引端点的每页条数：1–1000，默认 1000（不动 parsePageLimit 的 1–200 口径）。
+// 参数：query.limit 原始值；返回：整数；非法值抛 400 invalid_limit；无副作用。
+function parseIndexLimit(value) {
+  if (value === undefined || value === null || value === '') return DEFAULT_INDEX_LIMIT;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1 || n > MAX_INDEX_LIMIT) {
+    throw badRequest(`limit 需为 1–${MAX_INDEX_LIMIT} 的整数`, 'invalid_limit');
   }
   return n;
 }
@@ -280,6 +311,39 @@ function parseQuestionQuery(query, subjectKey) {
     chapter: parseChapter(query.chapter),
     points: parsePoints(query.points),
   };
+}
+
+// 解析模考题型配比（body.ratio）：可选对象，键只允许 single/multi/judge；
+// 每项须为 1–200 的整数（拒绝字符串/小数/负数/0），未传的题型回落默认配比 60/5/10，三种题型总数不得超过 200。
+// 参数：input.ratio 原始值；返回：整数 {single, multi, judge}；非法结构或取值抛 400 invalid_ratio；无副作用。
+// 「池内不足按实际」的钳制在 createExam 取题时完成，本函数不做题库查询。
+// TODO: 管理员后台配置科目默认配比（subjects 表 exam_config 列）落地后，缺省值应改读科目配置。
+function parseExamRatio(value) {
+  if (value === undefined || value === null) return {...DEFAULT_EXAM_RATIO};
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw badRequest('ratio 需为 JSON 对象（可含 single/multi/judge）', 'invalid_ratio');
+  }
+  for (const key of Object.keys(value)) {
+    if (!EXAM_RATIO_KEYS.includes(key)) {
+      throw badRequest('ratio 只支持 single/multi/judge 题型键', 'invalid_ratio');
+    }
+  }
+  const out = {};
+  for (const key of EXAM_RATIO_KEYS) {
+    const n = value[key];
+    if (n === undefined || n === null) {
+      out[key] = DEFAULT_EXAM_RATIO[key];
+      continue;
+    }
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > MAX_EXAM_TOTAL) {
+      throw badRequest(`ratio.${key} 需为 1–${MAX_EXAM_TOTAL} 的整数`, 'invalid_ratio');
+    }
+    out[key] = n;
+  }
+  if (out.single + out.multi + out.judge > MAX_EXAM_TOTAL) {
+    throw badRequest(`模考总题数不能超过 ${MAX_EXAM_TOTAL}`, 'invalid_ratio');
+  }
+  return out;
 }
 
 // 校验 chapter/points 是否在科目已导入的考纲目录中；无标签目录时不限制（兼容未导标签科目）。
@@ -627,20 +691,50 @@ export function createService(opts) {
     };
   }
 
-  // 公开：全真模考由后端组卷——按当前筛选池随机排序后取 60 单选 + 5 多选 + 10 判断（不足按实际）。
+  // 公开：题号索引（供前端全量题号网格 / 刷新定位）：筛选、排序、total 口径与 tagScope 保护
+  // 与 listQuestions 完全一致，但 items 只含索引字段 {id,type,chapter,points,count}，limit 上限放宽到 1000。
+  // 参数：rawKey 科目 key；query 查询参数（offset/limit/types/kw/chapter/points/ids/exclude/hot/order/seed）。
+  // 返回：{subjectKey,subjectName,version,total,offset,limit,hasMore,items}；非法参数抛与 listQuestions 相同错误码；无副作用。
+  async function getQuestionIndex(rawKey, query = {}) {
+    const subject = await requireActiveSubject(rawKey);
+    const subjectKey = subject.subject_key;
+    const opts = parseQuestionQuery(query, subjectKey);
+    validateTagFilter(subject, opts);
+    const offset = parseNonNegativeInt(query.offset, 0, 'invalid_offset');
+    const limit = parseIndexLimit(query.limit);
+    const tagScope = buildTagScope(subject);
+    const repoOpts = Object.assign({}, opts, {offset, limit});
+    if (tagScope) repoOpts.tagScope = tagScope;
+    const {rows, total} = await repository.listQuestionIndex(subjectKey, repoOpts);
+    const items = rows.map(publicQuestionIndexItem);
+    return {
+      subjectKey,
+      subjectName: subject.name,
+      version: subject.version,
+      total,
+      offset,
+      limit,
+      hasMore: offset + items.length < total,
+      items,
+    };
+  }
+
+  // 公开：全真模考由后端组卷——按当前筛选池随机排序后取 single/multi/judge 各 ratio 题（不足按实际）。
+  // body.ratio 可选 {single,multi,judge}，未传时保持旧默认 60/5/10；配比科目差异由注册表→前端注入 ratio 实现。
   async function createExam(rawKey, input = {}) {
     const subject = await requireActiveSubject(rawKey);
     const subjectKey = subject.subject_key;
     const opts = parseQuestionQuery(input, subjectKey);
     validateTagFilter(subject, opts);
+    const ratio = parseExamRatio(input.ratio);
     const tagScope = buildTagScope(subject);
     const repoOpts = Object.assign({}, opts, {order: 'rand'});
     if (tagScope) repoOpts.tagScope = tagScope;
     const rows = await repository.listExamPool(subjectKey, repoOpts);
     const pick = (type, n) => rows.filter(r => r.type_group === type).slice(0, n);
-    const singles = pick('single', 60);
-    const multis = pick('multi', 5);
-    const judges = pick('judge', 10);
+    const singles = pick('single', ratio.single);
+    const multis = pick('multi', ratio.multi);
+    const judges = pick('judge', ratio.judge);
     return {
       subjectKey,
       subjectName: subject.name,
@@ -806,7 +900,7 @@ export function createService(opts) {
   return {
     setup, register, login, authenticate, logout, me, updateUsername, updatePassword,
     getRecord, putRecord,
-    listSubjects, listQuestions, createExam, getSubjectTags,
+    listSubjects, listQuestions, getQuestionIndex, createExam, getSubjectTags,
     listUsers, adminCreateUser, adminUpdateUser,
     listInvites, createInvite, revokeInvite,
   };

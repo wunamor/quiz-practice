@@ -315,6 +315,23 @@ export function createMemoryRepository() {
         return {rows, total: sorted.length};
       },
 
+      // 题号索引：筛选/排序/total 与 listQuestions 完全同口径（matchesQuestion / sortQuestions），
+      // 只返回索引字段行，模拟 MySQL 版 listQuestionIndex 的最小 SELECT 结果。
+      async listQuestionIndex(subjectKey, opts) {
+        if (Array.isArray(opts.ids) && opts.ids.length === 0) return {rows: [], total: 0};
+        const filtered = Array.from(state.questions.values())
+          .filter(row => matchesQuestion(row, subjectKey, opts));
+        const sorted = sortQuestions(filtered, opts);
+        const rows = sorted.slice(opts.offset, opts.offset + opts.limit).map(row => ({
+          question_id: row.question_id,
+          type_group: row.type_group,
+          chapter: row.chapter || '',
+          points: Array.isArray(row.points) ? row.points.slice() : [],
+          hot_count: Number(row.hot_count) || 0,
+        }));
+        return {rows, total: sorted.length};
+      },
+
       async listExamPool(subjectKey, opts) {
         if (Array.isArray(opts.ids) && opts.ids.length === 0) return [];
         const filtered = Array.from(state.questions.values()).filter(row =>

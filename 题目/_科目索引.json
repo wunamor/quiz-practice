@@ -6,7 +6,8 @@
       "name": "大数据分析",
       "dir": "大数据分析",
       "order": 10,
-      "status": "active"
+      "status": "active",
+      "exam": {"single": 60, "multi": 5, "judge": 10}
     },
     {
       "key": "mysql",
@@ -62,7 +63,8 @@
       "name": "习近平经济思想概论",
       "dir": "习近平经济思想概论",
       "order": 90,
-      "status": "active"
+      "status": "active",
+      "exam": {"single": 40, "multi": 15, "judge": 15}
     }
   ]
 }

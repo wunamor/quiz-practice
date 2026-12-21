@@ -65,6 +65,17 @@ main{max-width:1040px;margin:0 auto;padding:18px 18px 28px}
 .qpos-btn{display:inline-flex;align-items:center;gap:5px;background:#131a21;border:1px solid var(--bd);border-radius:8px;padding:3px 9px;font-size:12px;font-weight:600;color:var(--fg);font-variant-numeric:tabular-nums;cursor:pointer}
 .qpos-btn:hover{border-color:var(--ac);color:#8fc0ff}
 .qpos-btn .qpos-icon{font-size:11px;color:var(--mut)}
+/* R8-① 合并题头：桌面端用 flex order 保持旧视觉（题号按钮在最左）；手机端窄屏样式改成 左徽章 / 右进度+星标。
+   qhead-star、nav-jump、q-dock 都是手机端专属，桌面端一律隐藏，不改桌面布局。 */
+.qhead-badges{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;order:2}
+.qhead-ops{display:inline-flex;align-items:center;gap:6px;order:1}
+.card-head .q-tags{order:3}
+.qhead-star{display:none;min-width:34px}
+.nav-jump{display:none}
+.q-dock{display:none}
+/* R8-④ 交卷按钮换琥珀描边色系，和 Primary 蓝、star 星标区分，降低误触概率。 */
+.exam-submit-btn{background:#2a1d0e;border-color:#a66b1f;color:var(--warn);font-weight:600}
+.exam-submit-btn:hover{background:#33240f;border-color:var(--warn)}
 .qtype-badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.02em;background:#1d2c44;border:1px solid #2d4a73;color:#8fc0ff}
 .q-tags{display:inline-flex;flex-wrap:wrap;gap:5px;align-items:center;min-width:0}
 .q-tags .tag{margin-right:0}
@@ -85,8 +96,9 @@ button.primary .kbd-hint{border-color:rgba(255,255,255,.32);color:rgba(255,255,2
 .tag.hot{background:#3a2a12;color:var(--warn)}
 .tag.err{background:#33161a;color:#ff8f9a}
 .tag.ok{background:#12301f;color:#7ef0a8}
-.tag.chapter{background:#1d2c44;color:#8fc0ff}
-.tag.point{background:#222a36;color:#c7d3e3}
+/* R8-③：章节/知识点标签降视觉权重（字号再小一点、颜色再浅一点），不与题干和徽章抢焦点。 */
+.tag.chapter{background:#1a2739;color:#7e9dc2;font-size:10px;padding:1px 6px}
+.tag.point{background:#1e2835;color:#aab8c9;font-size:10px;padding:1px 6px}
 /* 考纲标签筛选：章节单选 + 搜索 + 紧凑知识点胶囊多选，跟在题型/右侧筛选控件之后。 */
 .tag-filter{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start;width:100%;margin-top:8px;padding-top:8px;border-top:1px dashed var(--bd)}
 .chapter-select-wrap{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--mut);white-space:nowrap;flex:0 0 auto}
@@ -133,8 +145,21 @@ button.primary .kbd-hint{border-color:rgba(255,255,255,.32);color:rgba(255,255,2
 .jump-item.is-todo{background:#111820;border-color:var(--bd);color:var(--mut)}
 .jump-item.is-current{box-shadow:0 0 0 2px var(--ac);border-color:var(--ac);background:#1d2c44;color:#d6eaff;font-weight:700}
 .jump-item.is-wrong.is-current{background:#3b1e23;border-color:var(--ac);color:#ffb3ba;box-shadow:0 0 0 2px var(--ac)}
-/* 判题锁：本次访问已判定，选项不再响应点击。 */
-.opt.locked{cursor:default;opacity:.62}
+/* R4 弹窗内题型胶囊：只显示索引里实际存在的题型，点击多选（OR）过滤网格。 */
+.jump-types{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 10px}
+.jump-type-pill{display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border-radius:999px;border:1px solid var(--bd);background:#141c25;color:#c7d3e3;font-size:12px;cursor:pointer;transition:border-color .12s,background .12s,color .12s}
+.jump-type-pill:hover{border-color:#3b5678;color:var(--fg)}
+.jump-type-pill[aria-pressed="true"]{background:#1d3a5e;border-color:var(--ac);color:#d6eaff;font-weight:600}
+/* R4 网格分页/定位条：每屏最多 100 个题号，上一页/下一页 + 跳转到题号（回车定位）。 */
+.jump-pager{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;font-size:12px;color:var(--mut)}
+.jump-pager .jump-page-note{flex:1 1 auto;min-width:80px;text-align:center;font-variant-numeric:tabular-nums}
+.jump-pager input{width:86px;padding:5px 8px;font-size:13px}
+.jump-pager button[disabled]{opacity:.45;cursor:default}
+/* 判题锁：本次访问已判定，选项不再响应点击。
+   R10 修复：不再整体压暗 opacity——那会把已标红/绿的选项一起变灰（用户看到的「方框失效 / 选项发灰」）；
+   只取消悬停高亮，并给「未选中且未判定」的选项极轻降饱和，保证正确/错误/已选框颜色完整可见。 */
+.opt.locked{cursor:default}
+.opt.locked:not(.right):not(.wrong):not(.sel){filter:saturate(.85)}
 .opt.locked:hover{border-color:var(--bd)}
 .stem{font-size:16px;margin:12px 0 14px;white-space:pre-wrap;word-break:break-word;line-height:1.75}
 .opt{display:flex;gap:10px;padding:9px 12px;border:1px solid var(--bd);border-radius:9px;margin:7px 0;cursor:pointer;transition:.12s}
@@ -322,12 +347,17 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
   header{position:static;backdrop-filter:none;padding:calc(8px + env(safe-area-inset-top,0px)) 10px 8px}
   .topbar{display:block}
   .brand{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;min-width:0}
+  /* R8-②：手机端顶栏不再同时显示「页面大标题 + 科目下拉」（两边都会被截断）。
+     大标题隐藏，科目下拉升格为无边框主标题：完整显示科目名、点击即切科；右侧只保留交卷入口与 ⚙。 */
+  .brand h1{display:none}
+  .subject-label{display:none}
+  .subject-wrap{flex:1 1 auto;min-width:0}
+  .subject-wrap select{max-width:none;min-width:0;flex:0 1 auto;border:0;background:transparent;font-size:16px;font-weight:700;padding:8px 2px;box-shadow:none;text-overflow:ellipsis}
+  .subject-wrap select:focus{box-shadow:none}
+  #examSubmitTop{min-height:40px;padding:6px 12px;font-size:14px;flex:0 0 auto}
   /* 手机端筛选入口收进设置抽屉：顶栏外不再显示摘要栏与展开按钮。 */
   .filter-bar{display:none}
   .filter-toggle-btn{min-height:38px;padding:6px 10px;font-size:13px}
-  .brand h1{flex:1;min-width:0;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .subject-wrap{flex:0 1 auto;min-width:0}
-  .subject-wrap select{max-width:108px;min-height:36px;font-size:13px;padding:4px 6px}
   .pager-note button{min-height:36px}
   .panel-toggle{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:44px;height:44px;padding:0;border-radius:10px;font-size:20px;line-height:1}
   .panel-mask{display:block;position:fixed;inset:0;z-index:35;background:rgba(5,8,12,.62)}
@@ -365,6 +395,9 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
   /* 无字占位标签：只撑出与左侧“顺序”等标签相同的一行高度，让按钮与下拉框底部对齐。 */
   .shuffle-label{display:block;visibility:hidden;font-size:13px;line-height:inherit;margin:0}
   .shuffle-wrap>button{margin-top:auto}
+  /* 刷题设置折叠区排在错题工具栏之前（同为 order:4，按 DOM 顺序显示在 #wrongBar 上方）。 */
+  #practiceFold{order:4;margin-top:0}
+  #practiceFold>summary{min-height:42px;display:flex;align-items:center;font-size:14px}
   #wrongBar{order:4;align-items:center;padding-top:10px;border-top:1px solid var(--bd)}
   #wrongBar button{min-height:42px}
   #stat{order:5;font-size:12px;line-height:1.6;padding-top:10px;border-top:1px solid var(--bd)}
@@ -379,14 +412,31 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
   .cloud-grid.fields>.cloud-field{flex:1 1 100%}
   .cloud-grid.fields>button{width:100%}
   .hint{display:none}
-  main{padding:10px 10px calc(22px + env(safe-area-inset-bottom,0px))}
+  /* R8-④：底部吸底栏用 fixed（sticky 在「栏是卡片最后一个元素」时没有位移空间），
+     主内容补 96px + 安全区 padding-bottom，避免吸底栏遮挡选项与答案区。 */
+  main{padding:10px 10px calc(96px + env(safe-area-inset-bottom,0px))}
+  /* R8-①：手机端删除孤立的 #context 题头行（集合/模式徽章信息并入题卡头部一行），桌面端 #context 保持不变。 */
+  #context{display:none}
   .context{gap:0;margin:0 2px 8px;min-height:0;font-size:12px}
   .ctx-badge,.ctx-mode,.ctx-filter{display:none}
   .ctx-sub{width:auto;color:var(--mut)}
   .card{padding:14px 13px;margin-bottom:12px;border-radius:12px}
   .card-head{gap:6px}
   .qpos-btn{min-height:34px;padding:4px 9px}
+  /* R8-① 手机端题头一行分层级：左=题型·分值徽章，右=进度 + 星标；知识点标签换行独立成行，不挤压进度。 */
+  .qhead-badges{order:1}
+  .qhead-ops{order:2;margin-left:auto}
+  .card-head .q-tags{flex-basis:100%}
+  .qhead-star{display:inline-flex;align-items:center;justify-content:center;min-width:38px;min-height:36px;font-size:16px}
   .card-footer{gap:8px;margin-top:12px;padding-top:10px}
+  /* R8-④：卡片内旧导航条与星标按钮让位给吸底栏/卡片头（显示答案、自评按钮留在选项之后的卡片内）。 */
+  .card-footer .action-nav{display:none}
+  .card-footer [data-a="star"],.card-footer [data-a="master"]{display:none}
+  .q-dock{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:9;gap:8px;align-items:center;background:var(--card);border-top:1px solid var(--bd);padding:8px 12px calc(10px + env(safe-area-inset-bottom,0px))}
+  .q-dock .nav-btn{flex:1 1 0;min-width:0;min-height:46px;font-size:14px}
+  /* R8-④：下一题为主操作，宽度略大方便拇指点击；题号居中为固定小按钮。 */
+  .q-dock .nav-btn[data-a="next"],.q-dock .nav-btn[data-e="next"]{flex:1.5 1 0}
+  .q-dock .nav-jump{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;min-width:66px;min-height:46px;font-size:14px}
   .action-main{gap:6px}
   .action-main button{flex:1 1 auto;min-height:44px;font-size:14px}
   .action-nav .nav-btn{flex:1 1 0;min-width:0;min-height:44px;font-size:14px}
@@ -399,6 +449,11 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
   .jump-modal{width:100%;max-height:86vh;max-height:86dvh}
   .jump-grid{grid-template-columns:repeat(auto-fill,minmax(38px,1fr));gap:6px}
   .jump-item{min-height:40px;font-size:13px}
+  /* 手机端：题型胶囊与分页条加大点击热区，输入框保持 16px 防 iOS 聚焦缩放。 */
+  .jump-type-pill{min-height:34px;padding:6px 12px;font-size:13px}
+  .jump-pager{gap:6px}
+  .jump-pager input{min-height:38px;width:96px;font-size:16px}
+  .jump-pager button{min-height:36px}
   input,select,textarea{font-size:16px}
   .modal-mask{padding:calc(12px + env(safe-area-inset-top,0px)) 12px calc(12px + env(safe-area-inset-bottom,0px))}
   .modal,.modal.help,.modal.record{width:100%;max-height:86vh;max-height:86dvh;overflow:auto;padding:14px}
@@ -415,9 +470,8 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
   <div class="topbar">
     <div class="brand">
       <h1 id="appTitle">期末刷题</h1>
-      <label id="subjectWrap" class="subject-wrap" title="切换科目（局部刷新，不重载页面）">科目
-        <select id="subject" aria-label="选择科目"></select>
-      </label>
+      <label id="subjectWrap" class="subject-wrap" title="切换科目（局部刷新，不重载页面）"><span class="subject-label">科目</span><select id="subject" aria-label="选择科目"></select></label>
+      <button type="button" id="examSubmitTop" class="exam-submit-btn" data-e="submit" hidden aria-label="交卷并批改">交卷</button>
       <button type="button" id="panelToggle" class="panel-toggle" data-p="toggle" aria-controls="settingsPanel" aria-expanded="false" aria-label="打开设置" title="设置">
         <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       </button>
@@ -578,6 +632,13 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
           <p id="cloudMsg" class="cloud-msg" role="status"></p>
         </div>
       </details>
+      <details id="practiceFold" class="cloud-fold">
+        <summary>刷题设置</summary>
+        <div class="cloud-body">
+          <label class="chk"><input type="checkbox" id="cfgDropWrong"><span>答对后自动移出错题集</span></label>
+          <p class="cloud-tip">关闭后，答对仍计入「已掌握」，但题目会保留在错题集里，可用 <kbd>S</kbd> 或「★ 移出错题集」手动移出。剩余题口径：没答对过、且不在错题集的题。</p>
+        </div>
+      </details>
       <div id="wrongBar" class="row" data-ui="wrongTools" hidden style="margin-top:6px">
         <button type="button" data-w="export">⤓ 导出 错题集.txt</button>
         <button type="button" data-w="clear">✖ 清空错题记录</button>
@@ -641,7 +702,7 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
     <dl class="kbd-grid">
       <dt><kbd>A</kbd>~<kbd>F</kbd> / <kbd>1</kbd>~<kbd>6</kbd></dt><dd>选择选项；单选、判断选完自动跳下一题，多选可反复勾选</dd>
       <dt><kbd>←</kbd> / <kbd>K</kbd>　<kbd>→</kbd> / <kbd>J</kbd></dt><dd>上一题 / 下一题</dd>
-      <dt><kbd>Enter</kbd></dt><dd>交卷并批改</dd>
+      <dt><kbd>Enter</kbd></dt><dd>交卷并批改（先弹二次确认，未做完会提示剩余题数）</dd>
     </dl>
     <ul class="help-list">
       <li>切换模式确认框、题号跳转弹窗打开时，答题和翻题快捷键暂停，<kbd>Esc</kbd> 关闭当前弹窗。</li>
@@ -669,8 +730,10 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
       <button type="button" id="jumpClose" data-j="close" title="关闭" aria-label="关闭题号跳转">×</button>
     </div>
     <p id="jumpNote" class="help-note"></p>
+    <div id="jumpTypes" class="jump-types" role="group" aria-label="题型筛选（多选，不选=全部）" hidden></div>
     <div class="jump-legend" id="jumpLegend" aria-hidden="true"></div>
     <div id="jumpGrid" class="jump-grid" role="group" aria-label="题号网格"></div>
+    <div id="jumpPager" class="jump-pager" hidden></div>
     <div class="modal-bar">
       <button type="button" class="primary" data-j="close">关闭</button>
     </div>
@@ -762,6 +825,16 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
     return {compact: !!raw.compact, modules, updatedAt};
   }
 
+  // 刷题行为配置（目前只有「答对后自动移出错题集」开关）：默认开启，保持老版本行为；
+  // 只接受 boolean 的 dropWrongOnCorrect，脏数据/缺省一律回落到默认值。
+  function normalizeOpts(raw) {
+    const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+    return {
+      dropWrongOnCorrect: typeof src.dropWrongOnCorrect === 'boolean' ? src.dropWrongOnCorrect : true,
+      optsAt: Number.isFinite(+src.optsAt) ? Math.max(0, +src.optsAt) : 0,
+    };
+  }
+
   // 兼容旧版 localStorage 的 wrong:{id:{n,pick,at}} / wrong:{id:n} 结构，统一迁移到新版状态。
   function normalizeState(raw) {
     const src = (raw && typeof raw === 'object') ? raw : {};
@@ -789,6 +862,8 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
       exam: src.exam && typeof src.exam === 'object' ? src.exam : null,
       shuffleNonce: Number.isFinite(+src.shuffleNonce) ? +src.shuffleNonce : 0,
       ui: normalizeUi(src.ui),
+      // 刷题行为配置（答对是否移出错题集），随记录同步。
+      opts: normalizeOpts(src.opts),
     };
     migrateLegacyWrong(src, s);
     normalizeAttempts(s);
@@ -876,6 +951,19 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
     return (+cloudUi.updatedAt || 0) > (+localUi.updatedAt || 0) ? copyUi(cloudUi) : copyUi(localUi);
   }
 
+  // 深拷贝行为配置，避免合并后两端对象互相引用。
+  function copyOpts(o) {
+    const n = normalizeOpts(o);
+    return {dropWrongOnCorrect: n.dropWrongOnCorrect, optsAt: n.optsAt};
+  }
+
+  // 合并行为配置：optsAt 更新的一边生效；时间相同保留本机（与 pickNewerUi 同策略）。
+  function pickNewerOpts(localOpts, cloudOpts) {
+    const a = normalizeOpts(localOpts);
+    const b = normalizeOpts(cloudOpts);
+    return b.optsAt > a.optsAt ? copyOpts(b) : copyOpts(a);
+  }
+
   // 按题合并本机与云端记录：进度统计取并集；界面/当前题号等设置保留本机，界面配置取最近修改的一边。
   function mergeStates(localRaw, cloudRaw) {
     const a = normalizeState(localRaw);
@@ -885,13 +973,21 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
     new Set([...Object.keys(a.attempts), ...Object.keys(b.attempts)]).forEach(id => {
       out.attempts[id] = mergeAttempt(a.attempts[id], b.attempts[id]);
     });
-    // 2) wrong / right：任一端已标记「会」就算已掌握，否则保留较新的错题记录
+    // 先定行为配置：规则 2 的错题丢弃策略依赖合并后的 dropWrongOnCorrect。
+    out.opts = pickNewerOpts(a.opts, b.opts);
+    // 2) wrong / right：任一端已标记「会」就算已掌握；错题条目是否随答对丢弃取决于设置开关
     out.wrong = {};
     out.right = {};
     new Set([...Object.keys(a.wrong), ...Object.keys(b.wrong), ...Object.keys(a.right), ...Object.keys(b.right)]).forEach(id => {
-      if (a.right[id] || b.right[id]) { out.right[id] = 1; return; }
+      if (a.right[id] || b.right[id]) {
+        out.right[id] = 1;
+        // 「答对后自动移出错题集」开启（默认）才丢弃 wrong 条目；
+        // 关闭时保留较新的 wrong 条目，否则跨设备同步会抹掉用户想保留的错题。
+        if (out.opts.dropWrongOnCorrect) return;
+      }
       const wa = a.wrong[id];
       const wb = b.wrong[id];
+      if (!wa && !wb) return;
       out.wrong[id] = Object.assign({}, (wb && (!wa || (wb.at || 0) > (wa.at || 0))) ? wb : wa);
     });
     // 3) done：优先级 1（答对）> 'reveal'（已看答案）> 0（答错）
@@ -908,7 +1004,7 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
   }
 
   global.QuizCore = {
-    TYPE_DEFS, UI_MODULE_KEYS, objCopy, normalizeUi, normalizeState, hasData,
+    TYPE_DEFS, UI_MODULE_KEYS, objCopy, normalizeUi, normalizeOpts, normalizeState, hasData,
     utf8ByteLength, stateSizeBytes, mergeStates,
   };
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -1863,13 +1959,18 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
 
 // 统一刷题单页应用：科目下拉切换只重绘本页局部内容；题库通过后端分页接口获取，
 // 搜索 / 随机顺序 / 错题集 / 全真模考均按当前科目与筛选条件走后端，剩余题量不足或进度靠后时自动预取下一页。
-const SUBJECTS = [{"key": "bigdata", "name": "大数据分析", "dir": "大数据分析", "order": 10, "questionCount": 337, "counts": {"single": 190, "multi": 25, "judge": 65, "short": 57}, "hotCount": 0}, {"key": "xi-econ", "name": "习近平经济思想概论", "dir": "习近平经济思想概论", "order": 90, "questionCount": 620, "counts": {"single": 320, "multi": 150, "judge": 150, "short": 0}, "hotCount": 0}];
+const SUBJECTS = [{"key": "bigdata", "name": "大数据分析", "dir": "大数据分析", "order": 10, "questionCount": 337, "counts": {"single": 190, "multi": 25, "judge": 65, "short": 57}, "hotCount": 0, "exam": {"single": 60, "multi": 5, "judge": 10}}, {"key": "xi-econ", "name": "习近平经济思想概论", "dir": "习近平经济思想概论", "order": 90, "questionCount": 620, "counts": {"single": 320, "multi": 150, "judge": 150, "short": 0}, "hotCount": 0, "exam": {"single": 40, "multi": 15, "judge": 15}}];
 const API_BASE = "https://api.774822.xyz/api/cloud";
 const UI_CONFIG_RAW = {"compact": true, "modules": {"search": true, "saveState": true, "record": true, "cloud": true, "progress": true, "types": true, "collection": true, "mode": true, "order": true, "sort": true, "shuffle": true, "wrongTools": true, "stat": true, "shortcutHint": true, "contextBadges": true, "contextFilter": true, "cardTags": true, "verdict": true, "explain": true, "source": true, "answerNote": true, "actions": true}, "compactModules": {"saveState": false, "stat": false, "shortcutHint": false, "contextBadges": false, "contextFilter": false, "cardTags": false, "source": false, "answerNote": false}};
 const PAGE_SIZE = 30;
 const PREFETCH_RATIO = 0.65;
 const PREFETCH_REMAIN = 8;
 const MAX_FILTER_IDS = 1000;
+// R4 题号索引：后端 /question-index 单批上限 1000（与 MAX_FILTER_IDS 同口径），弹窗网格每屏 100 个题号。
+const INDEX_LIMIT = 1000;
+const JUMP_PAGE_SIZE = 100;
+// R4-5 锚定加载：目标题号在窗口内偏前 15 题处起页，前后都留出可翻题的上下文。
+const ANCHOR_LEAD = 15;
 const LS_PREFIX = 'xxtquiz::';
 const LEGACY_SHARED_KEY = 'xxtquiz::期末考试 · 期末刷题';
 
@@ -2074,6 +2175,22 @@ let st = normalizeState({});
 let kw = '';
 let pointSearch = '';
 let heldId = 0;
+// R5：正在做「存档题号锚定恢复」时记目标全局下标（0=无）。render 见窗口不含该下标且恢复在途时
+// 不进正常渲染（否则会无条件夹到窗口末尾，正是刷新后题号被夹到第 30 题的旧 bug）。
+let anchorRestore = 0;
+// R3 会话保留集：本次会话（刷新前）在「剩余题」里判定过的题号，跨科目用 `<key>:<id>` 作键防串号。
+// 故意不持久化：答完的剩余题当次仍留在列表可回看，刷新（新会话）后自然消失。
+const sessionKept = new Set();
+function sessionKeptAdd(id) {
+  if (active && Number.isInteger(id)) sessionKept.add(`${active.key}:${id}`);
+}
+function sessionKeptHas(id) {
+  return !!active && sessionKept.has(`${active.key}:${id}`);
+}
+// R2 开关：答对后是否自动移出错题集。缺 st.opts 的旧状态一律按默认（开启）处理，行为与老版本一致。
+function dropWrongOnCorrect() {
+  return !(st.opts && st.opts.dropWrongOnCorrect === false);
+}
 // 临时隐藏当前题答案（只影响当前显示，不改 persisted revealed / done）；切题、切科、改筛选时清空。
 let answerHiddenId = 0;
 let filterOpen = false;
@@ -2755,14 +2872,21 @@ let orderCache = {key: '', list: []};
 
 function freshBankState() {
   return {
+    // R4 窗口模型：items 是按全局顺序排列的连续片段，baseOffset = 片段第一个元素的全局下标，
+    // 即「全局下标 g 的题目在窗口内 ⇔ g-baseOffset ∈ [0, items.length)」。loadMore 仍从窗口尾追加（baseOffset 不变）。
     items: [], byId: new Map(), total: 0, nextOffset: 0, hasMore: false,
+    baseOffset: 0, bankVersion: 0, windowPromise: null,
     loadedOnce: false, loading: false, loadingMore: false, error: null, moreError: null,
     querySig: null, queryDesc: null, queryParams: null, needReload: true,
     reqId: 0, controller: null, firstPromise: null, morePromise: null,
   };
 }
 let bank = freshBankState();
-function resetBankObject() { bank = freshBankState(); }
+// 换科目 / 重新初始化时整份丢弃窗口；R4 的全量题号索引缓存也一并失效（缓存键含 subjectKey）。
+function resetBankObject() {
+  bank = freshBankState();
+  invalidateJumpIndexCache();
+}
 
 function normalizeQuestion(raw, subjectKey) {
   const id = Number(raw && raw.id);
@@ -2796,6 +2920,19 @@ function randSeed() {
 }
 function masteredIds() {
   return Object.keys(st.right || {}).map(Number).filter(id => Number.isInteger(id) && id > 0 && st.right[id]);
+}
+// R1 剩余题口径：已掌握 ∪ 错题集里的题，去重升序。这些题号都不该再进「剩余题」。
+function remainExcludeIds() {
+  const ids = new Set(masteredIds());
+  Object.keys(st.wrong || {}).forEach(k => {
+    const id = Number(k);
+    if (Number.isInteger(id) && id > 0 && st.wrong[k]) ids.add(id);
+  });
+  return Array.from(ids).sort((a, b) => a - b);
+}
+// 分页/组卷要排除的题号 = remainExcludeIds 减去本会话保留的题（R3），否则答过的题后端不再返回、无法回看。
+function remainExcludeForQuery() {
+  return remainExcludeIds().filter(id => !sessionKeptHas(id));
 }
 function sortWrongIds(ids) {
   const arr = ids.map(id => ({id}));
@@ -2839,9 +2976,10 @@ function buildBankQuery() {
     params.ids = ids.slice(0, MAX_FILTER_IDS).map(id => `${active.key}:${id}`).join(',');
   } else {
     if (coll === 'remain') {
-      const mastered = masteredIds();
-      desc.exclude = mastered;
-      if (mastered.length) params.exclude = mastered.slice(0, MAX_FILTER_IDS).map(id => `${active.key}:${id}`).join(',');
+      // R1：exclude 不只已掌握，还包含错题集里的题；R3：本会话答过（保留可回看）的题号要减掉。
+      const excl = remainExcludeForQuery();
+      desc.exclude = excl;
+      if (excl.length) params.exclude = excl.slice(0, MAX_FILTER_IDS).map(id => `${active.key}:${id}`).join(',');
     }
     if (coll === 'hot' || desc.hot) params.hot = 1;
     if (desc.order === 'rand') {
@@ -2868,20 +3006,15 @@ function cancelBankLoad() {
   bank.loadingMore = false;
   bank.firstPromise = null;
   bank.morePromise = null;
+  bank.windowPromise = null; // R4 锚定加载同样作废
 }
 
-function startBankReload() {
-  cancelBankLoad();
-  const rt = active;
-  if (!rt) return Promise.resolve();
-  const built = buildBankQuery();
-  const myReq = bank.reqId;
-  bank.needReload = false;
-  bank.queryDesc = built.desc;
-  bank.querySig = built.desc.sig;
-  bank.queryParams = built.params;
+// 把窗口字段重置为「未加载」：R4 窗口模型下 baseOffset/bankVersion/windowPromise 一并归零，
+// 保证新查询从全局下标 0 起页、旧锚定请求的回写被 reqId 守卫丢弃。
+function resetBankWindowFields() {
   bank.items = [];
   bank.byId = new Map();
+  bank.baseOffset = 0;
   bank.total = 0;
   bank.nextOffset = 0;
   bank.hasMore = false;
@@ -2892,6 +3025,21 @@ function startBankReload() {
   bank.loadingMore = false;
   bank.firstPromise = null;
   bank.morePromise = null;
+}
+function startBankReload() {
+  cancelBankLoad();
+  // R5：窗口/查询即将整体重建，旧的锚点恢复与索引缓存不再有效。
+  anchorRestore = 0;
+  clearJumpIndexCache();
+  const rt = active;
+  if (!rt) return Promise.resolve();
+  const built = buildBankQuery();
+  const myReq = bank.reqId;
+  bank.needReload = false;
+  bank.queryDesc = built.desc;
+  bank.querySig = built.desc.sig;
+  bank.queryParams = built.params;
+  resetBankWindowFields();
   if (built.desc.empty || !built.params) {
     bank.loadedOnce = true;
     return Promise.resolve();
@@ -2906,9 +3054,12 @@ function startBankReload() {
   bank.controller = controller;
   const query = Object.assign({}, built.params, {offset: 0});
   const p = apiAdapter.getQuestions(rt.key, query, controller ? {signal: controller.signal} : undefined)
-    .then(data => {
+    .then(async data => {
       if (myReq !== bank.reqId || rt !== active) return;
       applyBankPage(data, true, query);
+      // R5：存档题号在窗口外时先锚定加载目标页，再渲染；锚定期间 render 走提示态不夹取。
+      await restoreStoredIdx(rt);
+      if (rt !== active) return;
       render();
     }, err => {
       if (myReq !== bank.reqId || rt !== active) return;
@@ -2926,10 +3077,16 @@ function applyBankPage(data, replace, query) {
   const items = (data && Array.isArray(data.items) ? data.items : [])
     .map(q => normalizeQuestion(q, active.key))
     .filter(q => Number.isInteger(q.id));
+  // 版本号：/subjects/:key/questions 响应带 subject.version，题库重载后 index 缓存必须失效。
+  const ver = Number(data && data.version);
+  if (Number.isFinite(ver)) bank.bankVersion = ver;
   if (replace) {
+    // 「替换」= 换窗口：整段丢弃旧 items，窗口起点改成本页的 offset（R4 点号拉附近 / R5 存档定位）。
+    bank.baseOffset = Math.max(0, Number(query && query.offset) || 0);
     bank.items = [];
     bank.byId = new Map();
   }
+  // 「追加」= 窗口尾部延长（loadMore），bank.baseOffset 保持不变。
   items.forEach(q => {
     if (bank.byId.has(q.id)) return;
     bank.byId.set(q.id, q);
@@ -2937,9 +3094,10 @@ function applyBankPage(data, replace, query) {
   });
   const total = Number(data && data.total);
   bank.total = Number.isFinite(total) ? Math.max(0, total) : bank.items.length;
+  const appendedEnd = bank.baseOffset + bank.items.length;
   const nextOffset = Number(data && data.nextOffset);
-  bank.nextOffset = Number.isFinite(nextOffset) ? Math.max(0, nextOffset) : ((query && query.offset) || 0) + items.length;
-  bank.hasMore = data && data.hasMore !== undefined ? !!data.hasMore : (bank.nextOffset < bank.total);
+  bank.nextOffset = Number.isFinite(nextOffset) ? Math.max(0, nextOffset) : appendedEnd;
+  bank.hasMore = data && data.hasMore !== undefined ? !!data.hasMore : (appendedEnd < bank.total);
   summaryTotal = bank.total;
   bank.loading = false;
   bank.loadingMore = false;
@@ -2956,7 +3114,9 @@ function loadMore() {
   if (!bank.queryParams) return Promise.resolve();
   const rt = active;
   const myReq = bank.reqId;
-  const query = Object.assign({}, bank.queryParams, {offset: bank.nextOffset});
+  // 窗口模型（R4）：下一页 offset 取「窗口起点 + 窗口长度」，与旧 nextOffset 口径等价，
+  // 但锚定替换窗口后依旧成立（不会回到旧窗口尾部）。
+  const query = Object.assign({}, bank.queryParams, {offset: bank.baseOffset + bank.items.length});
   bank.loadingMore = true;
   bank.moreError = null;
   const p = apiAdapter.getQuestions(rt.key, query, bank.controller ? {signal: bank.controller.signal} : undefined)
@@ -2975,8 +3135,77 @@ function loadMore() {
   return p;
 }
 
+// ---- R4/R5 锚定窗口加载 ----
+// 计算锚定页 offset：目标全局下标前留 ANCHOR_LEAD 题回看空间；上限保证窗口不越过列表尾部
+// （否则末页不足一页，锚定题可能落不进窗口）。total 缺省时按目标下标+1 兜底。
+function anchorOffsetFor(globalIdx, total) {
+  const max = Math.max(0, (Number(total) || 0) - PAGE_SIZE);
+  return Math.max(0, Math.min(globalIdx - ANCHOR_LEAD, max));
+}
+// 锚定加载：请求覆盖 globalIdx 的那一页并整体替换窗口（baseOffset=该页 offset）。
+// 已在窗口内直接返回、不发请求（R4-5「已载入则直接跳」）；失败只返回 false，不写 bank.error、不阻塞刷题。
+// 为什么替换而非合并：保持「items 连续 + 全局下标=baseOffset+窗口下标」不变量，翻页/预取逻辑零特判。
+function ensureWindowAt(globalIdx, totalHint) {
+  if (!active || !apiAdapter || !canFetch || !bank.queryParams) return Promise.resolve(false);
+  if (globalIdx >= bank.baseOffset && globalIdx < bank.baseOffset + bank.items.length) return Promise.resolve(true);
+  if (bank.windowPromise) return bank.windowPromise; // 并发去重：同一次锚定只发一个请求
+  const rt = active;
+  const myReq = ++bank.reqId; // 作废在途的首屏/预取响应，避免旧页写回覆盖锚定窗口
+  if (bank.controller) { try { bank.controller.abort(); } catch (e) {} }
+  const controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  bank.controller = controller;
+  bank.loading = true;
+  const query = Object.assign({}, bank.queryParams, {offset: anchorOffsetFor(globalIdx, totalHint || bank.total)});
+  const p = (async () => {
+    try {
+      const data = await apiAdapter.getQuestions(rt.key, query, controller ? {signal: controller.signal} : undefined);
+      // reqId 守卫：期间若发生 startBankReload（筛选/科目重建窗口），迟到锚定页必须丢弃，
+      // 否则会用旧查询参数覆盖新窗口。锚定在途时 loadMore 被 bank.loading 挡住，不会误伤。
+      if (myReq !== bank.reqId || rt !== active) return false;
+      applyBankPage(data, true, query);
+      return globalIdx >= bank.baseOffset && globalIdx < bank.baseOffset + bank.items.length;
+    } catch (err) {
+      if (myReq !== bank.reqId || rt !== active) return false;
+      if (err && err.name === 'AbortError') return false;
+      bank.loading = false; // 失败降级：保留现有窗口继续刷题
+      return false;
+    } finally {
+      if (myReq === bank.reqId) bank.windowPromise = null;
+    }
+  })();
+  bank.windowPromise = p;
+  return p;
+}
+// R5 存档题号恢复：首屏页返回后，若 st.idx 落在窗口外，锚定加载覆盖它的页并换算成窗口内下标；
+// 题库变短（存档号 ≥ total）时锚定末页回落到列表末尾，并给一次轻提示（不再无声夹到第 30 题）。
+// 为什么挂在首屏 then 而不是 render()：render 每次翻题都跑，无条件夹取正是旧 bug 的来源。
+async function restoreStoredIdx(rt) {
+  if (rt !== active || bank.error || isDynamicCollection(st.collection) || !bank.queryParams) return;
+  const g = st.idx; // 首屏窗口 baseOffset=0，存档 idx 即全局下标
+  if (g < bank.items.length) return;
+  const shrunk = g >= bank.total;
+  const target = shrunk ? bank.total - 1 : g;
+  if (target < 0) return;
+  if (!shrunk && !bank.hasMore) return;
+  anchorRestore = g;
+  const loaded = await ensureWindowAt(target);
+  if (anchorRestore !== g) return; // 期间发生了重载/切科，本次恢复作废
+  anchorRestore = 0;
+  if (loaded) {
+    st.idx = Math.max(0, Math.min(target - bank.baseOffset, pool().length - 1));
+    save();
+    if (shrunk) showCloudToast('存档题号超出当前题库（题目已删减），已跳到列表末尾', 'warn');
+  } else if (!shrunk) {
+    // 取不到目标页：回落到已载入末尾，轻提示一次，不打断刷题。
+    st.idx = Math.max(0, pool().length - 1);
+    save();
+    showCloudToast('存档位置对应的题目暂时取不到，已跳到当前可载入的末尾', 'warn');
+  }
+}
+
 function inCollection(q, col){
-  if (col === 'remain') return !isMastered(q);
+  // R1 剩余题 = 没答对过 且 不在错题集；R3 本会话答过（判定过）的题当次仍保留可回看，刷新后才消失。
+  if (col === 'remain') return sessionKeptHas(q.id) || (!isMastered(q) && !st.wrong[q.id]);
   if (col === 'wrong') return !!st.wrong[q.id];
   if (col === 'wrongRemain') return !!st.wrong[q.id] && !isMastered(q);
   if (col === 'hot') return q.count > 1;
@@ -3006,6 +3235,12 @@ function basePool(){
   return a;
 }
 function pool(){ return basePool(); }
+// 当前题的「显示题号」（1 起）。R4 窗口模型下 pool() 是已载入窗口，真实全局题号 = baseOffset + st.idx + 1；
+// 动态集合（剩余/错题）成员随作答变化，没有稳定的全局下标，保持窗口内序号（与旧行为一致）。
+function currentPosNum(){
+  if (isDynamicCollection(st.collection)) return Math.max(1, (st.idx || 0) + 1);
+  return bank.baseOffset + (st.idx || 0) + 1;
+}
 function orderKey(){
   return JSON.stringify([st.types.slice().sort(), st.collection, st.wrongSort, kw, st.chapter || '', (st.points || []).slice().sort(), $('#order') ? $('#order').value : st.order, st.shuffleNonce]);
 }
@@ -3049,61 +3284,162 @@ function contextHtml(mode, count, extra){
     + `<span class="ctx-sub"><span class="ctx-pos">${esc(pos)}</span><span class="ctx-filter" data-ui="contextFilter"> · ${esc(sub)}</span></span>`;
 }
 
+// render 的占位状态卡（加载中 / 加载失败 / R5 恢复中）：统一写 context/stat/prog/box 四处。
+function renderBankStatus(m, tag, pos, message, html){
+  if ($('#context')) $('#context').innerHTML = contextHtml(m, 0, pos);
+  if ($('#stat')) $('#stat').textContent = `${COLL_NAME[st.collection]} · ${MODE_NAME[m]} · ${tag}`;
+  if ($('#prog')) $('#prog').style.width = '0';
+  if ($('#box')) $('#box').innerHTML = `<div class="card empty">${html || esc(message)}</div>`;
+}
+// 空池提示：按集合类型给可操作的说明文案（错题集空 / 剩余题刷完 / 其它筛选无结果）。
+function emptyPoolMessage(){
+  if (isWrongCollection(st.collection) && !kw && !Object.keys(st.wrong).length) {
+    return '错题集合还是空的。<br>切到「刷题模式」答题，答错的题会自动收进这里；也可以在题目上点「★ 加入错题集」。';
+  }
+  if (isWrongCollection(st.collection) && !kw) {
+    return st.collection === 'wrongRemain'
+      ? '剩余错题已经刷完，错题集里的题都已掌握或移出。'
+      : '错题集合里的题在当前筛选条件下没有可显示的内容。';
+  }
+  if (st.collection === 'remain' && !kw && !st.types.length) {
+    return '剩余题 = 没答对过、且不在错题集的题。当前题库里没有符合这个口径的题了（答对或收进错题集都会移出剩余题），可以切到「全部题目」复习，或换个题型 / 搜索条件。';
+  }
+  if (st.collection === 'wrongRemain' && !kw) {
+    return '剩余错题已经刷完，错题集里的题都已掌握或移出。';
+  }
+  return '当前筛选条件下没有题目，换个题型或题目集合试试。';
+}
+
+// ---- R7 完成态：「本轮已刷完」（动态集合空池）与「已到末尾」（非动态集合末题已判定） ----
+// 当前是否刷题模式：背题/模考不做完成态判定（模考有自己的交卷流程，归模块 D）。
+function isQuizMode(){
+  return (((($('#mode') && $('#mode').value) || st.mode)) === 'quiz');
+}
+// 本轮已刷完：刷题模式下 remain / wrongRemain 的池已加载成功但为空。
+// 排除「还没加载完 / 加载失败」；搜索态（kw 非空）空池只代表没有匹配，不算刷完；
+// 普通错题集（wrong）空态沿用「错题集合还是空的」说明，不出完成卡片。
+function roundFinished(){
+  if (!isQuizMode()) return false;
+  if (st.collection !== 'remain' && st.collection !== 'wrongRemain') return false;
+  if (kw || pool().length) return false;
+  return bank.loadedOnce && !bank.loading && !bank.error;
+}
+// 已到末尾：非动态集合（all / hot / 搜索态）没有下一页，且已载入窗口最后一题在本次访问里已判定。
+// 「已判定」才算末尾，未作答时点下一题不算完成；下一页加载失败（moreError）也不是真的「没有下一页」。
+function endReached(){
+  if (!isQuizMode() || isDynamicCollection(st.collection)) return false;
+  if (!bank.loadedOnce || bank.loading || bank.loadingMore || bank.error || bank.moreError || bank.hasMore) return false;
+  const a = pool();
+  if (!a.length || st.idx !== a.length - 1) return false;
+  return isJudgeLocked(a[st.idx]);
+}
+// 完成卡片：复用 .card/.bar 的既有视觉语言。统计口径 = 本科目本机学习记录（st 按科目隔离）：
+// 已做 = st.attempts 里 total>0 的题数；正确 = st.right 标记题数；错题 = st.wrong 题数。
+// 为什么按全科目历史而不是筛选池：本卡片只在筛选池已空时出现，空窗口没有范围描述能力，st 是唯一完整数据源。
+function doneCardHtml(){
+  const doneN = Object.keys(st.attempts || {}).filter(id => +((st.attempts || {})[id] || {}).total > 0).length;
+  const rightN = Object.keys(st.right || {}).length;
+  const wrongN = Object.keys(st.wrong || {}).length;
+  return `<div class="card empty done-card" data-ui="doneCard"><b>🎉 本轮已刷完</b>`
+    + `<div class="stat" data-done-note>${emptyPoolMessage()}</div>`
+    + `<div class="stat" data-done-stats>已做 ${doneN} 题 · 正确 ${rightN} 题 · 错题 ${wrongN} 题</div>`
+    + `<div class="bar" style="justify-content:center">`
+    + `<button type="button" data-a="done-wrong">去错题集</button>`
+    + `<button type="button" data-a="done-all">切到全部题目</button>`
+    + `<button type="button" data-a="done-again">再刷一轮</button>`
+    + `</div></div>`;
+}
+// R7 完成/末尾轻提示：复用 #cloudToast 单元素（showCloudToast 本身就是非模态小弹窗），
+// 并按「状态签名」做 4 秒节流——同一状态重复点「下一题」/按 → 不会重开计时器刷屏。
+let endHintState = {sig: '', at: 0};
+function showEndHint(){
+  const round = roundFinished();
+  if (!round && !endReached()) return false;
+  const sig = (round ? 'round:' : 'end:') + st.collection + ':' + currentPosNum();
+  const now = Date.now();
+  if (endHintState.sig === sig && now - endHintState.at < 4000) return true; // 已在展示中：吞掉重复提示
+  endHintState = {sig, at: now};
+  const name = st.collection === 'wrongRemain' ? '剩余错题' : '剩余题';
+  const total = Math.max(bank.total || 0, pool().length);
+  showCloudToast(round
+    ? `${name}已刷完，可切到「全部题目」或去「错题集」复习`
+    : `已经到最后一题（当前筛选共 ${total} 题）`, 'ok');
+  return true;
+}
+// 完成卡片「去错题集 / 切到全部题目」：等效用户改题目集合下拉（状态 + 控件回填 + 摘要 + 重拉）。
+function switchCollection(col){
+  if (!COLL_NAME[col]) return false;
+  if (st.collection !== col) {
+    st.collection = col;
+    resetView();
+    save();
+  }
+  syncControls();
+  render();
+  return true;
+}
+// 完成卡片「再刷一轮」：清掉本科目的会话保留集（R3），题号归零并触发一次重拉；
+// 不动 st.attempts / st.right / st.wrong —— 答题历史与错题统计必须保留（它们也是完成卡片的统计来源）。
+function restartRound(){
+  if (active) {
+    const prefix = active.key + ':';
+    Array.from(sessionKept).forEach(k => { if (String(k).startsWith(prefix)) sessionKept.delete(k); });
+  }
+  resetView();
+  save();
+  render();
+}
+
 function render(){
   // 题序或题目变化时解除判题锁（翻题、跳题、换筛选、切模式都会走到这里）。
   const jsig = judgeSig();
   if (jsig !== judgedLock.sig) judgedLock = {sig: jsig, id: 0};
   const m = ($('#mode') && $('#mode').value) || st.mode;
+  // R8-②：顶栏交卷入口只在模考进行中显示（render 每次重绘都同步，覆盖组卷完成/交卷/切模式）。
+  syncExamTopBtn();
   const isWrong = isWrongCollection(st.collection);
   if ($('#sortWrap')) $('#sortWrap').hidden = !isWrong;
   if ($('#wrongBar')) $('#wrongBar').hidden = !isWrong;
   renderFilterSummary();
   if (m === 'exam') return renderExam();
   ensureBankQuery();
-  if (bank.loading && !bank.loadedOnce) {
-    if ($('#context')) $('#context').innerHTML = contextHtml(m, 0, '加载中…');
-    if ($('#stat')) $('#stat').textContent = `${COLL_NAME[st.collection]} · ${MODE_NAME[m]} · 正在加载题库…`;
-    if ($('#prog')) $('#prog').style.width = '0';
-    if ($('#box')) $('#box').innerHTML = '<div class="card empty">正在加载题库…</div>';
-    return;
-  }
+  if (bank.loading && !bank.loadedOnce) return renderBankStatus(m, '正在加载题库…', '加载中…', '', '正在加载题库…');
   if (bank.error && !bank.items.length) {
-    if ($('#context')) $('#context').innerHTML = contextHtml(m, 0, '加载失败');
-    if ($('#stat')) $('#stat').textContent = `${COLL_NAME[st.collection]} · ${MODE_NAME[m]} · 加载失败`;
-    if ($('#prog')) $('#prog').style.width = '0';
-    if ($('#box')) $('#box').innerHTML = `<div class="card empty">${esc(bank.error.message || '题库加载失败')}<div class="bar" style="justify-content:center"><button type="button" data-a="retry">重试加载</button></div></div>`;
-    return;
+    return renderBankStatus(m, '加载失败', '加载失败', bank.error.message || '题库加载失败',
+      `${esc(bank.error.message || '题库加载失败')}<div class="bar" style="justify-content:center"><button type="button" data-a="retry">重试加载</button></div>`);
   }
   const a = pool();
   if (!a.length) {
-    if ($('#context')) $('#context').innerHTML = contextHtml(m, 0);
-    if ($('#stat')) $('#stat').textContent = `${COLL_NAME[st.collection]} · ${MODE_NAME[m]} · 0 题`;
-    if ($('#prog')) $('#prog').style.width = '0';
-    let msg = '当前筛选条件下没有题目，换个题型或题目集合试试。';
-    if (isWrongCollection(st.collection) && !kw && !Object.keys(st.wrong).length) {
-      msg = '错题集合还是空的。<br>切到「刷题模式」答题，答错的题会自动收进这里；也可以在题目上点「★ 加入错题集」。';
-    } else if (isWrongCollection(st.collection) && !kw) {
-      msg = st.collection === 'wrongRemain'
-        ? '剩余错题已经刷完，错题集里的题都已掌握或移出。'
-        : '错题集合里的题在当前筛选条件下没有可显示的内容。';
-    } else if (st.collection === 'remain' && !kw && !st.types.length) {
-      msg = '剩余题目已经刷完，当前题库里的题都已掌握。可以切到「全部题目」复习，或换个题型 / 搜索条件。';
-    } else if (st.collection === 'wrongRemain' && !kw) {
-      msg = '剩余错题已经刷完，错题集里的题都已掌握或移出。';
-    }
-    if ($('#box')) $('#box').innerHTML = `<div class="card empty">${msg}</div>`;
+    // R7：动态集合（剩余题/剩余错题）加载成功却空池 → 渲染「本轮已刷完」完成卡片；其余空态保持原说明文案。
+    const finished = m === 'quiz' && roundFinished();
+    if ($('#context')) $('#context').innerHTML = finished ? contextHtml(m, 0, '本轮已刷完') : contextHtml(m, 0);
+    if ($('#stat')) $('#stat').textContent = finished
+      ? `${COLL_NAME[st.collection]} · ${MODE_NAME[m]} · 本轮已刷完 · 错题 ${Object.keys(st.wrong).length}`
+      : `${COLL_NAME[st.collection]} · ${MODE_NAME[m]} · 0 题`;
+    // 进度条：刷完即 100%；普通空池（无题可刷）仍是 0。
+    if ($('#prog')) $('#prog').style.width = finished ? '100%' : '0';
+    if ($('#box')) $('#box').innerHTML = finished ? doneCardHtml() : `<div class="card empty">${emptyPoolMessage()}</div>`;
     return;
+  }
+  // R5：锚定恢复在途、窗口还没包含存档题号时给提示态，不夹取、不渲染错误题目。
+  if (anchorRestore > 0 && st.idx >= a.length) {
+    return renderBankStatus(m, '正在恢复存档进度…', '正在恢复存档进度…', '', '正在恢复存档进度…');
   }
   if (st.idx >= a.length) st.idx = a.length - 1;
   if (st.idx < 0) st.idx = 0;
   const cur = a[st.idx];
   const total = Math.max(bank.total || 0, a.length);
-  const posText = `${st.idx + 1} / ${total} 题${bank.loadingMore ? ' · 正在预取下一页…' : ''}`;
-  if ($('#context')) $('#context').innerHTML = contextHtml(m, total, posText);
-  let statText = `${COLL_NAME[st.collection]} · ${MODE_NAME[m]} · 第 ${st.idx + 1} / ${total} 题 · 错题 ${Object.keys(st.wrong).length}`;
+  // R4 窗口模型：非动态集合的 st.idx 是窗口内偏移，显示题号需加回 baseOffset（锚定跳转后仍显示真实题号）。
+  const posNum = currentPosNum();
+  // R6：进度「N / M 题」只在卡片 .qpos-btn 显示一处（仍用 currentPosNum()，锚定换窗后 st.idx+1 会错报题号）；
+  // #stat 只保留集合名/模式/错题数/已载入题数，#context 改显当前筛选总数（预取中则给加载提示）。
+  const ctxPos = bank.loadingMore ? '正在预取下一页…' : `共 ${total} 题`;
+  if ($('#context')) $('#context').innerHTML = contextHtml(m, total, ctxPos);
+  let statText = `${COLL_NAME[st.collection]} · ${MODE_NAME[m]} · 错题 ${Object.keys(st.wrong).length}`;
   if (bank.hasMore) statText += ` · 已载入 ${bank.items.length} 题`;
   if ($('#stat')) $('#stat').textContent = statText;
-  if ($('#prog')) $('#prog').style.width = (100 * (st.idx + 1) / Math.max(1, total)) + '%';
+  // #prog 仍以全局题号 / 当前筛选总数计算（posNum 来自 currentPosNum()）。
+  if ($('#prog')) $('#prog').style.width = (100 * posNum / Math.max(1, total)) + '%';
   let html = card(cur, m);
   if (bank.moreError) {
     html += `<div class="card pager-note">下一页加载失败：${esc(bank.moreError.message || '请重试')}<button type="button" data-a="retry-more">重试加载下一页</button></div>`;
@@ -3208,19 +3544,52 @@ function ansText(q){
 function questionTypeLabel(q){
   return ({single:'单选', multi:'多选', judge:'判断', short:'简答/填空', blank:'填空', code:'阅读程序', compound:'综合', match:'连线', unknown:'其他'})[q && q.type] || '其他';
 }
+// R8-①：客观题分值映射（与模考判分 per 一致：单选1 / 多选2 / 判断1），徽章显示「题型 · N分」。
+const TYPE_SCORE = {single: 1, multi: 2, judge: 1};
+function questionBadgeText(q){
+  const label = questionTypeLabel(q);
+  return TYPE_SCORE[q && q.type] ? `${label} · ${TYPE_SCORE[q.type]}分` : label;
+}
+// R8-① 题卡合并头部（刷题 / 模考共用）：左侧题型·分值徽章（+可选知识点标签），右侧进度 N / M + 星标按钮。
+// 手机端由窄屏 CSS 排成「左徽章 右进度+星标」一行并隐藏 #context 独立题头；
+// 桌面端靠 flex order 维持原有「题号按钮在最左」的视觉，头部星标 / 题号按钮只在手机端显示（桌面沿用底部按钮）。
+// jumpAttr/jumpAction：刷题走 data-a="jump"，模考走 data-e="jump"，分别落到两条既有点击分发链路。
+function qheadHtml(o){
+  let h = '<div class="card-head">';
+  h += `<span class="qhead-badges"><span class="qtype-badge" data-qtype="${esc(o.type)}">${esc(o.badge)}</span></span>`;
+  if (o.tagHtml) h += `<span class="q-tags" data-ui="cardTags">${o.tagHtml}</span>`;
+  h += '<span class="qhead-ops">'
+    + `<button type="button" class="qpos-btn" ${o.jumpAttr}="${o.jumpAction}" title="点击打开题号跳转网格" aria-label="第 ${o.pos} / ${o.total} 题，点击打开题号跳转"><span>${o.pos} / ${o.total} 题</span><span class="qpos-icon" aria-hidden="true">▦</span></button>`
+    + (o.starHtml || '') + '</span></div>';
+  return h;
+}
+// R8-① 卡片头星标：手机端错题集的唯一入口（桌面端隐藏，仍用底部「☆ 加入错题集」按钮），点击走既有 star/master 分发。
+function qheadStarHtml(q, mem){
+  if (mem) return '';
+  if (st.wrong[q.id]) {
+    return `<button type="button" class="star-btn starred qhead-star" data-a="master" aria-pressed="true" title="点击移出错题集（S）" aria-label="移出错题集">★</button>`;
+  }
+  return `<button type="button" class="star-btn qhead-star" data-a="star" aria-pressed="false" title="点击加入错题集（S）" aria-label="加入错题集">☆</button>`;
+}
 // 题卡上的考纲标签：章节与知识点名称（只显示考纲内有效项）。
+// R8-③：知识点名已包含在章节名里时（例：章节「第九章 加快发展新质生产力」+ 知识点「加快发展新质生产力」）
+// 只显示章节一个 tag，避免同一信息重复渲染两遍占位。
 function questionTagHtml(q){
   if (!q) return '';
   const eff = activeEffectiveTags();
   if (!eff) return '';
   let h = '';
   const ch = q.chapter && eff.chapters.find(c => c.key === q.chapter);
-  if (ch) h += `<span class="tag chapter" data-tag-chapter="${esc(ch.key)}">${esc(ch.name || ch.key)}</span>`;
+  const chName = ch ? String(ch.name || ch.key) : '';
+  if (ch) h += `<span class="tag chapter" data-tag-chapter="${esc(ch.key)}">${esc(chName)}</span>`;
   if (Array.isArray(q.points) && q.points.length) {
     const byKey = new Map(eff.points.map(p => [p.key, p]));
     q.points.forEach(k => {
       const p = byKey.get(k);
-      if (p) h += `<span class="tag point" data-tag-point="${esc(p.key)}">${esc(p.name || p.key)}</span>`;
+      if (!p) return;
+      const pName = String(p.name || p.key);
+      if (ch && chName && pName && chName.includes(pName)) return;
+      h += `<span class="tag point" data-tag-point="${esc(p.key)}">${esc(pName)}</span>`;
     });
   }
   return h;
@@ -3237,18 +3606,21 @@ function card(q, m){
   const ws = wrongStat(q);
   const inWrong = !!st.wrong[q.id];
   const list = pool();
-  const total = Math.max(Number(bank.total) || 0, list.length || 0, (st.idx || 0) + 1);
-  const pos = Math.min(Math.max(1, (st.idx || 0) + 1), total);
-  const typeLabel = questionTypeLabel(q);
+  const total = Math.max(Number(bank.total) || 0, list.length || 0, currentPosNum());
+  // R4：题号按钮显示全局题号（锚定跳转后 baseOffset>0 时不再是窗口内序号）。
+  const pos = Math.min(currentPosNum(), total);
   const tagHtml = questionTagHtml(q);
-  let h = `<div class="card" data-id="${q.id}"><div class="card-head">`;
-  h += `<button type="button" class="qpos-btn" data-a="jump" title="点击打开题号跳转网格" aria-label="第 ${pos} / ${total} 题，点击打开题号跳转"><span>${pos} / ${total} 题</span><span class="qpos-icon" aria-hidden="true">▦</span></button>`;
-  h += `<span class="qtype-badge" data-qtype="${esc(q.type)}">${esc(typeLabel)}</span>`;
-  if (tagHtml) h += `<span class="q-tags" data-ui="cardTags">${tagHtml}</span>`;
-  h += `</div><div class="card-tags card-meta" data-ui="cardTags">`;
+  // R8-①：头部改合并结构（徽章在左、进度+星标在右），替代手机端原来的独立 #context 题头行。
+  let h = `<div class="card" data-id="${q.id}">` + qheadHtml({
+    type: q.type, badge: questionBadgeText(q), tagHtml,
+    pos, total, jumpAttr: 'data-a', jumpAction: 'jump', starHtml: qheadStarHtml(q, mem),
+  });
+  h += `<div class="card-tags card-meta" data-ui="cardTags">`;
   if (q.count > 1) h += `<span class="tag hot">出现 ×${q.count}</span>`;
   if (ws.wrong > 0 || inWrong) h += `<span class="tag err">错 ${ws.wrong} / 共 ${ws.total}${ws.total ? ' · ' + rateText(ws) : ''}</span>`;
   if (inWrong) h += `<span class="tag ok">在错题集中</span>`;
+  // R2 保留模式的提示：答对过但因设置仍留在错题集的题，加一个短标签说明来源。
+  if (inWrong && st.right[q.id] && !dropWrongOnCorrect()) h += `<span class="tag">已答对·按设置保留</span>`;
   if (q.answerSource && q.answerSource !== '正确答案') {
     const hot = q.answerSource === '我的答案' || q.answerSource === '原页无答案' ? ' hot' : '';
     h += `<span class="tag${hot}">答案依据:${esc(q.answerSource)}</span>`;
@@ -3274,6 +3646,8 @@ function card(q, m){
     h += `<div class="verdict ${v.ok ? 'ok' : (v.ok === null ? '' : 'no')}" data-ui="verdict">${v.ok === true ? '✔ 正确，自动进入下一题' : v.ok === false ? '✘ 答错了 —— 已加入错题集，看完解析再下一题' : '⚠ ' + nullTip}`
       + `<span>你选：${esc(pickedText || '（未选）')}　正确：${esc(ansDisp)}</span></div>`;
   }
+  // R10 提示：判题锁生效后给一行轻提示说明为何选项不可再点（复用 .stat 文案样式，不弹窗）。
+  if (locked) h += `<div class="bar"><span class="stat">本题已判定，翻题后可重做</span></div>`;
   h += buildAnsBlock(q, ansVisible);
   const btnsMain = [];
   const verdictShown = !!(v && v.id === q.id);
@@ -3298,7 +3672,11 @@ function card(q, m){
   const nextPrimary = mem || verdictShown || ansVisible;
   const prevBtn = '<button type="button" class="nav-btn ghost" data-a="prev" title="上一题（←）"><span>上一题</span><span class="kbd-hint">←</span></button>';
   const nextBtn = `<button type="button" class="nav-btn${nextPrimary ? ' primary' : ''}" data-a="next" title="下一题（→）"><span>下一题</span><span class="kbd-hint">→</span></button>`;
-  h += `<div class="card-footer" data-ui="actions">${btnsMain.length ? `<div class="action-main">${btnsMain.join('')}</div>` : ''}<div class="action-nav">${prevBtn}${nextBtn}</div></div></div>`;
+  // R8-④：题号按钮只在吸底栏显示（桌面端由 CSS 隐藏），点击与卡片头题号同走 data-a="jump"。
+  const jumpMid = '<button type="button" class="nav-jump" data-a="jump" title="打开题号跳转网格">题号</button>';
+  h += `<div class="card-footer" data-ui="actions">${btnsMain.length ? `<div class="action-main">${btnsMain.join('')}</div>` : ''}<div class="action-nav">${prevBtn}${jumpMid}${nextBtn}</div></div></div>`;
+  // R8-④ 吸底操作栏（仅手机端显示）：只保留高频操作 上一题 / 题号 / 下一题；显示答案、自评等留在卡片内。
+  h += `<div class="q-dock" data-ui="actions" aria-label="底部操作栏">${prevBtn}${jumpMid}${nextBtn}</div>`;
   return h;
 }
 
@@ -3308,8 +3686,9 @@ function recordAttempt(q, ok, pickStr){
   a.total = Math.max(0, +a.total || 0) + 1;
   a.lastPick = pickStr || '';
   if (ok) {
-    delete st.wrong[q.id];
+    // R2：答对始终计入已掌握（right）；是否顺手移出错题集由 st.opts.dropWrongOnCorrect 决定（默认开=原行为）。
     st.right[q.id] = 1;
+    if (dropWrongOnCorrect()) delete st.wrong[q.id];
   } else {
     a.wrong = Math.max(0, +a.wrong || 0) + 1;
     a.lastWrongAt = Date.now();
@@ -3380,7 +3759,10 @@ function judge(p){
   recordAttempt(q, ok, p.join(''));
   lockJudge(q);
   st.revealed[q.id] = 1;
-  if (isDynamicCollection(st.collection)) heldId = ok ? q.id : 0;
+  // R3：剩余题判定后交给 sessionKept 会话保留（答完当次仍可回看），不再走 heldId；
+  // heldId 机制原样保留给 错题集/剩余错题，降低对既有行为的影响面。
+  if (st.collection === 'remain') sessionKeptAdd(q.id);
+  else if (isDynamicCollection(st.collection)) heldId = ok ? q.id : 0;
   window.__v = {id: q.id, ok, picked: p.join(''), ans: q.answerLetters || q.answer || ''};
   save(); render();
   if (ok) setTimeout(() => {
@@ -3412,7 +3794,9 @@ function markByKey(ok){
   recordAttempt(q, ok, (st.picks[q.id] || []).join(''));
   lockJudge(q);
   window.__v = null;
-  heldId = 0;
+  // R3：剩余题的 C/X 自评同样进会话保留集（当次回看，刷新后消失）；其余集合沿用 heldId 清零。
+  if (st.collection === 'remain') sessionKeptAdd(q.id);
+  else heldId = 0;
   answerHiddenId = 0;
   const a = pool();
   if (ok && !a.some(x => x.id === q.id)) {
@@ -3483,6 +3867,8 @@ function next(){
     const a = pool();
     st.idx = a.length ? Math.min(oldIdx, a.length - 1) : 0;
     save(); render();
+    // R7：保留题（held）移出后动态集合可能正好空池 → 完成卡片 + 同款轻提示。
+    showEndHint();
     return;
   }
   const a = pool();
@@ -3494,7 +3880,9 @@ function next(){
     if (pending) Promise.resolve(pending).then(() => advanceAfterMore(rt, token, oldIdx));
     return;
   }
+  // R7：前面没有题也没有下一页 → 先渲染保持界面同步，再按「已刷完 / 已到末尾」给轻提示（内部节流去重）。
   render();
+  showEndHint();
 }
 function prev(){
   const wasHeld = currentIsHeld();
@@ -3548,7 +3936,9 @@ function formatWrongBookText(sorted) {
   sorted.forEach((q, i) => {
     const ws = wrongStat(q);
     const picked = (st.attempts[q.id] || {}).lastPick || (st.wrong[q.id] || {}).pick || '';
-    t += `${i + 1}. [${q.type}] ${q.stem}\n`;
+    // R2 提示联动：关闭「答对自动移出」后，导出里给已答对但仍保留的题加短标注。
+    const kept = (!dropWrongOnCorrect() && st.right[q.id]) ? '　（已答对·按设置保留）' : '';
+    t += `${i + 1}. [${q.type}] ${q.stem}${kept}\n`;
     displayOptions(q).forEach(o => {
       const correct = (q.answerLetters || '').includes(o.canon);
       const mine = !correct && picked.includes(o.canon);
@@ -3597,7 +3987,7 @@ function wrongAction(a){
   else if (a === 'export') exportBook();
 }
 
-// ---- 全真模考：后端按当前筛选池组卷（60 单选 + 5 多选 + 10 判断，不足按实际） ----
+// ---- 全真模考：后端按当前筛选池组卷（题量配比取科目注册表 exam 字段，缺省 60 单选 + 5 多选 + 10 判断，不足按实际） ----
 let examQuestions = new Map();
 function freshExamState() {
   return {loading: false, error: null, empty: false, reqId: 0, controller: null, promise: null, round: 0, restoring: false};
@@ -3617,9 +4007,26 @@ function examList() {
   if (!st.exam || !Array.isArray(st.exam.ids)) return [];
   return st.exam.ids.map(id => examQuestions.get(Number(id))).filter(Boolean);
 }
+// R9：科目模考题量配比。注册表（题目\_科目索引.json → build_quiz.py 注入）的 `exam` 字段
+// 原样带上（键名与后端 body.ratio 一致：single/multi/judge）；字段缺失、只给部分或值非法
+// （非 1–200 整数 / 三种合计 >200 会被后端 400）时按旧默认 60/5/10 回落，保证组卷请求不被拒。
+const DEFAULT_EXAM_RATIO = {single: 60, multi: 5, judge: 10};
+function examRatioOf(subject) {
+  const src = (subject && subject.exam && typeof subject.exam === 'object') ? subject.exam : {};
+  const out = {};
+  let sum = 0;
+  ['single', 'multi', 'judge'].forEach(k => {
+    const n = Number(src[k]);
+    out[k] = Number.isInteger(n) && n >= 1 && n <= 200 ? n : DEFAULT_EXAM_RATIO[k];
+    sum += out[k];
+  });
+  if (sum > 200) return Object.assign({}, DEFAULT_EXAM_RATIO);
+  return out;
+}
 function buildExamPayload(seed) {
   const coll = st.collection;
-  const payload = {seed};
+  // R9：请求体固定携带 ratio（seed 之后第二个键），未配置配比的科目即默认 60/5/10。
+  const payload = {seed, ratio: examRatioOf(active && active.subject)};
   const desc = {collection: coll, empty: false};
   if (st.types.length) payload.types = st.types.slice().sort();
   if (kw) payload.kw = kw;
@@ -3630,8 +4037,9 @@ function buildExamPayload(seed) {
     if (!ids.length) { desc.empty = true; return {payload: null, desc}; }
     payload.ids = ids.map(id => `${active.key}:${id}`);
   } else if (coll === 'remain') {
-    const mastered = masteredIds();
-    if (mastered.length) payload.exclude = mastered.map(id => `${active.key}:${id}`);
+    // R1 模考「剩余题」同样排除错题集里的题；R3 本会话答过的题号要留在候选池里（exclude 减去 sessionKept）。
+    const excl = remainExcludeForQuery();
+    if (excl.length) payload.exclude = excl.map(id => `${active.key}:${id}`);
   } else if (coll === 'hot') {
     payload.hot = true;
   }
@@ -3758,6 +4166,7 @@ function renderExam(){
     examStatusCard('本场模考没有可用题目，请重新开始。', '<button type="button" data-e="restart-exam">重新开始模考</button>');
     return;
   }
+  // R8-④：交卷入口（顶栏 / 卡片内按钮 / Enter）统一走 requestExamSubmit 的二次确认，确认后才把 submit 置真。
   if (st.exam.submit) {
     const per = {single: 1, multi: 2, judge: 1};
     if (!st.exam.counted) {
@@ -3788,24 +4197,65 @@ function renderExam(){
     return;
   }
   const q = list[st.exam.no]; if (!q) { st.exam.submit = true; save(); return renderExam(); }
-  if ($('#context')) $('#context').innerHTML = contextHtml('exam', list.length, `第 ${st.exam.no + 1} / ${list.length} 题`);
-  if ($('#stat')) $('#stat').textContent = `${COLL_NAME[st.collection]} · 全真模考 · 第 ${st.exam.no + 1} / ${list.length} 题`;
+  const answered = list.filter(item => (st.exam.picks[item.id] || []).length).length;
+  // R8-①：进度「N / M」只在合并题头 .qpos-btn 一处；#context / #stat 都不再出现「第 N / M 题」。
+  if ($('#context')) $('#context').innerHTML = contextHtml('exam', list.length);
+  if ($('#stat')) $('#stat').textContent = `${COLL_NAME[st.collection]} · 全真模考 · 已作答 ${answered} 题`;
   if ($('#prog')) $('#prog').style.width = (100 * (st.exam.no + 1) / list.length) + '%';
-  let h = `<div class="card"><span class="tag">${q.type === 'single' ? '单选 1分' : q.type === 'multi' ? '多选 2分' : '判断 1分'}</span>${st.exam.no + 1}.</div>`;
-  h += card0(q);
-  if ($('#box')) $('#box').innerHTML = h + `<div class="bar"><button type="button" data-e="prev">← 上一题</button><button type="button" data-e="next">下一题 →</button><button type="button" data-e="jump" title="打开题号跳转网格">题号</button><button type="button" data-e="submit">交卷并批改</button></div>`;
+  // R8-①：模考同样去掉孤立题头卡片——题型·分值徽章 + 进度并进题卡头部一行（无星标，模考期间不做错题集操作）。
+  const head = qheadHtml({
+    type: q.type, badge: questionBadgeText(q),
+    pos: st.exam.no + 1, total: list.length, jumpAttr: 'data-e', jumpAction: 'jump',
+  });
+  if ($('#box')) $('#box').innerHTML = card0(q, head) + examFooterHtml();
   if ($('#box') && $('#box').insertAdjacentHTML) {
     $('#box').insertAdjacentHTML('beforeend', `<div class="hint" data-ui="shortcutHint">⌨ <kbd>A</kbd>~<kbd>D</kbd>/<kbd>1</kbd>~<kbd>6</kbd> 选项（单选、判断选完自动跳下一题）· <kbd>←</kbd><kbd>→</kbd> 翻题 · <kbd>Enter</kbd> 交卷</div>`);
   }
 }
-function card0(q){
+function card0(q, headHtml){
   const p = (st.exam && st.exam.picks[q.id]) || [];
   const tagHtml = questionTagHtml(q);
-  let h = `<div class="card">${tagHtml ? `<div class="card-tags" data-ui="cardTags">${tagHtml}</div>` : ''}<div class="stem rich-text">${renderRichText(q.stem)}</div>`;
+  let h = `<div class="card">${headHtml || ''}${tagHtml ? `<div class="card-tags" data-ui="cardTags">${tagHtml}</div>` : ''}<div class="stem rich-text">${renderRichText(q.stem)}</div>`;
   displayOptions(q).forEach(o => {
     h += `<div class="opt ${p.includes(o.canon) ? 'sel' : ''}" data-e-k="${o.key}" data-e-id="${q.id}"><span class="k">${o.key}</span><span class="opt-text rich-text">${renderInlineText(o.text)}</span></div>`;
   });
   return h + '</div>';
+}
+// R8-④ 模考底部区：卡片内（桌面显示）= 交卷并批改（琥珀描边）+ 上一题/题号/下一题；
+// 吸底栏（手机端显示）只留高频翻题操作，交卷入口在顶栏与卡片内，避免拇指误触交卷。
+function examFooterHtml() {
+  const prev = '<button type="button" class="nav-btn ghost" data-e="prev" title="上一题（←）">← 上一题</button>';
+  const jump = '<button type="button" class="nav-jump" data-e="jump" title="打开题号跳转网格">题号</button>';
+  const next = '<button type="button" class="nav-btn primary" data-e="next" title="下一题（→）">下一题 →</button>';
+  const submit = '<button type="button" class="exam-submit-btn" data-e="submit" title="交卷并批改（Enter）">交卷并批改</button>';
+  return `<div class="card-footer exam-actions" data-ui="actions"><div class="action-main">${submit}</div><div class="action-nav">${prev}${jump}${next}</div></div>`
+    + `<div class="q-dock" data-ui="actions" aria-label="底部操作栏">${prev}${jump}${next}</div>`;
+}
+// 本场未作答的客观题数量（按已载题目统计，未恢复的题也算未做）。
+function examUnansweredCount() {
+  if (!st.exam) return 0;
+  const list = examList();
+  let n = 0;
+  list.forEach(q => { if (!(st.exam.picks[q.id] || []).length) n += 1; });
+  return n;
+}
+// R8-④ 交卷二次确认：顶栏交卷入口、卡片内交卷按钮、Enter 键共用；取消则留在模考，不写成绩、不触发批改。
+// 文案区分「有未做题」与「全部已作答」，防止把没答完的卷子当检查完的卷子误交。
+function requestExamSubmit() {
+  if (!st.exam || st.exam.submit) return false;
+  const n = examUnansweredCount();
+  const msg = n > 0 ? `还有 ${n} 题未做，确认交卷？` : '全部题目已作答，确认交卷？';
+  if (!globalConfirm(msg)) return false;
+  st.exam.submit = true;
+  save(); render();
+  return true;
+}
+// R8-② 顶栏交卷入口：只在「模考进行中（已组卷、未交卷）」时出现，桌面/手机共用同一个确认流程。
+function syncExamTopBtn() {
+  const el = $('#examSubmitTop');
+  if (!el) return;
+  const m = ($('#mode') && $('#mode').value) || st.mode;
+  el.hidden = !(m === 'exam' && !!st.exam && !st.exam.submit);
 }
 function examPick(q, displayKey){
   if (!q || !st.exam) return;
@@ -3831,6 +4281,8 @@ function syncControls(){
   if ($('#kw')) $('#kw').value = st.kw || '';
   if ($('#chapter')) $('#chapter').value = st.chapter || '';
   if ($('#kwClear')) $('#kwClear').hidden = !(st.kw || '');
+  // R2 回填「答对后自动移出错题集」勾选态（normalizeState 保证 st.opts 一定存在，这里再防一手）。
+  if ($('#cfgDropWrong')) $('#cfgDropWrong').checked = dropWrongOnCorrect();
   if ($('#appTitle')) $('#appTitle').textContent = active.subject.name + ' · 期末刷题';
   try { document.title = active.subject.name + ' · 期末刷题'; } catch (e) {}
   renderFilterSummary();
@@ -3948,6 +4400,119 @@ function modeModalAction(action){
   }
 }
 // ---- 题号跳转答题卡弹窗：刷题区分正确/错误/未做，模考只区分已做/未做 ----
+// ---- R4 全量题号索引：缓存、分批拉取与弹窗内筛选/分页状态 ----
+// jumpIndex = {key, total, items:[{id,type,chapter,points,count}]}；items 下标 = 题目列表全局下标。
+let jumpIndex = null;
+let jumpTypes = [];      // 弹窗内题型胶囊筛选（多选 OR，仅作用于网格显示）
+let jumpPage = 0;        // 网格当前屏（每屏 JUMP_PAGE_SIZE 个题号）
+let jumpError = '';      // 索引拉取失败提示（降级为仅已载入题号，不阻塞刷题）
+let jumpIndexReqId = 0;  // 并发守卫：重拉/失效后丢弃迟到响应
+let jumpIndexPromise = null;
+// 缓存失效：题库重载、切科、索引作废时调用；reqId 自增让在途请求的回写被丢弃。
+function clearJumpIndexCache() {
+  jumpIndexReqId += 1;
+  jumpIndex = null;
+  jumpError = '';
+  jumpIndexPromise = null;
+  jumpIndexRequested = '';
+}
+// resetBankObject 专用：换科目连同弹窗内筛选/分页一起复位。
+function invalidateJumpIndexCache() {
+  clearJumpIndexCache();
+  jumpTypes = [];
+  jumpPage = 0;
+}
+// 缓存键 = subjectKey + 题库 version + buildBankQuery 的 desc.sig（params 口径完全一致），
+// 任一维度变化（切科/题库重载/切筛选）都自然失配触发重拉（R4-1）。
+function jumpIndexKeyOf(desc) { return [active.key, bank.bankVersion, (desc && desc.sig) || ''].join('|'); }
+// 在途索引请求的缓存键：加载期间重复开弹窗复用同一 Promise，不重发。
+let jumpIndexRequested = '';
+// 归一化索引条目：字段与后端契约逐字对齐 {id,type,chapter,points,count}，type 已是 single/multi/judge/short 分组。
+function normalizeIndexItem(raw) {
+  return {
+    id: Number(raw && raw.id),
+    type: (raw && typeof raw.type === 'string' && raw.type) || 'short',
+    chapter: (raw && typeof raw.chapter === 'string') ? raw.chapter : '',
+    points: (raw && Array.isArray(raw.points)) ? raw.points.filter(p => typeof p === 'string' && p) : [],
+    count: Number(raw && raw.count) || 0,
+  };
+}
+// 直接走 fetch 调 GET /subjects/:key/question-index（共享 storage-cloud 模块本次不改动，模板侧补齐）。
+// 非 2xx 归一成带 status/code 的错误，交给 friendlyBankError 出可读文案。
+function fetchQuestionIndexPage(key, query) {
+  const base = (apiAdapter && apiAdapter.baseUrl) || API_BASE;
+  const qs = Object.keys(query)
+    .filter(k => query[k] !== undefined && query[k] !== null && query[k] !== '')
+    .map(k => encodeURIComponent(k) + '=' + encodeURIComponent(query[k]))
+    .join('&');
+  return fetch(base + '/subjects/' + encodeURIComponent(key) + '/question-index?' + qs,
+    {credentials: 'include', cache: 'no-store', headers: {Accept: 'application/json'}})
+    .then(async r => {
+      let payload = null;
+      try { payload = await r.json(); } catch (e) { payload = null; }
+      if (!r.ok) {
+        const err = new Error((payload && payload.message) || '题号索引加载失败');
+        err.status = r.status;
+        err.code = (payload && payload.error) || ('http_' + r.status);
+        throw err;
+      }
+      return payload || {};
+    });
+}
+// 分批拼接：单批 limit=INDEX_LIMIT(1000)，hasMore 为真就继续 offset+=1000（total>1000 的科目，R4-1）。
+// 科目切换/缓存失效（reqId 变化）时返回 null 丢弃半途结果，不回写 jumpIndex。
+async function fetchJumpIndexPages(desc, params) {
+  const rt = active;
+  const reqId = ++jumpIndexReqId;
+  const out = [];
+  let total = 0;
+  for (let offset = 0; ; offset += INDEX_LIMIT) {
+    const data = await fetchQuestionIndexPage(rt.key, Object.assign({}, params, {offset, limit: INDEX_LIMIT}));
+    if (reqId !== jumpIndexReqId || rt !== active) return null;
+    const items = (data && Array.isArray(data.items) ? data.items : [])
+      .map(normalizeIndexItem).filter(it => Number.isInteger(it.id) && it.id > 0);
+    items.forEach(it => out.push(it));
+    const t = Number(data && data.total);
+    total = Number.isFinite(t) ? t : out.length;
+    if (!data || !data.hasMore || !items.length) break;
+  }
+  return {key: jumpIndexKeyOf(desc), total: Math.max(total, out.length), items: out};
+}
+// 按需拉取全量索引（打开弹窗时调用）：命中缓存不重拉；空集合（如无错题）直接退出；
+// 失败静默降级——保留已载入窗口渲染，写 jumpError 供 #jumpNote 提示（R4 需求 8）。
+function loadJumpIndex() {
+  jumpError = '';
+  if (!active || !apiAdapter || !canFetch) return Promise.resolve();
+  const built = buildBankQuery();
+  // 优先用当前窗口实际生效的查询（bank.queryDesc/queryParams 由 startBankReload 捕获），
+  // 保证「索引下标 ↔ 窗口锚定请求」同一口径；窗口还没建好时退回刚构建的 params/desc。
+  const desc = bank.queryDesc || built.desc;
+  const params = bank.queryParams || built.params;
+  if (desc.empty || !params) { jumpIndex = null; return Promise.resolve(); }
+  // 缓存命中 / 同键在途：都不重发（R4-1「同一筛选条件下重复打开不重拉」）。
+  const key = jumpIndexKeyOf(desc);
+  if (jumpIndex && jumpIndex.key === key) return jumpIndexPromise || Promise.resolve();
+  if (jumpIndexPromise && jumpIndexRequested === key) return jumpIndexPromise;
+  const reqId = jumpIndexReqId + 1; // fetchJumpIndexPages 内部会再自增到同一个值
+  jumpIndexRequested = key;
+  jumpIndexPromise = fetchJumpIndexPages(desc, params).then(idx => {
+    if (reqId !== jumpIndexReqId || !active) return;
+    jumpIndexPromise = null;
+    if (!idx) return;
+    jumpIndex = idx;
+    // 新索引下不再存在的题型胶囊自动摘掉，避免筛选出空网格。
+    jumpTypes = jumpTypes.filter(t => idx.items.some(e => e.type === t));
+    jumpPage = 0;
+    if (jumpModalOpen() && !jumpModeIsExam()) renderJumpGrid();
+  }, err => {
+    if (reqId !== jumpIndexReqId || !active) return;
+    jumpIndexPromise = null;
+    jumpIndex = null;
+    jumpError = friendlyBankError(err) || '题号索引加载失败';
+    if (jumpModalOpen() && !jumpModeIsExam()) renderJumpGrid();
+  });
+  return jumpIndexPromise;
+}
 function jumpModalOpen(){
   const modal = $('#jumpModal');
   return !!(modal && !modal.hidden);
@@ -3972,47 +4537,147 @@ function jumpStatusOf(q){
     || !!(st.done && st.done[id] === 1);
   return {state: right ? 'right' : 'todo'};
 }
-// 按模式渲染图例：刷题三态，模考两态。
-function renderJumpLegend(exam){
+// 图例：模考保持「未做/已做/当前题」无计数；刷题带计数（counts 传入时），随题型胶囊过滤同步。
+function renderJumpLegend(exam, counts){
   const box = $('#jumpLegend');
   if (!box) return;
   const items = exam
     ? [['todo', '未做'], ['done', '已做'], ['current', '当前题']]
     : [['todo', '未做'], ['right', '正确'], ['wrong', '错误'], ['current', '当前题']];
-  box.innerHTML = items.map(([k, label]) => `<span><i class="jdot ${k}"></i>${label}</span>`).join('');
+  box.innerHTML = items.map(([k, label]) => {
+    const n = counts && Object.prototype.hasOwnProperty.call(counts, k) ? ' ' + counts[k] : '';
+    return `<span><i class="jdot ${k}"></i>${label}${n}</span>`;
+  }).join('');
+}
+// 单个题号按钮（模考网格与全量索引网格共用）。pos 为网格中的题号（1 起），idx 为点击回传位置：
+// 模考=试卷内下标；刷题=当前筛选下的全局下标（R4 网格不再只含已载入题，不能再用窗口下标）。
+function jumpItemBtn(idx, pos, id, state, cur, exam){
+  const stateClass = {right: 'is-right', wrong: 'is-wrong', done: 'is-done', todo: 'is-todo'};
+  const cls = ['jump-item', stateClass[state] || 'is-todo'];
+  if (cur) cls.push('is-current');
+  const stateText = exam
+    ? (state === 'done' ? '已做' : '未做')
+    : (state === 'right' ? '正确' : state === 'wrong' ? '错误' : '未做');
+  const aria = `第 ${pos} 题，${stateText}${cur ? '，当前题' : ''}`;
+  return `<button type="button" class="${cls.join(' ')}" data-jump-idx="${idx}" data-jump-id="${id}" aria-label="${aria}"${cur ? ' aria-current="true"' : ''}>${pos}</button>`;
+}
+// 网格数据源（R4-2）：优先用全量索引（下标=后端题目列表全局下标）；索引未就绪/失败时退化为已载入窗口。
+// 状态一律按本地 st 用题目 id 计算，未载入的题同样能着色（做过必留记录）。
+function jumpGridEntries() {
+  if (jumpIndex) return jumpIndex.items.map((it, i) => ({pos: i, id: it.id, type: it.type || 'short'}));
+  return pool().map((q, i) => ({pos: bank.baseOffset + i, id: q.id, type: typeGroup(q)}));
+}
+// 题型胶囊过滤后的网格条目（多选 OR）。
+function jumpFilteredEntries() {
+  const all = jumpGridEntries();
+  return jumpTypes.length ? all.filter(e => jumpTypes.includes(e.type)) : all;
+}
+// 索引里实际存在的题型及数量（按 TYPE_DEFS 顺序，未知类型兜底排后）——没有的题型不出胶囊（R4-3）。
+function jumpTypeCounts() {
+  if (!jumpIndex) return [];
+  const counts = new Map();
+  jumpIndex.items.forEach(it => {
+    const g = it.type || 'short';
+    counts.set(g, (counts.get(g) || 0) + 1);
+  });
+  const known = TYPE_DEFS.map(([v]) => v).filter(v => counts.has(v));
+  const extra = Array.from(counts.keys()).filter(k => !TYPE_DEFS.some(x => x[0] === k));
+  return known.concat(extra).map(v => [v, counts.get(v)]);
+}
+function jumpTypeLabel(g){ return (TYPE_DEFS.find(x => x[0] === g) || [g, g])[1]; }
+// 题型筛选胶囊：仅刷题且索引就绪时出现；aria-pressed 同步选中态。
+function renderJumpTypesPills() {
+  const box = $('#jumpTypes');
+  if (!box) return;
+  const pills = (!jumpModeIsExam() && jumpIndex) ? jumpTypeCounts() : null;
+  if (!pills || !pills.length) { box.hidden = true; box.innerHTML = ''; return; }
+  box.hidden = false;
+  box.innerHTML = pills.map(([g, n]) =>
+    `<button type="button" class="jump-type-pill" data-jt="${esc(g)}" aria-pressed="${jumpTypes.includes(g) ? 'true' : 'false'}" title="${esc(jumpTypeLabel(g))}（共 ${n} 题，点击${jumpTypes.includes(g) ? '取消' : '筛选'}）">${esc(jumpTypeLabel(g))} ${n}</button>`
+  ).join('');
+}
+// 分页/定位条（R4-4）：每屏 JUMP_PAGE_SIZE 个题号；上一页/下一页 + 「跳转到题号」输入（回车或点定位）。
+function renderJumpPager(pages) {
+  const box = $('#jumpPager');
+  if (!box) return;
+  if (pages <= 1) { box.hidden = true; box.innerHTML = ''; return; }
+  box.hidden = false;
+  box.innerHTML = `<button type="button" data-jp="prev"${jumpPage <= 0 ? ' disabled' : ''} title="上一屏题号">‹ 上一页</button>`
+    + `<span class="jump-page-note">第 ${jumpPage + 1} / ${pages} 屏</span>`
+    + `<button type="button" data-jp="next"${jumpPage >= pages - 1 ? ' disabled' : ''} title="下一屏题号">下一页 ›</button>`
+    + `<label class="stat">跳转到题号 <input id="jumpGoto" type="number" min="1" step="1" placeholder="题号" aria-label="跳转到题号"></label>`
+    + `<button type="button" data-jp="goto" title="定位到该题号所在屏（也可回车）">定位</button>`;
+}
+// 弹窗顶部说明行：总题量、当前屏题号范围与屏码、生效筛选摘要；
+// 索引未就绪/失败给可读降级提示（R4 需求 8），索引就绪后不再出现「仅显示已载入」类文案。
+function renderJumpNote(entries, pages) {
+  const note = $('#jumpNote');
+  if (!note) return;
+  if (jumpError) {
+    note.textContent = `题号索引加载失败：${jumpError}。暂时只列出已载入的 ${entries.length} 个题号，关闭后重开可重试，不影响继续刷题。`;
+    return;
+  }
+  if (!jumpIndex && jumpIndexPromise) {
+    note.textContent = `正在按当前筛选加载全量题号索引，暂时显示已载入的 ${entries.length} 个题号…`;
+    return;
+  }
+  if (!jumpIndex) {
+    // 空集合（如无错题）或环境无 fetch：索引本就不适用，直接给列表口径。
+    note.textContent = `当前列表共 ${entries.length} 题，点击题号直接跳转。`;
+    return;
+  }
+  let text;
+  if (!entries.length) text = `当前筛选共 ${jumpIndex.total} 题，没有可跳转的题号。`;
+  else {
+    // 范围取「当前屏」切片的题号，而不是过滤后全列表首尾（分页时两者不同）。
+    const start = jumpPage * JUMP_PAGE_SIZE;
+    const end = Math.min(start + JUMP_PAGE_SIZE, entries.length) - 1;
+    text = `当前筛选共 ${jumpIndex.total} 题，本屏显示题号 ${entries[start].pos + 1}–${entries[end].pos + 1}（第 ${jumpPage + 1}/${pages} 屏），点击题号直接跳转。`;
+  }
+  const parts = [];
+  if (kw) parts.push(`关键词「${kw}」`);
+  if (st.chapter) parts.push('章节：' + st.chapter);
+  if (jumpTypes.length) parts.push('题型：' + jumpTypes.map(jumpTypeLabel).join('/'));
+  if (parts.length) text += ' 生效筛选：' + parts.join(' · ') + '。';
+  note.textContent = text;
+}
+// 模考网格（R4-6）：固定本地 75 题，不拉索引、不渲染题型胶囊与分页。
+function renderExamJumpGrid(grid){
+  const list = examList();
+  const curIdx = st.exam ? st.exam.no : -1;
+  let html = '';
+  list.forEach((q, i) => {
+    html += jumpItemBtn(i, i + 1, q.id, jumpStatusOf(q).state, i === curIdx, true);
+  });
+  grid.innerHTML = html || '<span class="stat point-empty">当前筛选条件下没有可跳转的题目</span>';
+  renderJumpTypesPills();
+  renderJumpLegend(true);
+  renderJumpPager(1);
+  const note = $('#jumpNote');
+  if (note) note.textContent = `本场模考共 ${list.length} 题，点击题号直接跳转。`;
 }
 function renderJumpGrid(){
   const grid = $('#jumpGrid');
   if (!grid) return;
-  const exam = jumpModeIsExam();
-  const list = exam ? examList() : pool();
-  const curIdx = exam ? (st.exam ? st.exam.no : -1) : st.idx;
-  const stateClass = {right: 'is-right', wrong: 'is-wrong', done: 'is-done', todo: 'is-todo'};
+  if (jumpModeIsExam()) { renderExamJumpGrid(grid); return; }
+  const entries = jumpFilteredEntries();
+  const pages = Math.max(1, Math.ceil(entries.length / JUMP_PAGE_SIZE));
+  if (jumpPage > pages - 1) jumpPage = pages - 1;
+  if (jumpPage < 0) jumpPage = 0;
+  const slice = entries.slice(jumpPage * JUMP_PAGE_SIZE, (jumpPage + 1) * JUMP_PAGE_SIZE);
+  const curId = (pool()[st.idx] || {}).id || 0;
+  const counts = {todo: 0, right: 0, wrong: 0};
   let html = '';
-  list.forEach((q, i) => {
-    const stt = jumpStatusOf(q);
-    const cur = i === curIdx;
-    const cls = ['jump-item', stateClass[stt.state] || 'is-todo'];
-    if (cur) cls.push('is-current');
-    const stateText = exam
-      ? (stt.state === 'done' ? '已做' : '未做')
-      : (stt.state === 'right' ? '正确' : stt.state === 'wrong' ? '错误' : '未做');
-    const aria = `第 ${i + 1} 题，${stateText}${cur ? '，当前题' : ''}`;
-    html += `<button type="button" class="${cls.join(' ')}" data-jump-idx="${i}" data-jump-id="${q.id}" aria-label="${aria}"${cur ? ' aria-current="true"' : ''}>${i + 1}</button>`;
+  slice.forEach(e => {
+    const state = jumpStatusOf({id: e.id}).state;
+    counts[state] = (counts[state] || 0) + 1;
+    html += jumpItemBtn(e.pos, e.pos + 1, e.id, state, e.id === curId, false);
   });
   grid.innerHTML = html || '<span class="stat point-empty">当前筛选条件下没有可跳转的题目</span>';
-  renderJumpLegend(exam);
-  const note = $('#jumpNote');
-  if (note) {
-    if (exam) {
-      note.textContent = `本场模考共 ${list.length} 题，点击题号直接跳转。`;
-    } else {
-      const total = Math.max(Number(bank.total) || 0, list.length);
-      let text = `当前列表共 ${list.length} 题，点击题号直接跳转。`;
-      if (bank.hasMore) text += ` 题库当前筛选共 ${total} 题，此处仅显示已载入的 ${list.length} 题。`;
-      note.textContent = text;
-    }
-  }
+  renderJumpTypesPills();
+  renderJumpLegend(false, counts);
+  renderJumpPager(pages);
+  renderJumpNote(entries, pages);
 }
 function openJumpModal(){
   if (!active) return false;
@@ -4022,6 +4687,10 @@ function openJumpModal(){
   if (!modal) return false;
   closePcSettings();
   closePcCloud();
+  // R4-1：打开时按需拉当前筛选的全量题号索引（缓存命中不重发），先用已载入网格即时渲染，索引回来后自动补全。
+  // 模考走本地 75 题（R4-6），不拉索引。
+  if (jumpModeIsExam()) clearJumpIndexUI();
+  else loadJumpIndex();
   renderJumpGrid();
   modal.hidden = false;
   let focusEl = null;
@@ -4030,25 +4699,95 @@ function openJumpModal(){
   else if ($('#jumpClose')) $('#jumpClose').focus();
   return true;
 }
+// 模考网格不需要索引数据：清掉上次留下的筛选/分页态（缓存本身按 key 自动失效，不必清）。
+function clearJumpIndexUI(){
+  jumpTypes = [];
+  jumpPage = 0;
+  jumpError = '';
+}
 function closeJumpModal(){
   if ($('#jumpModal')) $('#jumpModal').hidden = true;
 }
-function jumpTo(idx){
-  const exam = jumpModeIsExam();
-  const list = exam ? examList() : pool();
+// 网格题号 id → pool() 内下标：窗口锚定后按题目 id 重新定位（动态集合成员会变，不能用固定偏移换算）。
+function jumpPoolIdxById(id){
+  const a = pool();
+  for (let i = 0; i < a.length; i++) if (a[i].id === id) return i;
+  return -1;
+}
+// 点击网格题号跳转。idx 是全局下标（索引就绪时来自全量索引；未就绪时网格退化为已载入窗口，同样成立）。
+// R4-5：目标已在窗口内直接跳；否则 ensureWindowAt 只拉覆盖它的一页（offset≈idx-15），拿完再跳。
+async function jumpTo(idx){
   const n = Number(idx);
-  if (!Number.isInteger(n) || n < 0 || n >= list.length) { closeJumpModal(); return false; }
-  if (exam) {
-    if (!st.exam) { closeJumpModal(); return false; }
+  if (!Number.isInteger(n) || n < 0) return false;
+  if (jumpModeIsExam()) {
+    const list = examList();
+    if (!st.exam || n >= list.length) { closeJumpModal(); return false; }
     st.exam.no = n;
-  } else {
-    st.idx = n;
-    window.__v = null;
-    heldId = 0;
-    answerHiddenId = 0;
+    save(); render();
+    closeJumpModal();
+    return true;
   }
+  // 网格按钮回传的 idx 就是全局下标（renderJumpGrid 写入 data-jump-idx=e.pos）。
+  const target = jumpGridEntries().find(e => e.pos === n);
+  if (!target) { closeJumpModal(); return false; }
+  const inWindow = target.pos >= bank.baseOffset && target.pos < bank.baseOffset + bank.items.length;
+  if (inWindow) return jumpToLocalId(target.id); // R4-5：已载入直接跳，不发请求（保持同步完成）
+  const rt = active;
+  const loaded = await ensureWindowAt(target.pos, jumpIndex ? jumpIndex.total : bank.total);
+  if (rt !== active) return false;
+  if (!loaded) {
+    // 锚定失败（网络/该页取不到）：不夹题、不跳转，给一次可读提示，保持刷题现场。
+    showCloudToast('题号定位失败：该页题目暂时拉不到，请稍后重试', 'warn');
+    return false;
+  }
+  return jumpToLocalId(target.id);
+}
+// 窗口确认后按题目 id 定位 pool() 下标并跳转（动态集合成员会变，不能用固定偏移换算）。
+function jumpToLocalId(id){
+  const pIdx = jumpPoolIdxById(id);
+  if (pIdx < 0) { closeJumpModal(); return false; }
+  st.idx = pIdx;
+  window.__v = null;
+  heldId = 0;
+  answerHiddenId = 0;
   save(); render();
   closeJumpModal();
+  return true;
+}
+// 弹窗「跳转到题号」定位（回车/按钮）：按题号（1 起）切到所在屏；未载入的题号直接执行跳转。
+function jumpGotoNumber(raw){
+  const n = Math.floor(Number(raw));
+  if (!Number.isInteger(n) || n < 1) return false;
+  const pos = n - 1;
+  const entries = jumpFilteredEntries();
+  const at = entries.findIndex(e => e.pos === pos);
+  if (at >= 0) {
+    jumpPage = Math.floor(at / JUMP_PAGE_SIZE);
+    renderJumpGrid();
+    return true;
+  }
+  // 当前题型筛选下没有这个题号：清掉筛选再试全量。
+  if (jumpTypes.length) {
+    jumpTypes = [];
+    return jumpGotoNumber(raw);
+  }
+  if (jumpIndex && pos < jumpIndex.total) return jumpTo(pos);
+  showCloudToast('题号 ' + n + ' 超出当前列表', 'warn');
+  return false;
+}
+// 网格分页按钮（上一页/下一页/定位）与题型胶囊点击的统一入口。
+function jumpGridAction(action){
+  const entries = jumpFilteredEntries();
+  const pages = Math.max(1, Math.ceil(entries.length / JUMP_PAGE_SIZE));
+  if (action === 'prev') jumpPage = Math.max(0, jumpPage - 1);
+  else if (action === 'next') jumpPage = Math.min(pages - 1, jumpPage + 1);
+  else if (action === 'goto') return jumpGotoNumber(($('#jumpGoto') || {}).value);
+  else if (action && action.indexOf('type:') === 0) {
+    const t = action.slice(5);
+    jumpTypes = jumpTypes.includes(t) ? jumpTypes.filter(x => x !== t) : jumpTypes.concat([t]);
+    jumpPage = 0;
+  }
+  renderJumpGrid();
   return true;
 }
 
@@ -4092,7 +4831,7 @@ function parseRecordText(text){
     return {error: `这份备份属于「${obj.subject}」，当前页面是「${active.subject.name}」`};
   }
   const raw = (obj.state && typeof obj.state === 'object' && !Array.isArray(obj.state)) ? obj.state : obj;
-  const known = ['attempts', 'wrong', 'right', 'done', 'revealed', 'picks', 'types', 'collection', 'mode', 'idx', 'order', 'wrongSort', 'kw', 'chapter', 'points', 'exam', 'ui'];
+  const known = ['attempts', 'wrong', 'right', 'done', 'revealed', 'picks', 'types', 'collection', 'mode', 'idx', 'order', 'wrongSort', 'kw', 'chapter', 'points', 'exam', 'ui', 'opts'];
   if (!known.some(k => k in raw)) return {error: '文本里没有刷题学习记录字段'};
   return {state: normalizeState(raw)};
 }
@@ -4357,6 +5096,11 @@ document.addEventListener('click', e => {
   if (jumpModal && !jumpModal.hidden) {
     const ji = e.target.closest('[data-jump-idx]');
     if (ji) { e.preventDefault(); jumpTo(Number(ji.dataset.jumpIdx)); return; }
+    // R4：网格内题型胶囊（data-jt）与分页/定位按钮（data-jp）。
+    const jt = e.target.closest('[data-jt]');
+    if (jt) { e.preventDefault(); jumpGridAction('type:' + jt.dataset.jt); return; }
+    const jp = e.target.closest('[data-jp]');
+    if (jp) { e.preventDefault(); jumpGridAction(jp.dataset.jp); return; }
     const jb = e.target.closest('[data-j]');
     if (jb) { e.preventDefault(); closeJumpModal(); }
     else if (e.target === jumpModal) closeJumpModal();
@@ -4407,7 +5151,7 @@ document.addEventListener('click', e => {
     if (b.dataset.e === 'jump') { openJumpModal(); return; }
     if (b.dataset.e === 'prev' && st.exam) st.exam.no = Math.max(0, st.exam.no - 1);
     if (b.dataset.e === 'next' && st.exam) { const L = examList().length || st.exam.ids.length; st.exam.no = Math.min(L - 1, st.exam.no + 1); }
-    if (b.dataset.e === 'submit' && st.exam) st.exam.submit = true;
+    if (b.dataset.e === 'submit' && st.exam) { requestExamSubmit(); return; }
     if (b.dataset.e === 'again') {
       st.exam = null; st.picks = {}; examQuestions = new Map(); examState.error = null; examState.empty = false;
       cancelExamLoad(); save(); render(); return;
@@ -4442,13 +5186,18 @@ document.addEventListener('click', e => {
   if (a === 'retry') { startBankReload(); render(); return; }
   if (a === 'retry-more') { bank.moreError = null; loadMore(); render(); return; }
   if (a === 'jump') { openJumpModal(); return; }
+  // R7：完成卡片操作按钮。已刷完态池是空的，必须在取当前题之前分发，否则点了没反应。
+  if (a === 'done-wrong') { switchCollection('wrong'); return; }
+  if (a === 'done-all') { switchCollection('all'); return; }
+  if (a === 'done-again') { restartRound(); return; }
+  // R7：上一题/下一题也要在空池（完成态）时进入 next()/prev()，由它们给出轻提示或保持不动。
+  if (a === 'prev') { prev(); return; }
+  if (a === 'next') { next(); return; }
   const q = pool()[st.idx]; if (!q) return;
   if (a === 'reveal') toggleReveal(q);
   else if (a === 'submit') { if (q.type === 'multi') judge(st.picks[q.id] || []); }
   else if (a === 'self-ok') markByKey(true);
   else if (a === 'self-no') markByKey(false);
-  else if (a === 'prev') prev();
-  else if (a === 'next') next();
   else if (a === 'master') markMastered(q);
   else if (a === 'star') markStar(q);
 });
@@ -4484,7 +5233,13 @@ document.addEventListener('keydown', e => {
   }
   const jumpModal = $('#jumpModal');
   if (jumpModal && !jumpModal.hidden) {
-    if (e.key === 'Escape') { e.preventDefault(); closeJumpModal(); }
+    if (e.key === 'Escape') { e.preventDefault(); closeJumpModal(); return; }
+    // R4：「跳转到题号」输入框按回车即定位/跳题；其它键不拦截答题快捷键（此时本来就已 return）。
+    const inGoto = e.target && (e.target.id === 'jumpGoto' || (e.target.closest && e.target.closest('#jumpGoto')));
+    if (inGoto && e.key === 'Enter') {
+      e.preventDefault();
+      jumpGotoNumber((e.target && e.target.value) || (($('#jumpGoto') || {}).value));
+    }
     return;
   }
   const cloudConflictModal = $('#cloudConflictModal');
@@ -4529,7 +5284,7 @@ document.addEventListener('keydown', e => {
     if (KEYMAP.hasOwnProperty(k) && dispOpts[KEYMAP[k]]) { e.preventDefault(); examPick(q, dispOpts[KEYMAP[k]].key); return; }
     if (k === 'arrowright' || k === 'j') { e.preventDefault(); st.exam.no = Math.min(list.length - 1, st.exam.no + 1); save(); render(); }
     else if (k === 'arrowleft' || k === 'k') { e.preventDefault(); st.exam.no = Math.max(0, st.exam.no - 1); save(); render(); }
-    else if (k === 'enter') { e.preventDefault(); st.exam.submit = true; save(); render(); }
+    else if (k === 'enter') { e.preventDefault(); requestExamSubmit(); }
     return;
   }
   if (m === 'mem') {
@@ -4537,7 +5292,12 @@ document.addEventListener('keydown', e => {
     else if (k === 'arrowleft' || k === 'k') { e.preventDefault(); prev(); }
     return;
   }
-  const q = pool()[st.idx]; if (!q) return;
+  const q = pool()[st.idx];
+  if (!q) {
+    // R7：空池（本轮已刷完）状态下 →/j 也走 next()，由完成态判定给出轻提示；其余按键照旧忽略。
+    if (k === 'arrowright' || k === 'j') { e.preventDefault(); next(); }
+    return;
+  }
   const dispOpts = displayOptions(q);
   if (KEYMAP.hasOwnProperty(k) && dispOpts.length) {
     const o = dispOpts[KEYMAP[k]];
@@ -4582,6 +5342,15 @@ function bindControls(){
   };
   const uiCompact = $('#uiCompact');
   if (uiCompact) uiCompact.onchange = () => setUiCompact(uiCompact.checked);
+  // R2 设置变更：写 st.opts（带 optsAt，跨设备按新者胜合并）后立即重渲。
+  // SPA 剩余题的 exclude 口径交给后端，开关变化会改变集合成员，须 bank.needReload 重拉。
+  const dropCb = $('#cfgDropWrong');
+  if (dropCb) dropCb.onchange = () => {
+    st.opts = {dropWrongOnCorrect: !!dropCb.checked, optsAt: Date.now()};
+    save();
+    bank.needReload = true;
+    render();
+  };
 }
 
 // ---- 初始化 ----
@@ -4633,7 +5402,9 @@ async function whenIdle() {
     const pending = [];
     if (bank.firstPromise) pending.push(bank.firstPromise);
     if (bank.morePromise) pending.push(bank.morePromise);
+    if (bank.windowPromise) pending.push(bank.windowPromise);
     if (examState.promise) pending.push(examState.promise);
+    if (jumpIndexPromise) pending.push(jumpIndexPromise);
     if (ts && ts.promise) pending.push(ts.promise);
     if (pending.length) await Promise.all(pending.map(p => Promise.resolve(p).catch(() => {})));
     if (!bank.loading && !bank.loadingMore && !examState.loading && !tagLoading) {
@@ -4654,6 +5425,7 @@ window.__api = {
   switchSubject: (key) => setSubjectKey(key, {history: true}), setSubjectKey, migrateLocalKeys, lsKeyFor,
   PAGE_SIZE, bank: () => bank.items.slice(), bankState: () => ({
     items: bank.items.slice(), total: bank.total, nextOffset: bank.nextOffset, hasMore: bank.hasMore,
+    baseOffset: bank.baseOffset, bankVersion: bank.bankVersion,
     loadedOnce: bank.loadedOnce, loading: bank.loading, loadingMore: bank.loadingMore,
     error: bank.error, moreError: bank.moreError, query: bank.queryDesc, params: bank.queryParams,
     querySig: bank.querySig,
@@ -4663,6 +5435,8 @@ window.__api = {
   // 渲染与交互
   pool, basePool, render, buildTypes, syncControls, chooseKey, judge, markByKey, isJudgeLocked, next, prev, reveal,
   toggleReveal, toggleWrongSet,
+  // R7 暴露给回归测试：完成态判定、完成卡片与操作按钮的行为函数。
+  isQuizMode, roundFinished, endReached, doneCardHtml, showEndHint, switchCollection, restartRound,
   recordAttempt, markMastered, markStar, wrongAction, card, card0, examPick, renderExam, examList,
   renderTagControls, renderStatsModal, openStatsModal, closeStatsModal, statsAction, statsModalOpen,
   chapterStats: computeChapterStats, activeTagData, effectiveTags: activeEffectiveTags,
@@ -4671,9 +5445,19 @@ window.__api = {
   filterSummary: filterSummaryText, renderFilterSummary, filterBarAction, loadFilterOpen, setFilterOpen,
   filterOpen: () => filterOpen,
   openJumpModal, closeJumpModal, jumpModalOpen, renderJumpGrid, jumpTo, jumpStatusOf,
+  // R4/R5 暴露给回归测试：索引缓存快照、窗口锚定加载、弹窗内筛选/分页与当前题号口径。
+  jumpIndexInfo: () => (jumpIndex ? {key: jumpIndex.key, total: jumpIndex.total, count: jumpIndex.items.length} : null),
+  jumpIndexError: () => jumpError, jumpUiState: () => ({types: jumpTypes.slice(), page: jumpPage}),
+  jumpGridAction, jumpGotoNumber, ensureWindowAt, currentPosNum, anchorRestorePending: () => anchorRestore,
   startTagLoad: () => startTagLoad(active), tagState: (key) => tagRuntime.get(key) || null,
   questionTagHtml, buildBankQuery, buildExamPayload,
+  // R1/R2/R3 暴露给回归测试：剩余题排除集、会话保留集、行为开关读取。
+  masteredIds, remainExcludeIds, remainExcludeForQuery, dropWrongOnCorrect,
+  sessionKeptIds: () => Array.from(sessionKept),
   startExam, restoreExamQuestions, wrongStat, wrongSortList, optionOrder, displayOptions,
+  // R8/R9 暴露给回归测试：合并题头与徽章、交卷二次确认、顶栏交卷入口、科目配比与吸底栏结构。
+  qheadHtml, questionBadgeText, examRatioOf, DEFAULT_EXAM_RATIO,
+  requestExamSubmit, examUnansweredCount, syncExamTopBtn, examFooterHtml,
   canonicalToDisplay, displayToCanonical, normalizeQuestion,
   hasModeProgress, applyModeSwitch, requestModeSwitch, modeModalAction,
   openHelp, closeHelp, buildRecordText, parseRecordText, applyImportedState,

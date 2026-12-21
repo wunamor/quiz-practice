@@ -34,6 +34,16 @@
     return {compact: !!raw.compact, modules, updatedAt};
   }
 
+  // 刷题行为配置（目前只有「答对后自动移出错题集」开关）：默认开启，保持老版本行为；
+  // 只接受 boolean 的 dropWrongOnCorrect，脏数据/缺省一律回落到默认值。
+  function normalizeOpts(raw) {
+    const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+    return {
+      dropWrongOnCorrect: typeof src.dropWrongOnCorrect === 'boolean' ? src.dropWrongOnCorrect : true,
+      optsAt: Number.isFinite(+src.optsAt) ? Math.max(0, +src.optsAt) : 0,
+    };
+  }
+
   // 兼容旧版 localStorage 的 wrong:{id:{n,pick,at}} / wrong:{id:n} 结构，统一迁移到新版状态。
   function normalizeState(raw) {
     const src = (raw && typeof raw === 'object') ? raw : {};
@@ -61,6 +71,8 @@
       exam: src.exam && typeof src.exam === 'object' ? src.exam : null,
       shuffleNonce: Number.isFinite(+src.shuffleNonce) ? +src.shuffleNonce : 0,
       ui: normalizeUi(src.ui),
+      // 刷题行为配置（答对是否移出错题集），随记录同步。
+      opts: normalizeOpts(src.opts),
     };
     migrateLegacyWrong(src, s);
     normalizeAttempts(s);
@@ -148,6 +160,19 @@
     return (+cloudUi.updatedAt || 0) > (+localUi.updatedAt || 0) ? copyUi(cloudUi) : copyUi(localUi);
   }
 
+  // 深拷贝行为配置，避免合并后两端对象互相引用。
+  function copyOpts(o) {
+    const n = normalizeOpts(o);
+    return {dropWrongOnCorrect: n.dropWrongOnCorrect, optsAt: n.optsAt};
+  }
+
+  // 合并行为配置：optsAt 更新的一边生效；时间相同保留本机（与 pickNewerUi 同策略）。
+  function pickNewerOpts(localOpts, cloudOpts) {
+    const a = normalizeOpts(localOpts);
+    const b = normalizeOpts(cloudOpts);
+    return b.optsAt > a.optsAt ? copyOpts(b) : copyOpts(a);
+  }
+
   // 按题合并本机与云端记录：进度统计取并集；界面/当前题号等设置保留本机，界面配置取最近修改的一边。
   function mergeStates(localRaw, cloudRaw) {
     const a = normalizeState(localRaw);
@@ -157,13 +182,21 @@
     new Set([...Object.keys(a.attempts), ...Object.keys(b.attempts)]).forEach(id => {
       out.attempts[id] = mergeAttempt(a.attempts[id], b.attempts[id]);
     });
-    // 2) wrong / right：任一端已标记「会」就算已掌握，否则保留较新的错题记录
+    // 先定行为配置：规则 2 的错题丢弃策略依赖合并后的 dropWrongOnCorrect。
+    out.opts = pickNewerOpts(a.opts, b.opts);
+    // 2) wrong / right：任一端已标记「会」就算已掌握；错题条目是否随答对丢弃取决于设置开关
     out.wrong = {};
     out.right = {};
     new Set([...Object.keys(a.wrong), ...Object.keys(b.wrong), ...Object.keys(a.right), ...Object.keys(b.right)]).forEach(id => {
-      if (a.right[id] || b.right[id]) { out.right[id] = 1; return; }
+      if (a.right[id] || b.right[id]) {
+        out.right[id] = 1;
+        // 「答对后自动移出错题集」开启（默认）才丢弃 wrong 条目；
+        // 关闭时保留较新的 wrong 条目，否则跨设备同步会抹掉用户想保留的错题。
+        if (out.opts.dropWrongOnCorrect) return;
+      }
       const wa = a.wrong[id];
       const wb = b.wrong[id];
+      if (!wa && !wb) return;
       out.wrong[id] = Object.assign({}, (wb && (!wa || (wb.at || 0) > (wa.at || 0))) ? wb : wa);
     });
     // 3) done：优先级 1（答对）> 'reveal'（已看答案）> 0（答错）
@@ -180,7 +213,7 @@
   }
 
   global.QuizCore = {
-    TYPE_DEFS, UI_MODULE_KEYS, objCopy, normalizeUi, normalizeState, hasData,
+    TYPE_DEFS, UI_MODULE_KEYS, objCopy, normalizeUi, normalizeOpts, normalizeState, hasData,
     utf8ByteLength, stateSizeBytes, mergeStates,
   };
 })(typeof window !== 'undefined' ? window : globalThis);
