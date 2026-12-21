@@ -40,7 +40,7 @@
 │   └── 自测\                    回归用；里面的 md/html/json 都是 `--dir 自测` 的输出，可随便删
 │       ├── 数据\样本.json       12 道原始题的假导出数据（去重后 11 题），锁住解析规则
 │       ├── _ui_test.js          假 DOM 跑 刷题.html 的交互逻辑
-│       ├── _spa_test.js         假 DOM 跑统一 /quiz/ 单页应用（分页、切科、模考、云同步、标签选择桶/搜索、统计弹窗、桌面浮层锚定、备份）
+│       ├── _spa_test.js         假 DOM 跑统一 /quiz/ 单页应用（分页、切科、模考、云同步、知识点胶囊/搜索、统计弹窗、筛选折叠、题号跳转、快捷键、备份）
 │       └── _cloud_test.js       前端存储模块单元测试（不启动浏览器）
 ├── 云端存储\                    ★云同步后端（VPS Node.js + OpenResty + MySQL，用法见 云端存储\说明.md）
 │   ├── index.js                 Node.js HTTP 服务入口；直接 `node index.js` 监听 HOST:PORT（默认 127.0.0.1:8787）
@@ -96,7 +96,7 @@
 & $py build_quiz.py   --dir 自测               # 解析器回归：必须得到 单选7 / 判断2 / 多选1 / 简答1
 & $py build_quiz.py   --preview                # 重新生成 _模板\刷题模板案例.html
 node 自测\_ui_test.js                          # 单科模板交互回归：必须「全部通过」
-node 自测\_spa_test.js                         # 统一 /quiz/ 单页回归：必须 ALL PASSED（OK=272、FAIL=0）
+node 自测\_spa_test.js                         # 统一 /quiz/ 单页回归：必须 ALL PASSED（OK=339、FAIL=0）
 node 自测\_cloud_test.js                       # 前端存储模块回归：必须「ALL PASSED」
 cd ..\云端存储; node 自测\api_test.js          # 云端后端接口回归（内存仓库，不连 MySQL）
 cd ..\云端存储; node scripts\import_questions.mjs  # 真实 MySQL 导入各科题库（需 .env 与 subjects/questions 表）
@@ -171,10 +171,11 @@ cd ..\云端存储; node scripts\import_questions.mjs  # 真实 MySQL 导入各�
 - **改完模板一定要跑 `node 自测\_ui_test.js` 和 `node 自测\_cloud_test.js`**：前者在假 DOM 里 eval 内嵌脚本，验证判分 / 自动跳题 / 错题集 / 快捷键 / 模考等交互；后者用 vm 沙箱测存储与合并规则。假 DOM 的 `innerHTML` 用 setter 强制 `String(v)`（真实 DOM 会隐式转字符串，模板里 `$('#box').innerHTML=[card(...)]` 传的是数组）。
 - **云同步**：本地存储始终写 `localStorage`（`<LS>::cloud` 单独存同步元数据）；页面会探测 `https://api.774822.xyz/api/cloud/health`，成功才显示「云同步（可选）」面板，未登录/探测失败静默保持纯本地。登录支持用户名密码 + 邀请码注册；同步用「同步」按钮，冲突三选一（云端覆盖本地 / 本地覆盖云端 / 按题合并）。后端在 `云端存储\`（VPS 上 systemd 运行单个 Node 进程，OpenResty 只反代 `/api/cloud/`，跨源 CORS 白名单放行 `https://quiz.774822.xyz`），数据库凭据与 `SETUP_TOKEN` 只放 VPS `/opt/quiz-cloud/.env`，不写进前端、不提交 `.env`。后端改了跑 `cd ..\云端存储; node 自测\api_test.js`。
 - **统一 SPA 模板**：`_工具\quiz_spa_template.html` 由 `build_quiz.py --static` 注入 `@@SUBJECTS_JSON@@`（active 且有题库的科目）、`@@API_BASE_JSON@@`、`@@UI_CONFIG_JSON@@`，生成 `_部署\quiz\index.html`；根 `_部署\index.html` 只保留 `?subject=` / hash 跳转到 `/quiz/`。SPA 不再内嵌 `window.QuizBank`，题目全部走 `QuizCloud` 适配器分页获取（`PAGE_SIZE=30`，进度 ≥65% 或剩余 ≤8 题时预取下一页）；搜索 / 题型 / 剩余 / 错题 / 高频 / 随机顺序 / 模考都以参数交给后端，模考用 `POST /subjects/:key/exam`，刷新按存档 UID 用 `order=ids` 补拉恢复。
-- **考纲标签（章节 / 知识点）**：SPA 按科目请求 `GET /subjects/:key/tags`，用 `effectiveTagCatalog()` 派生有效目录（章节与知识点均在目录内、`points` 非空且属于主章节的有效题），隐藏 0 题章节/知识点（如 p7、p12 与空知识点）；筛选时 `chapter` 单值精确匹配、`points` 多选 OR，与题型/关键词/错题/剩余等条件 AND 组合，模考 payload 同步携带 `chapter`/`points`。知识点用左右两个选择桶（`#pointAvailable` / `#pointSelected`），点击左桶移入右桶、右桶移回左桶；`#pointSearch` 实时过滤两桶（匹配知识点名/章节名，不改已选状态，清空恢复），切章清空搜索词与跨章已选。题卡展示章节与知识点名称。后端在科目有章节目录时按同一口径保护列表/模考/`tags.questions`（`buildTagScope` / `questionMatchesTagScope` / `buildQuestionFilter` 的 `tagScope`），无标签科目不受影响。按章正确率从 `<main>` 移到「统计」弹窗 `#statsModal`：入口 `#statsBtn[data-st=open]` 放在 `.save-wrap`（桌面顶栏与移动端设置抽屉共用），按本地 `attempts[id].total > 0` 计算已练题数、正确数取 `right` 标记，无练习显示 `—`；章节卡片两行（`.cs-top` 标题独占第一行，`.cs-bottom` 题量/正确率在第二行）。无标签科目自动隐藏筛选与统计；标签请求失败静默降级，不阻塞题库。
+- **考纲标签（章节 / 知识点）**：SPA 按科目请求 `GET /subjects/:key/tags`，用 `effectiveTagCatalog()` 派生有效目录（章节与知识点均在目录内、`points` 非空且属于主章节的有效题），隐藏 0 题章节/知识点（如 p7、p12 与空知识点）；筛选时 `chapter` 单值精确匹配、`points` 多选 OR，与题型/关键词/错题/剩余等条件 AND 组合，模考 payload 同步携带 `chapter`/`points`。知识点用胶囊多选（`#pointPills`，点击切换选中并同步 `aria-pressed`）；`#pointSearch` 实时过滤胶囊（匹配知识点名/章节名，不改已选状态，清空恢复），切章清空搜索词与跨章已选。题卡展示题型徽章、章节与知识点名称。后端在科目有章节目录时按同一口径保护列表/模考/`tags.questions`（`buildTagScope` / `questionMatchesTagScope` / `buildQuestionFilter` 的 `tagScope`），无标签科目不受影响。按章正确率从 `<main>` 移到「统计」弹窗 `#statsModal`：入口 `#statsBtn[data-st=open]` 放在 `.save-wrap`（桌面顶栏与移动端设置抽屉共用），按本地 `attempts[id].total > 0` 计算已练题数、正确数取 `right` 标记，无练习显示 `—`；章节卡片两行（`.cs-top` 标题独占第一行，`.cs-bottom` 题量/正确率在第二行）。无标签科目自动隐藏筛选与统计；标签请求失败静默降级，不阻塞题库。
 - **桌面端设置浮层**：`.save-wrap{position:relative}` 作为设置菜单锚点；`#cloudFold.pc-open` 为 `position:fixed`，由 `positionPcCloud()` 按 `#pcSettingsBtn.getBoundingClientRect()` 设置 `top/right`，窗口 resize/scroll 时重算，始终紧贴齿轮按钮正下方。
 - **SPA 本地与云状态**：本机进度存 `xxtquiz::<key>`（如 `bigdata`），旧标题键 `xxtquiz::大数据分析 · 期末刷题` / `xxtquiz::期末考试 · 期末刷题` 及对应 `::cloud` 只复制迁移不删除；每个科目独立 runtime 与 sync manager，异步云操作只回写原科目，切科后不重绘当前页。冲突处理保存发起时的 manager。
-- **记录备份与错题集导出**：`buildRecordText/parseRecordText` 带 `subjectKey`，跨科备份拒绝导入，旧裸状态与数字错题记录先迁移；错题集导出按错题顺序用 `order=ids` 拉题（每批最多 200）并修复了选项「← 正确 / ← 你选的」标注。改 SPA 模板或相关前端跑 `node _工具\自测\_spa_test.js`（Section 1–15，272 项断言）；后端改完跑 `cd ..\云端存储; node 自测\api_test.js`（225 checks）。
+- **统一 SPA 界面交互**：筛选区收进可折叠面板 `#filterFold`（默认折叠，按科目记忆 `xxtquiz::filter-open::<key>`，不写入 `st`）；桌面端顶部显示摘要栏 `#filterBar` + `#filterToggle`，手机端（≤760px）隐藏摘要栏并把 `#panelFilterToggle` 放进设置抽屉。答题卡加宽并支持 Python 代码块高亮，主按钮为「显示答案 / 下一题」，「加入错题集」为次级按钮；题号按钮打开 `#jumpModal` 网格跳题（`#jumpNote` 提示未载入题）。快捷键：`←/→` 翻题、`Space`/`Ctrl+Enter` 显隐答案、`S` 加入/移出错题集，保留 `A~F/1~6`、`Enter`、`C/X`、`?`、`Esc`。全局深色滚动条。管理员新建用户/邀请码表单使用常驻 `label.cloud-field` 标签，输入框 `flex:0 0 auto` 保持原高度。
+- **记录备份与错题集导出**：`buildRecordText/parseRecordText` 带 `subjectKey`，跨科备份拒绝导入，旧裸状态与数字错题记录先迁移；已登录云同步时顶层附带 `account:{username,role}`，不包含密码，导入时忽略该字段；错题集导出按错题顺序用 `order=ids` 拉题（每批最多 200）并修复了选项「← 正确 / ← 你选的」标注。改 SPA 模板或相关前端跑 `node _工具\自测\_spa_test.js`（Section 1–16，339 项断言）；后端改完跑 `cd ..\云端存储; node 自测\api_test.js`（225 checks）。
 
 ---
 

@@ -575,8 +575,8 @@ const Core = env.QuizCore;
     && env.QuizBank.hotCount() === 1 && env.QuizBank.find(1).stem === '示例题' && env.QuizBank.find(99) === null,
     'QuizBank exposes list/find/counts/hotCount');
   ok(env.QuizCloudUI && typeof env.QuizCloudUI.init === 'function' && typeof env.QuizCloudUI.conflictAction === 'function'
-    && typeof env.QuizCloudUI.handleRecordAction === 'function',
-    'QuizCloudUI exposes init/conflictAction/handleRecordAction');
+    && typeof env.QuizCloudUI.handleRecordAction === 'function' && typeof env.QuizCloudUI.accountInfo === 'function',
+    'QuizCloudUI exposes init/conflictAction/handleRecordAction/accountInfo');
 
   section('7. Cloud UI self-service username/password');
   {
@@ -636,6 +636,11 @@ const Core = env.QuizCore;
     ok(els.cloudUserBox.hidden === false && els.cloudWho.textContent === 'alice'
       && manager.readMeta().version === 4 && manager.readMeta().userId === 9,
       'cloud UI restores session and keeps userId/version metadata');
+    const acc0 = env.QuizCloudUI.accountInfo();
+    ok(acc0 && acc0.username === 'alice' && acc0.role === 'user'
+      && Object.keys(acc0).sort().join(',') === 'role,username'
+      && !('password' in acc0) && !('password_hash' in acc0),
+      'accountInfo returns only username/role for the logged-in account (no password or hash)');
     const clickAction = async action => {
       const btn = {dataset: {c: action}};
       const ev = {target: {closest: sel => sel === '[data-c]' ? btn : null}, preventDefault() {}};
@@ -649,8 +654,9 @@ const Core = env.QuizCore;
       && els.cloudWho.textContent === 'alice_new' && els.cloudNewUser.value === ''
       && els.cloudMsg.textContent.includes('用户名已修改')
       && manager.readMeta().user === 'alice_new' && manager.readMeta().userId === 9
-      && manager.readMeta().version === 4 && confirms[0].includes('下次登录需要使用新用户名'),
-      'self-service rename updates who/meta and shows confirmation reminder');
+      && manager.readMeta().version === 4 && confirms[0].includes('下次登录需要使用新用户名')
+      && env.QuizCloudUI.accountInfo().username === 'alice_new',
+      'self-service rename updates who/meta/accountInfo and shows confirmation reminder');
 
     els.cloudCurPass.value = 'wrong-pass-1';
     els.cloudNewPass.value = 'new-pass-1';

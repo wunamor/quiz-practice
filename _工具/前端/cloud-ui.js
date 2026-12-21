@@ -607,5 +607,11 @@
     renderSyncStatus();
   }
 
-  global.QuizCloudUI = { init, refresh, conflictAction, handleRecordAction };
+  // 返回当前登录账号的只读信息（用户名/角色），供备份导出等展示；不暴露密码、哈希或会话。
+  function accountInfo() {
+    if (!me) return null;
+    return {username: me.username || '', role: me.role || 'user'};
+  }
+
+  global.QuizCloudUI = { init, refresh, conflictAction, handleRecordAction, accountInfo };
 })(typeof window !== 'undefined' ? window : globalThis);
