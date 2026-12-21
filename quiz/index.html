@@ -1865,7 +1865,7 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
 
 // 统一刷题单页应用：科目下拉切换只重绘本页局部内容；题库通过后端分页接口获取，
 // 搜索 / 随机顺序 / 错题集 / 全真模考均按当前科目与筛选条件走后端，剩余题量不足或进度靠后时自动预取下一页。
-const SUBJECTS = [{"key": "bigdata", "name": "大数据分析", "dir": "大数据分析", "order": 10, "questionCount": 337, "counts": {"single": 190, "multi": 25, "judge": 65, "short": 57}, "hotCount": 0}];
+const SUBJECTS = [{"key": "bigdata", "name": "大数据分析", "dir": "大数据分析", "order": 10, "questionCount": 337, "counts": {"single": 190, "multi": 25, "judge": 65, "short": 57}, "hotCount": 0}, {"key": "xi-econ", "name": "习近平经济思想概论", "dir": "习近平经济思想概论", "order": 90, "questionCount": 620, "counts": {"single": 320, "multi": 150, "judge": 150, "short": 0}, "hotCount": 0}];
 const API_BASE = "https://api.774822.xyz/api/cloud";
 const UI_CONFIG_RAW = {"compact": true, "modules": {"search": true, "saveState": true, "record": true, "cloud": true, "progress": true, "types": true, "collection": true, "mode": true, "order": true, "sort": true, "shuffle": true, "wrongTools": true, "stat": true, "shortcutHint": true, "contextBadges": true, "contextFilter": true, "cardTags": true, "verdict": true, "explain": true, "source": true, "answerNote": true, "actions": true}, "compactModules": {"saveState": false, "stat": false, "shortcutHint": false, "contextBadges": false, "contextFilter": false, "cardTags": false, "source": false, "answerNote": false}};
 const PAGE_SIZE = 30;

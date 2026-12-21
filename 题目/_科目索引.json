@@ -56,6 +56,13 @@
       "dir": "英语",
       "order": 80,
       "status": "planned"
+    },
+    {
+      "key": "xi-econ",
+      "name": "习近平经济思想概论",
+      "dir": "习近平经济思想概论",
+      "order": 90,
+      "status": "active"
     }
   ]
 }
