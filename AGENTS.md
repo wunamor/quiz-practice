@@ -8,11 +8,13 @@
 ## 〇、30 秒背景
 
 这是 2026 第一学期的**期末复习中枢**：按科目分目录，把超星学习通的日常作业原题抓下来，
-生成题库 Markdown + 一个纯本地刷题网页（`刷题.html`）。目前只有 **大数据分析** 完成了全流程，
-其余 7 门课只有 `00-复习计划.md` 占位，等用户提供《期末考试要求.docx》后照抄流程。
+生成题库 Markdown + 一个纯本地刷题网页（`刷题.html`）。目前 **大数据分析**（bigdata）与
+**习近平经济思想概论**（xi-econ）已完成全流程并接入统一 `/quiz/`，其余 7 门课只有 `00-复习计划.md` 占位，
+等用户提供《期末考试要求.docx》后照抄流程。
 
 - 考试结构（大数据分析）：60 单选×1 + 5 多选×2 + 10 判断×1 + 5 阅读程序×4 = 100 分。
 - 已提取并按考纲清理：**337 道题**（单选 190 / 判断 65 / 简答 28 / 填空 29 / 多选 25；答案来源：正确答案 190、我的答案 111、人工校对 35、原页无答案 1；解析来源：原页解析 190、人工补充 113、无解析 34）+ **43 个章节任务点视频**（10小时14分）。
+- 习近平经济思想概论：15 章作业 **620 道题**（单选 320 / 判断 150 / 多选 150；答案来源全部「正确答案」；解析来源：原页解析 469、人工补充 151），按课程目录映射 15 章 `c01`–`c15`、15 个知识点 `p01`–`p15`；15 章答案页为 60–70 分提交后抓取。
 
 ---
 
@@ -69,6 +71,10 @@
 │   │   ├── 05-视频清单.md    ◇   ├── 刷题.html         ◇
 │   │   └── 练习\阅读程序样例.py     11 道阅读程序例题（先手写预测再运行对照）；例1–3 纯标准库，
 │   │                              例4+ 需 pandas/numpy，例10–11 需 matplotlib（`pip install pandas numpy matplotlib`）
+│   ├── 习近平经济思想概论\
+│   │   ├── 数据\                 xxt-习近平经济思想概论-作业.json（15 章原始题源，别删）
+│   │   │                         + _考纲标签.json（15 章/15 知识点/620 题映射）+ questions.json ◇
+│   │   └── 01-单选题题库.md ～ 04-主观题与其他.md、刷题.html ◇（生成物）
 │   └── MySQL数据库\ 人工智能\ 数字化生产运作管理\ 数字营销\ 科研设计\ 项目管理\ 英语\   （各只有 00-复习计划.md）
 ```
 
@@ -175,7 +181,7 @@ cd ..\云端存储; node scripts\import_questions.mjs  # 真实 MySQL 导入各�
 - **桌面端设置浮层**：`.save-wrap{position:relative}` 作为设置菜单锚点；`#cloudFold.pc-open` 为 `position:fixed`，由 `positionPcCloud()` 按 `#pcSettingsBtn.getBoundingClientRect()` 设置 `top/right`，窗口 resize/scroll 时重算，始终紧贴齿轮按钮正下方。
 - **SPA 本地与云状态**：本机进度存 `xxtquiz::<key>`（如 `bigdata`），旧标题键 `xxtquiz::大数据分析 · 期末刷题` / `xxtquiz::期末考试 · 期末刷题` 及对应 `::cloud` 只复制迁移不删除；每个科目独立 runtime 与 sync manager，异步云操作只回写原科目，切科后不重绘当前页。冲突处理保存发起时的 manager。
 - **统一 SPA 界面交互**：筛选区收进可折叠面板 `#filterFold`（默认折叠，按科目记忆 `xxtquiz::filter-open::<key>`，不写入 `st`）；桌面端顶部显示摘要栏 `#filterBar` + `#filterToggle`，手机端（≤760px）隐藏摘要栏并把 `#panelFilterToggle` 放进设置抽屉。答题卡加宽并支持 Python 代码块高亮，主按钮为「显示答案 / 下一题」，「加入错题集」为次级按钮；题号按钮打开 `#jumpModal` 网格跳题（`#jumpNote` 提示未载入题）。快捷键：`←/→` 翻题、`Space`/`Ctrl+Enter` 显隐答案、`S` 加入/移出错题集，保留 `A~F/1~6`、`Enter`、`C/X`、`?`、`Esc`。全局深色滚动条。管理员新建用户/邀请码表单使用常驻 `label.cloud-field` 标签，输入框 `flex:0 0 auto` 保持原高度。
-- **记录备份与错题集导出**：`buildRecordText/parseRecordText` 带 `subjectKey`，跨科备份拒绝导入，旧裸状态与数字错题记录先迁移；已登录云同步时顶层附带 `account:{username,role}`，不包含密码，导入时忽略该字段；错题集导出按错题顺序用 `order=ids` 拉题（每批最多 200）并修复了选项「← 正确 / ← 你选的」标注。改 SPA 模板或相关前端跑 `node _工具\自测\_spa_test.js`（Section 1–16，339 项断言）；后端改完跑 `cd ..\云端存储; node 自测\api_test.js`（225 checks）。
+- **记录备份与错题集导出**：`buildRecordText/parseRecordText` 带 `subjectKey`，跨科备份拒绝导入，旧裸状态与数字错题记录先迁移；已登录云同步时顶层附带 `account:{username,role}`，不包含密码，导入时忽略该字段；错题集导出按错题顺序用 `order=ids` 拉题（每批最多 200）并修复了选项「← 正确 / ← 你选的」标注。改 SPA 模板或相关前端跑 `node _工具\自测\_spa_test.js`（Section 1–16，339 项断言）；后端改完跑 `cd ..\云端存储; node 自测\api_test.js`（227 checks）。
 
 ---
 
