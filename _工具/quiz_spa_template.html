@@ -117,22 +117,25 @@ button.primary .kbd-hint{border-color:rgba(255,255,255,.32);color:rgba(255,255,2
 .chapter-stat .cs-num{color:var(--mut);flex:1 1 auto;min-width:0}
 .chapter-stat .cs-rate{margin-left:auto;flex:0 0 auto;color:#7ef0a8}
 .chapter-stat .cs-rate.none{color:var(--mut)}
-/* 题号跳转答题卡弹窗：紧凑网格，颜色区分未做/已做/错题/当前。 */
+/* 题号跳转答题卡弹窗：刷题区分正确/错误/未做，模考只区分已做/未做。 */
 .jump-modal{width:min(560px,100%);max-height:86vh;max-height:86dvh;overflow:auto}
 .jump-legend{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:8px 0 10px;font-size:12px;color:var(--mut)}
 .jump-legend span{display:inline-flex;align-items:center;gap:5px}
 .jdot{display:inline-block;width:11px;height:11px;border-radius:4px;border:1px solid var(--bd);background:#111820}
-.jdot.done{background:#12301f;border-color:#1f5c36}
+.jdot.done,.jdot.right{background:#12301f;border-color:#1f5c36}
 .jdot.wrong{background:#33161a;border-color:#6a2830}
 .jdot.current{background:#1d2c44;border-color:var(--ac);box-shadow:0 0 0 2px rgba(76,154,255,.25)}
 .jump-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(42px,1fr));gap:7px;margin-top:8px}
 .jump-item{min-height:38px;padding:4px 0;border-radius:8px;border:1px solid var(--bd);background:#111820;color:var(--mut);font-size:13px;font-variant-numeric:tabular-nums;text-align:center}
 .jump-item:hover{border-color:var(--ac);color:var(--fg)}
-.jump-item.is-done{background:#12301f;border-color:#1f5c36;color:#7ef0a8}
+.jump-item.is-done,.jump-item.is-right{background:#12301f;border-color:#1f5c36;color:#7ef0a8}
 .jump-item.is-wrong{background:#33161a;border-color:#6a2830;color:#ff8f9a}
 .jump-item.is-todo{background:#111820;border-color:var(--bd);color:var(--mut)}
 .jump-item.is-current{box-shadow:0 0 0 2px var(--ac);border-color:var(--ac);background:#1d2c44;color:#d6eaff;font-weight:700}
 .jump-item.is-wrong.is-current{background:#3b1e23;border-color:var(--ac);color:#ffb3ba;box-shadow:0 0 0 2px var(--ac)}
+/* 判题锁：本次访问已判定，选项不再响应点击。 */
+.opt.locked{cursor:default;opacity:.62}
+.opt.locked:hover{border-color:var(--bd)}
 .stem{font-size:16px;margin:12px 0 14px;white-space:pre-wrap;word-break:break-word;line-height:1.75}
 .opt{display:flex;gap:10px;padding:9px 12px;border:1px solid var(--bd);border-radius:9px;margin:7px 0;cursor:pointer;transition:.12s}
 .opt:hover{border-color:var(--ac)}
@@ -666,12 +669,7 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
       <button type="button" id="jumpClose" data-j="close" title="关闭" aria-label="关闭题号跳转">×</button>
     </div>
     <p id="jumpNote" class="help-note"></p>
-    <div class="jump-legend" aria-hidden="true">
-      <span><i class="jdot"></i>未做</span>
-      <span><i class="jdot done"></i>已做</span>
-      <span><i class="jdot wrong"></i>错题</span>
-      <span><i class="jdot current"></i>当前题</span>
-    </div>
+    <div class="jump-legend" id="jumpLegend" aria-hidden="true"></div>
     <div id="jumpGrid" class="jump-grid" role="group" aria-label="题号网格"></div>
     <div class="modal-bar">
       <button type="button" class="primary" data-j="close">关闭</button>
@@ -1923,6 +1921,9 @@ function contextHtml(mode, count, extra){
 }
 
 function render(){
+  // 题序或题目变化时解除判题锁（翻题、跳题、换筛选、切模式都会走到这里）。
+  const jsig = judgeSig();
+  if (jsig !== judgedLock.sig) judgedLock = {sig: jsig, id: 0};
   const m = ($('#mode') && $('#mode').value) || st.mode;
   const isWrong = isWrongCollection(st.collection);
   if ($('#sortWrap')) $('#sortWrap').hidden = !isWrong;
@@ -2102,6 +2103,7 @@ function card(q, m){
   const showAns = !hiddenAns && (mem || (v && v.id === q.id) || !!st.revealed[q.id]);
   const picked = st.picks[q.id] || [];
   const done = st.done[q.id];
+  const locked = !mem && isJudgeLocked(q);
   const ansVisible = !hiddenAns && (showAns || !!done);
   const ws = wrongStat(q);
   const inWrong = !!st.wrong[q.id];
@@ -2125,7 +2127,7 @@ function card(q, m){
   h += `</div><div class="stem rich-text">${renderRichText(q.stem)}</div>`;
   if (q.options && q.options.length) {
     displayOptions(q).forEach(o => {
-      let cls = 'opt' + (mem ? ' readonly' : '');
+      let cls = 'opt' + (mem ? ' readonly' : '') + (locked ? ' locked' : '');
       if (!mem && picked.includes(o.canon)) cls += ' sel';
       if (!hiddenAns && (showAns || done || mem)) {
         if (inAns(q, o.canon)) cls += ' right';
@@ -2147,7 +2149,7 @@ function card(q, m){
   const btnsMain = [];
   const verdictShown = !!(v && v.id === q.id);
   if (!mem) {
-    const canSubmit = q.type === 'multi' && picked.length && !verdictShown;
+    const canSubmit = q.type === 'multi' && picked.length && !verdictShown && !locked;
     if (!ansVisible) {
       const revealCls = canSubmit ? 'ghost' : 'primary';
       btnsMain.push(`<button type="button" class="${revealCls}" data-a="reveal" title="显示答案（Space / Ctrl+Enter）">显示答案<span class="kbd-hint">Space</span></button>`);
@@ -2189,6 +2191,31 @@ function recordAttempt(q, ok, pickStr){
   st.attempts[q.id] = a;
   st.done[q.id] = ok ? 1 : 0;
 }
+// 当前这次访问的判题锁：同一道题只允许判定一次，翻题/跳题/换模式后自动解除。
+// 只存在内存里、不写 st，所以翻回同一题仍算新的一次访问，可以重新练习。
+let judgedLock = {sig: '', id: 0};
+
+// 判题签名由「模式 + 当前题序 + 题目 id」组成；任一项变化即视为新的一次访问。
+function judgeSig(){
+  const m = ($('#mode') && $('#mode').value) || st.mode;
+  if (m === 'exam') {
+    const list = examList();
+    const q = st.exam ? list[st.exam.no] : null;
+    return `exam:${st.exam ? st.exam.no : -1}:${q ? q.id : 0}`;
+  }
+  const q = pool()[st.idx];
+  return `quiz:${st.idx}:${q ? q.id : 0}`;
+}
+
+// 当前题是否已在这次访问里判定过。
+function isJudgeLocked(q){
+  return !!(q && judgedLock.id === q.id && judgedLock.sig === judgeSig());
+}
+
+// 判定成功后上锁；render 检测到签名变化会自动清空。
+function lockJudge(q){
+  if (q) judgedLock = {sig: judgeSig(), id: q.id};
+}
 function pick(el){
   if ($('#mode') && $('#mode').value === 'mem') return;
   const q = pool()[st.idx]; if (!q) return;
@@ -2197,6 +2224,7 @@ function pick(el){
 function chooseKey(q, displayKey){
   const m = ($('#mode') && $('#mode').value) || st.mode;
   if (!q || m === 'mem') return;
+  if (isJudgeLocked(q)) return; // 已判定的题不再响应选项点击，避免重复累计作答次数
   const k = displayToCanonical(q, displayKey);
   if (!k) return;
   const multi = q.type === 'multi';
@@ -2212,13 +2240,16 @@ function chooseKey(q, displayKey){
 function judge(p){
   const rt = active;
   const q = pool()[st.idx]; if (!q) return;
+  if (isJudgeLocked(q)) return; // 同一题同一时间只判一次
   if (!q.answerLetters && !q.answer) {
     window.__v = {id: q.id, ok: null, picked: p.join(''), ans: noAnswerText(q)};
     st.revealed[q.id] = 1;
+    lockJudge(q);
     save(); render(); return;
   }
   const ok = p.join('') === (q.answerLetters || '').split('').sort().join('');
   recordAttempt(q, ok, p.join(''));
+  lockJudge(q);
   st.revealed[q.id] = 1;
   if (isDynamicCollection(st.collection)) heldId = ok ? q.id : 0;
   window.__v = {id: q.id, ok, picked: p.join(''), ans: q.answerLetters || q.answer || ''};
@@ -2248,7 +2279,9 @@ function markStar(q){
 function markByKey(ok){
   const oldIdx = st.idx;
   const q = pool()[st.idx]; if (!q) return;
+  if (isJudgeLocked(q)) return; // 已判定过的题不再重复自评计次
   recordAttempt(q, ok, (st.picks[q.id] || []).join(''));
+  lockJudge(q);
   window.__v = null;
   heldId = 0;
   answerHiddenId = 0;
@@ -2631,7 +2664,7 @@ function renderExam(){
   if ($('#prog')) $('#prog').style.width = (100 * (st.exam.no + 1) / list.length) + '%';
   let h = `<div class="card"><span class="tag">${q.type === 'single' ? '单选 1分' : q.type === 'multi' ? '多选 2分' : '判断 1分'}</span>${st.exam.no + 1}.</div>`;
   h += card0(q);
-  if ($('#box')) $('#box').innerHTML = h + `<div class="bar"><button type="button" data-e="prev">← 上一题</button><button type="button" data-e="next">下一题 →</button><button type="button" data-e="submit">交卷并批改</button></div>`;
+  if ($('#box')) $('#box').innerHTML = h + `<div class="bar"><button type="button" data-e="prev">← 上一题</button><button type="button" data-e="next">下一题 →</button><button type="button" data-e="jump" title="打开题号跳转网格">题号</button><button type="button" data-e="submit">交卷并批改</button></div>`;
   if ($('#box') && $('#box').insertAdjacentHTML) {
     $('#box').insertAdjacentHTML('beforeend', `<div class="hint" data-ui="shortcutHint">⌨ <kbd>A</kbd>~<kbd>D</kbd>/<kbd>1</kbd>~<kbd>6</kbd> 选项（单选、判断选完自动跳下一题）· <kbd>←</kbd><kbd>→</kbd> 翻题 · <kbd>Enter</kbd> 交卷</div>`);
   }
@@ -2785,43 +2818,71 @@ function modeModalAction(action){
     if (run) run(); else applyModeSwitch(next);
   }
 }
-// ---- 题号跳转答题卡弹窗：紧凑网格，颜色区分未做/已做/错题/当前 ----
+// ---- 题号跳转答题卡弹窗：刷题区分正确/错误/未做，模考只区分已做/未做 ----
 function jumpModalOpen(){
   const modal = $('#jumpModal');
   return !!(modal && !modal.hidden);
 }
-// 判断某题在答题卡中的状态：错题优先，其次已做（有作答/已判分/已显示答案），否则未做。
+// 当前是否处于全真模考（模考答案存在 st.exam.picks，不能按普通作答统计）。
+function jumpModeIsExam(){
+  const m = ($('#mode') && $('#mode').value) || st.mode;
+  return m === 'exam';
+}
+// 判断某题在答题卡中的状态：刷题看作答结果（正确/错误/未做），模考只看是否已选。
 function jumpStatusOf(q){
-  if (!q) return {wrong: false, done: false};
+  if (!q) return {state: 'todo'};
+  if (jumpModeIsExam()) {
+    const picked = !!(st.exam && st.exam.picks && (st.exam.picks[q.id] || []).length);
+    return {state: picked ? 'done' : 'todo'};
+  }
   const id = q.id;
+  if (st.wrong && st.wrong[id]) return {state: 'wrong'};
   const a = st.attempts && st.attempts[id];
-  const seenDone = st.done && Object.prototype.hasOwnProperty.call(st.done, id);
-  return {
-    wrong: !!(st.wrong && st.wrong[id]),
-    done: !!(a && +a.total > 0) || seenDone || !!(st.right && st.right[id]) || !!(st.revealed && st.revealed[id]),
-  };
+  const right = !!(st.right && st.right[id])
+    || !!(a && +a.total > 0 && +a.wrong === 0)
+    || !!(st.done && st.done[id] === 1);
+  return {state: right ? 'right' : 'todo'};
+}
+// 按模式渲染图例：刷题三态，模考两态。
+function renderJumpLegend(exam){
+  const box = $('#jumpLegend');
+  if (!box) return;
+  const items = exam
+    ? [['todo', '未做'], ['done', '已做'], ['current', '当前题']]
+    : [['todo', '未做'], ['right', '正确'], ['wrong', '错误'], ['current', '当前题']];
+  box.innerHTML = items.map(([k, label]) => `<span><i class="jdot ${k}"></i>${label}</span>`).join('');
 }
 function renderJumpGrid(){
   const grid = $('#jumpGrid');
   if (!grid) return;
-  const list = pool();
+  const exam = jumpModeIsExam();
+  const list = exam ? examList() : pool();
+  const curIdx = exam ? (st.exam ? st.exam.no : -1) : st.idx;
+  const stateClass = {right: 'is-right', wrong: 'is-wrong', done: 'is-done', todo: 'is-todo'};
   let html = '';
   list.forEach((q, i) => {
     const stt = jumpStatusOf(q);
-    const cur = i === st.idx;
-    const cls = ['jump-item', stt.wrong ? 'is-wrong' : (stt.done ? 'is-done' : 'is-todo')];
+    const cur = i === curIdx;
+    const cls = ['jump-item', stateClass[stt.state] || 'is-todo'];
     if (cur) cls.push('is-current');
-    const stateText = stt.wrong ? '错题' : (stt.done ? '已做' : '未做');
+    const stateText = exam
+      ? (stt.state === 'done' ? '已做' : '未做')
+      : (stt.state === 'right' ? '正确' : stt.state === 'wrong' ? '错误' : '未做');
     const aria = `第 ${i + 1} 题，${stateText}${cur ? '，当前题' : ''}`;
     html += `<button type="button" class="${cls.join(' ')}" data-jump-idx="${i}" data-jump-id="${q.id}" aria-label="${aria}"${cur ? ' aria-current="true"' : ''}>${i + 1}</button>`;
   });
   grid.innerHTML = html || '<span class="stat point-empty">当前筛选条件下没有可跳转的题目</span>';
+  renderJumpLegend(exam);
   const note = $('#jumpNote');
   if (note) {
-    const total = Math.max(Number(bank.total) || 0, list.length);
-    let text = `当前列表共 ${list.length} 题，点击题号直接跳转。`;
-    if (bank.hasMore) text += ` 题库当前筛选共 ${total} 题，此处仅显示已载入的 ${list.length} 题。`;
-    note.textContent = text;
+    if (exam) {
+      note.textContent = `本场模考共 ${list.length} 题，点击题号直接跳转。`;
+    } else {
+      const total = Math.max(Number(bank.total) || 0, list.length);
+      let text = `当前列表共 ${list.length} 题，点击题号直接跳转。`;
+      if (bank.hasMore) text += ` 题库当前筛选共 ${total} 题，此处仅显示已载入的 ${list.length} 题。`;
+      note.textContent = text;
+    }
   }
 }
 function openJumpModal(){
@@ -2844,13 +2905,19 @@ function closeJumpModal(){
   if ($('#jumpModal')) $('#jumpModal').hidden = true;
 }
 function jumpTo(idx){
-  const list = pool();
+  const exam = jumpModeIsExam();
+  const list = exam ? examList() : pool();
   const n = Number(idx);
   if (!Number.isInteger(n) || n < 0 || n >= list.length) { closeJumpModal(); return false; }
-  st.idx = n;
-  window.__v = null;
-  heldId = 0;
-  answerHiddenId = 0;
+  if (exam) {
+    if (!st.exam) { closeJumpModal(); return false; }
+    st.exam.no = n;
+  } else {
+    st.idx = n;
+    window.__v = null;
+    heldId = 0;
+    answerHiddenId = 0;
+  }
   save(); render();
   closeJumpModal();
   return true;
@@ -3208,6 +3275,7 @@ document.addEventListener('click', e => {
     const k = e.target.closest('[data-e-k]');
     if (k) { examPick(examQuestions.get(Number(k.dataset.eId)), k.dataset.eK); return; }
     const b = e.target.closest('[data-e]'); if (!b) return;
+    if (b.dataset.e === 'jump') { openJumpModal(); return; }
     if (b.dataset.e === 'prev' && st.exam) st.exam.no = Math.max(0, st.exam.no - 1);
     if (b.dataset.e === 'next' && st.exam) { const L = examList().length || st.exam.ids.length; st.exam.no = Math.min(L - 1, st.exam.no + 1); }
     if (b.dataset.e === 'submit' && st.exam) st.exam.submit = true;
@@ -3464,7 +3532,7 @@ window.__api = {
   loadMore, retryLoad: () => startBankReload(), maybePrefetch, whenIdle,
   wrongIdsFor, fetchQuestionsByIds, exportBook, formatWrongBookText,
   // 渲染与交互
-  pool, basePool, render, buildTypes, syncControls, chooseKey, judge, markByKey, next, prev, reveal,
+  pool, basePool, render, buildTypes, syncControls, chooseKey, judge, markByKey, isJudgeLocked, next, prev, reveal,
   toggleReveal, toggleWrongSet,
   recordAttempt, markMastered, markStar, wrongAction, card, card0, examPick, renderExam, examList,
   renderTagControls, renderStatsModal, openStatsModal, closeStatsModal, statsAction, statsModalOpen,

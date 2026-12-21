@@ -714,10 +714,15 @@ def normalize_blank_answer(text):
     return text
 
 
+# 学习通页面上「答案解析：」后面为空时只跟一个按钮文字，这些不是真正的解析内容。
+EXPLAIN_NOISE = {'AI讲解', '查看解析', '解析', '答案解析', '暂无解析', '无', '—', '-'}
+
+
 def _clean_explain(text):
-    """清理解析文本并去掉可能重复出现的“答案解析：”前缀。"""
+    """清理解析文本并去掉可能重复出现的“答案解析：”前缀；按钮文字等噪声视为无解析。"""
     text = (text or '').strip()
-    return re.sub(r'^\s*(?:答案解析|解析)\s*[:：]\s*', '', text).strip()
+    text = re.sub(r'^\s*(?:答案解析|解析)\s*[:：]\s*', '', text).strip()
+    return '' if text in EXPLAIN_NOISE else text
 
 
 def _auto_explain(qtype, answer, options):

@@ -1251,7 +1251,8 @@ function lastExamReq(env) {
       && env.els['#box'].innerHTML.includes('✘ 答错了'),
       '多选漏选提交判错：记错题并停留在当前题');
     env.fire('click', optionClick(displayKeyForCanon(api, q72, 'B')));
-    ok((api.st().picks[72] || []).length === 0, '多选再次点选已选项可取消选择');
+    ok((api.st().picks[72] || []).join('') === 'B' && api.st().attempts[72].total === 1,
+      '多选判错后选项锁定：再次点击不取消选择也不重复计次');
     // 简答：显示答案 -> 自评按钮
     api.setState({types: ['short'], mode: 'quiz', wrong: {}, attempts: {}, done: {}, revealed: {}});
     api.render();
@@ -2781,20 +2782,19 @@ function lastExamReq(env) {
     const s1 = api.jumpStatusOf(pool[0]), s2 = api.jumpStatusOf(pool[1]);
     const s3 = api.jumpStatusOf(pool[2]), s4 = api.jumpStatusOf(pool[3]);
     ok(pool.length === 30 && pool[0].id === 1 && pool[1].id === 2 && pool[2].id === 3 && pool[3].id === 4
-      && s1.wrong === true && s1.done === true
-      && s2.wrong === false && s2.done === true
-      && s3.wrong === false && s3.done === true
-      && s4.wrong === false && s4.done === false,
-      'jumpStatusOf：错题优先，其次已做（attempts/done/right/revealed），否则未做');
+      && s1.state === 'wrong' && s2.state === 'right' && s3.state === 'todo' && s4.state === 'todo',
+      'jumpStatusOf：刷题按作答结果区分错误/正确/未做（只显示答案不算已做）');
     env.fire('click', clickOn('[data-a]', {a: 'jump'}));
     const gridHtml = env.els['#jumpGrid'].innerHTML;
     const itemCount = (gridHtml.match(/data-jump-idx="/g) || []).length;
     ok(api.jumpModalOpen() && env.els['#jumpModal'].hidden === false && itemCount === 30
-      && gridHtml.includes('class="jump-item is-wrong" data-jump-idx="0" data-jump-id="1" aria-label="第 1 题，错题">1</button>')
-      && gridHtml.includes('class="jump-item is-done" data-jump-idx="1" data-jump-id="2" aria-label="第 2 题，已做">2</button>')
-      && gridHtml.includes('class="jump-item is-done is-current" data-jump-idx="2" data-jump-id="3" aria-label="第 3 题，已做，当前题" aria-current="true">3</button>')
+      && gridHtml.includes('class="jump-item is-wrong" data-jump-idx="0" data-jump-id="1" aria-label="第 1 题，错误">1</button>')
+      && gridHtml.includes('class="jump-item is-right" data-jump-idx="1" data-jump-id="2" aria-label="第 2 题，正确">2</button>')
+      && gridHtml.includes('class="jump-item is-todo is-current" data-jump-idx="2" data-jump-id="3" aria-label="第 3 题，未做，当前题" aria-current="true">3</button>')
       && gridHtml.includes('class="jump-item is-todo" data-jump-idx="3" data-jump-id="4" aria-label="第 4 题，未做">4</button>'),
-      '点击题卡题号打开答题卡：30 题网格按错题/已做/未做/当前着色并标注 aria-current');
+      '点击题卡题号打开答题卡：30 题网格按错误/正确/未做/当前着色并标注 aria-current');
+    ok(env.els['#jumpLegend'].innerHTML === '<span><i class="jdot todo"></i>未做</span><span><i class="jdot right"></i>正确</span><span><i class="jdot wrong"></i>错误</span><span><i class="jdot current"></i>当前题</span>',
+      '刷题答题卡图例按模式显示未做/正确/错误/当前题');
     ok(env.els['#jumpNote'].textContent === '当前列表共 30 题，点击题号直接跳转。 题库当前筛选共 100 题，此处仅显示已载入的 30 题。',
       '答题卡提示当前仅显示已载入的 30 题与当前筛选总数 100 题');
     env.fire('keydown', keyTarget('arrowright'));
@@ -2860,16 +2860,16 @@ function lastExamReq(env) {
       && SPA_TEMPLATE_HTML.includes('.filter-bar{grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;padding:6px 10px;background:#131a21;border:1px solid var(--bd);border-radius:10px;min-height:38px}')
       && SPA_TEMPLATE_HTML.includes('.filter-fold{grid-column:1/-1;border:1px solid var(--bd);border-radius:12px;background:var(--card);margin:8px 0 0;padding:10px 12px}'),
       '桌面端顶栏三行栅格：品牌/搜索/保存第一行，摘要栏第二行，筛选折叠面板第三行');
-    ok(SPA_TEMPLATE_HTML.includes('.jump-item.is-done{background:#12301f;border-color:#1f5c36;color:#7ef0a8}')
+    ok(SPA_TEMPLATE_HTML.includes('.jump-item.is-done,.jump-item.is-right{background:#12301f;border-color:#1f5c36;color:#7ef0a8}')
       && SPA_TEMPLATE_HTML.includes('.jump-item.is-wrong{background:#33161a;border-color:#6a2830;color:#ff8f9a}')
       && SPA_TEMPLATE_HTML.includes('.jump-item.is-todo{background:#111820;border-color:var(--bd);color:var(--mut)}')
       && SPA_TEMPLATE_HTML.includes('.jump-item.is-current{box-shadow:0 0 0 2px var(--ac);border-color:var(--ac);background:#1d2c44;color:#d6eaff;font-weight:700}')
       && SPA_TEMPLATE_HTML.includes('.jump-item.is-wrong.is-current{background:#3b1e23;border-color:var(--ac);color:#ffb3ba;box-shadow:0 0 0 2px var(--ac)}')
+      && SPA_TEMPLATE_HTML.includes('.opt.locked{cursor:default;opacity:.62}')
       && SPA_TEMPLATE_HTML.includes('.point-pill.on,.point-pill[aria-pressed="true"]{background:#1d3a5e;border-color:var(--ac);color:#d6eaff;font-weight:600}')
-      && SPA_TEMPLATE_HTML.includes('<i class="jdot done"></i>已做')
-      && SPA_TEMPLATE_HTML.includes('<i class="jdot wrong"></i>错题')
-      && SPA_TEMPLATE_HTML.includes('<i class="jdot current"></i>当前题'),
-      '答题卡四态配色（未做/已做/错题/当前）与知识点胶囊选中高亮样式齐全');
+      && SPA_TEMPLATE_HTML.includes('<div class="jump-legend" id="jumpLegend" aria-hidden="true"></div>')
+      && SPA_TEMPLATE_HTML.includes('.jdot.done,.jdot.right{background:#12301f;border-color:#1f5c36}'),
+      '答题卡配色（未做/正确/错误/已做/当前）、动态图例容器与判题锁样式齐全');
     ok(SPA_TEMPLATE_HTML.includes('<kbd>Space</kbd>/<kbd>Ctrl+Enter</kbd> 显示/隐藏答案')
       && SPA_TEMPLATE_HTML.includes('<kbd>S</kbd> 加入/移出错题集')
       && SPA_TEMPLATE_HTML.includes('<dt><kbd>Space</kbd> / <kbd>Ctrl+Enter</kbd></dt><dd>显示 / 隐藏答案（非输入状态）</dd>')
@@ -2890,6 +2890,87 @@ function lastExamReq(env) {
       && SPA_TEMPLATE_HTML.includes('.cloud-grid.fields>.cloud-field input{flex:0 0 auto;width:100%}')
       && SPA_TEMPLATE_HTML.includes('备份会记录当前云端用户名，不包含密码'),
       '管理员新建用户/生成邀请码表单使用持久可见标签（输入后不消失），备份说明注明只含用户名不含密码');
+  }
+
+  section('17. 判题锁防重复计次与模考题号跳转状态');
+  {
+    const server = createServer();
+    const env = createSpaEnv({server, search: '?subject=bigdata'});
+    await settle(env);
+    const api = env.api;
+    api.applyModeSwitch('quiz');
+    const q1 = api.pool()[0];
+    const wrong1 = wrongKeyOf(api, q1);
+    env.fire('click', optionClick(wrong1));
+    env.fire('click', optionClick(wrong1));
+    env.fire('click', optionClick(correctDispOf(api, q1)));
+    env.fire('keydown', keyTarget(keyForDisplay(api, q1, correctDispOf(api, q1))));
+    ok(api.st().attempts[q1.id].total === 1 && api.st().attempts[q1.id].wrong === 1
+      && api.st().idx === 0 && api.isJudgeLocked(q1)
+      && env.els['#box'].innerHTML.includes('opt locked'),
+      '刷题单选答错后重复点选项/键盘不再累计作答次数，选项进入锁定态');
+    env.fire('keydown', keyTarget('c'));
+    ok(api.st().attempts[q1.id].total === 1 && api.st().attempts[q1.id].wrong === 1 && api.st().right[q1.id] === undefined,
+      '已判定题按 C 自评不重复计次');
+    env.fire('keydown', keyTarget('arrowright'));
+    ok(!api.isJudgeLocked(api.pool()[1]) && api.st().idx === 1, '翻到下一题后判题锁解除');
+    env.fire('keydown', keyTarget('arrowleft'));
+    ok(!api.isJudgeLocked(q1) && api.st().idx === 0, '翻回同一题属于新的一次访问，判题锁已解除');
+    env.fire('click', optionClick(wrong1));
+    ok(api.st().attempts[q1.id].total === 2 && api.st().attempts[q1.id].wrong === 2,
+      '翻回后重新作答会正常累计第二次');
+    // 多选：提交后重复提交/点选项都不再累计
+    api.setState({types: ['multi'], mode: 'quiz', wrong: {}, attempts: {}, done: {}, idx: 0});
+    api.render();
+    await settle(env);
+    const q71 = api.pool()[0];
+    env.fire('click', optionClick(displayKeyForCanon(api, q71, 'A')));
+    env.fire('click', optionClick(displayKeyForCanon(api, q71, 'C')));
+    env.fire('click', clickOn('[data-a]', {a: 'submit'}));
+    const afterSubmit = JSON.stringify(api.st().attempts[q71.id]);
+    env.fire('click', clickOn('[data-a]', {a: 'submit'}));
+    env.fire('click', optionClick(displayKeyForCanon(api, q71, 'B')));
+    ok(api.st().attempts[q71.id].total === 1 && api.st().attempts[q71.id].wrong === 0
+      && JSON.stringify(api.st().attempts[q71.id]) === afterSubmit
+      && (api.st().picks[q71.id] || []).join('') === 'AC',
+      '多选提交后再次提交或点选项不再判题、不改变已选答案');
+    env.runDeferred(); await tick();
+
+    // 模考题号跳转：只分已做/未做，交卷前不写普通作答统计
+    const examServer = createServer();
+    const examEnv = createSpaEnv({server: examServer, search: '?subject=bigdata'});
+    await settle(examEnv);
+    const eapi = examEnv.api;
+    eapi.applyModeSwitch('exam');
+    await settle(examEnv);
+    const list = eapi.examList();
+    ok(list.length === 75, '模考进入后加载 75 题');
+    const ex = eapi.st().exam;
+    const first = list[0];
+    const firstKey = displayKeyForCanon(eapi, first, first.answerLetters);
+    examEnv.fire('click', {
+      target: {tagName: 'DIV', dataset: {eK: firstKey, eId: String(first.id)},
+        closest: sel => (sel === '[data-e-k]' ? {dataset: {eK: firstKey, eId: String(first.id)}} : null)},
+    });
+    ok(ex.no === 1 && eapi.jumpStatusOf(list[0]).state === 'done' && eapi.jumpStatusOf(list[1]).state === 'todo',
+      '模考 jumpStatusOf 只区分已做/未做');
+    examEnv.fire('click', clickOn('[data-e]', {e: 'jump'}));
+    const g = examEnv.els['#jumpGrid'].innerHTML;
+    const n = (g.match(/data-jump-idx="/g) || []).length;
+    ok(eapi.jumpModalOpen() && n === 75
+      && g.includes('class="jump-item is-done" data-jump-idx="0" data-jump-id="' + first.id + '" aria-label="第 1 题，已做">1</button>')
+      && g.includes('class="jump-item is-todo is-current" data-jump-idx="1" data-jump-id="' + list[1].id + '" aria-label="第 2 题，未做，当前题" aria-current="true">2</button>')
+      && !g.includes('is-right') && !g.includes('is-wrong')
+      && examEnv.els['#jumpLegend'].innerHTML === '<span><i class="jdot todo"></i>未做</span><span><i class="jdot done"></i>已做</span><span><i class="jdot current"></i>当前题</span>'
+      && examEnv.els['#jumpNote'].textContent === '本场模考共 75 题，点击题号直接跳转。',
+      '模考题号跳转网格 75 题，仅按已做/未做着色，图例与提示同步');
+    examEnv.fire('click', {
+      target: {tagName: 'BUTTON', dataset: {jumpIdx: '9'},
+        closest: sel => (sel === '[data-jump-idx]' ? {dataset: {jumpIdx: '9'}} : null)},
+    });
+    ok(ex.no === 9 && !eapi.jumpModalOpen() && examEnv.els['#stat'].textContent.includes('第 10 / 75 题')
+      && Object.keys(eapi.st().attempts || {}).length === 0,
+      '模考点击题号跳转到第 10 题且交卷前不写普通作答统计');
   }
 
   if (fails) {

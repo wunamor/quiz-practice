@@ -14,7 +14,7 @@
 
 - 考试结构（大数据分析）：60 单选×1 + 5 多选×2 + 10 判断×1 + 5 阅读程序×4 = 100 分。
 - 已提取并按考纲清理：**337 道题**（单选 190 / 判断 65 / 简答 28 / 填空 29 / 多选 25；答案来源：正确答案 190、我的答案 111、人工校对 35、原页无答案 1；解析来源：原页解析 190、人工补充 113、无解析 34）+ **43 个章节任务点视频**（10小时14分）。
-- 习近平经济思想概论：15 章作业 **620 道题**（单选 320 / 判断 150 / 多选 150；答案来源全部「正确答案」；解析来源：原页解析 469、人工补充 151），按课程目录映射 15 章 `c01`–`c15`、15 个知识点 `p01`–`p15`；15 章答案页为 60–70 分提交后抓取。
+- 习近平经济思想概论：15 章作业 **620 道题**（单选 320 / 判断 150 / 多选 150；答案来源全部「正确答案」；解析来源：AI整理 620，由 `数据\_人工校对.json` 的 overrides 全量重写，非教材原文），按课程目录映射 15 章 `c01`–`c15`、15 个知识点 `p01`–`p15`；15 章答案页为 60–70 分提交后抓取。
 
 ---
 
@@ -73,7 +73,8 @@
 │   │                              例4+ 需 pandas/numpy，例10–11 需 matplotlib（`pip install pandas numpy matplotlib`）
 │   ├── 习近平经济思想概论\
 │   │   ├── 数据\                 xxt-习近平经济思想概论-作业.json（15 章原始题源，别删）
-│   │   │                         + _考纲标签.json（15 章/15 知识点/620 题映射）+ questions.json ◇
+│   │   │                         + _考纲标签.json（15 章/15 知识点/620 题映射）
+│   │   │                         + _人工校对.json（620 题解析重写，explainSource=AI整理）+ questions.json ◇
 │   │   └── 01-单选题题库.md ～ 04-主观题与其他.md、刷题.html ◇（生成物）
 │   └── MySQL数据库\ 人工智能\ 数字化生产运作管理\ 数字营销\ 科研设计\ 项目管理\ 英语\   （各只有 00-复习计划.md）
 ```
@@ -102,7 +103,7 @@
 & $py build_quiz.py   --dir 自测               # 解析器回归：必须得到 单选7 / 判断2 / 多选1 / 简答1
 & $py build_quiz.py   --preview                # 重新生成 _模板\刷题模板案例.html
 node 自测\_ui_test.js                          # 单科模板交互回归：必须「全部通过」
-node 自测\_spa_test.js                         # 统一 /quiz/ 单页回归：必须 ALL PASSED（OK=339、FAIL=0）
+node 自测\_spa_test.js                         # 统一 /quiz/ 单页回归：必须 ALL PASSED（OK=350、FAIL=0）
 node 自测\_cloud_test.js                       # 前端存储模块回归：必须「ALL PASSED」
 cd ..\云端存储; node 自测\api_test.js          # 云端后端接口回归（内存仓库，不连 MySQL）
 cd ..\云端存储; node scripts\import_questions.mjs  # 真实 MySQL 导入各科题库（需 .env 与 subjects/questions 表）
@@ -155,7 +156,7 @@ cd ..\云端存储; node scripts\import_questions.mjs  # 真实 MySQL 导入各�
 2. **BOM**：PowerShell `Set-Content -Encoding UTF8` 写出的 JSON 带 BOM，Python 侧一律 `encoding='utf-8-sig'`。
 3. **题号锚点**：`RE_QSTART` 同时吃 `1.` 和 `(1)` 两种形式；**填空题的空号答案行 `(1) c=dict(zip(a,b))` 长得和题号一样**，靠「同行或次行没有题型标记 + 行首是括号」来排除（见 `parse_text` 里 `if not has_type and ...` 那段）。
 4. **选项竖排**：学习通有时把 `A` 和内容分成两行，`merge_vertical_options()` 负责拼回去。
-5. **答案来源与优先级**：结构化解析区分 `正确答案`（原页教师答案）、`我的答案`（作业作答记录）、`人工校对`（`数据\_人工校对.json` 覆盖）、`原页无答案`，写进 `answerSource`；`人工校对 > 正确答案 > 我的答案 > 原页无答案` 用于同题合并。`答案解析` 单独抽到 **`explain`** 并标 `explainSource`（`原页解析`/`人工补充`），**不能**当答案；原页无解析的客观题会补简洁说明。`我的答案` 才显示作业作答警告，四种来源在刷题页各有来源提示。
+5. **答案来源与优先级**：结构化解析区分 `正确答案`（原页教师答案）、`我的答案`（作业作答记录）、`人工校对`（`数据\_人工校对.json` 覆盖）、`原页无答案`，写进 `answerSource`；`人工校对 > 正确答案 > 我的答案 > 原页无答案` 用于同题合并。`答案解析` 单独抽到 **`explain`** 并标 `explainSource`（`原页解析`/`人工补充`/`AI整理`），**不能**当答案；`AI讲解` 等按钮文字视为无解析；原页无解析的客观题会补简洁说明。`我的答案` 才显示作业作答警告，来源在刷题页有提示。
 6. **答案换行**：`正确答案：` 后面空、答案在下一行（填空题常见），靠 `blines[bi+1:bi+4]` 前瞻；遇到 `0分` / `（1）` / 噪声行就停。
 7. **判断题一定有 A/B 选项**（65/65），所以键盘能直接判分；填空题没有选项，只能 `S` 显示答案后自评。
 8. **改解析规则必须跑 `--dir 自测`**，样本锁的是去重后 11 题的期望结果（单选7/判断2/多选1/简答1）。
@@ -180,8 +181,8 @@ cd ..\云端存储; node scripts\import_questions.mjs  # 真实 MySQL 导入各�
 - **考纲标签（章节 / 知识点）**：SPA 按科目请求 `GET /subjects/:key/tags`，用 `effectiveTagCatalog()` 派生有效目录（章节与知识点均在目录内、`points` 非空且属于主章节的有效题），隐藏 0 题章节/知识点（如 p7、p12 与空知识点）；筛选时 `chapter` 单值精确匹配、`points` 多选 OR，与题型/关键词/错题/剩余等条件 AND 组合，模考 payload 同步携带 `chapter`/`points`。知识点用胶囊多选（`#pointPills`，点击切换选中并同步 `aria-pressed`）；`#pointSearch` 实时过滤胶囊（匹配知识点名/章节名，不改已选状态，清空恢复），切章清空搜索词与跨章已选。题卡展示题型徽章、章节与知识点名称。后端在科目有章节目录时按同一口径保护列表/模考/`tags.questions`（`buildTagScope` / `questionMatchesTagScope` / `buildQuestionFilter` 的 `tagScope`），无标签科目不受影响。按章正确率从 `<main>` 移到「统计」弹窗 `#statsModal`：入口 `#statsBtn[data-st=open]` 放在 `.save-wrap`（桌面顶栏与移动端设置抽屉共用），按本地 `attempts[id].total > 0` 计算已练题数、正确数取 `right` 标记，无练习显示 `—`；章节卡片两行（`.cs-top` 标题独占第一行，`.cs-bottom` 题量/正确率在第二行）。无标签科目自动隐藏筛选与统计；标签请求失败静默降级，不阻塞题库。
 - **桌面端设置浮层**：`.save-wrap{position:relative}` 作为设置菜单锚点；`#cloudFold.pc-open` 为 `position:fixed`，由 `positionPcCloud()` 按 `#pcSettingsBtn.getBoundingClientRect()` 设置 `top/right`，窗口 resize/scroll 时重算，始终紧贴齿轮按钮正下方。
 - **SPA 本地与云状态**：本机进度存 `xxtquiz::<key>`（如 `bigdata`），旧标题键 `xxtquiz::大数据分析 · 期末刷题` / `xxtquiz::期末考试 · 期末刷题` 及对应 `::cloud` 只复制迁移不删除；每个科目独立 runtime 与 sync manager，异步云操作只回写原科目，切科后不重绘当前页。冲突处理保存发起时的 manager。
-- **统一 SPA 界面交互**：筛选区收进可折叠面板 `#filterFold`（默认折叠，按科目记忆 `xxtquiz::filter-open::<key>`，不写入 `st`）；桌面端顶部显示摘要栏 `#filterBar` + `#filterToggle`，手机端（≤760px）隐藏摘要栏并把 `#panelFilterToggle` 放进设置抽屉。答题卡加宽并支持 Python 代码块高亮，主按钮为「显示答案 / 下一题」，「加入错题集」为次级按钮；题号按钮打开 `#jumpModal` 网格跳题（`#jumpNote` 提示未载入题）。快捷键：`←/→` 翻题、`Space`/`Ctrl+Enter` 显隐答案、`S` 加入/移出错题集，保留 `A~F/1~6`、`Enter`、`C/X`、`?`、`Esc`。全局深色滚动条。管理员新建用户/邀请码表单使用常驻 `label.cloud-field` 标签，输入框 `flex:0 0 auto` 保持原高度。
-- **记录备份与错题集导出**：`buildRecordText/parseRecordText` 带 `subjectKey`，跨科备份拒绝导入，旧裸状态与数字错题记录先迁移；已登录云同步时顶层附带 `account:{username,role}`，不包含密码，导入时忽略该字段；错题集导出按错题顺序用 `order=ids` 拉题（每批最多 200）并修复了选项「← 正确 / ← 你选的」标注。改 SPA 模板或相关前端跑 `node _工具\自测\_spa_test.js`（Section 1–16，339 项断言）；后端改完跑 `cd ..\云端存储; node 自测\api_test.js`（227 checks）。
+- **统一 SPA 界面交互**：筛选区收进可折叠面板 `#filterFold`（默认折叠，按科目记忆 `xxtquiz::filter-open::<key>`，不写入 `st`）；桌面端顶部显示摘要栏 `#filterBar` + `#filterToggle`，手机端（≤760px）隐藏摘要栏并把 `#panelFilterToggle` 放进设置抽屉。答题卡加宽并支持 Python 代码块高亮，主按钮为「显示答案 / 下一题」，「加入错题集」为次级按钮；题号按钮打开 `#jumpModal` 网格跳题（`#jumpNote` 提示未载入题），刷题模式题号按「正确 / 错误 / 未做」着色，全真模考只按「已做 / 未做」着色（模考操作栏也有「题号」按钮）；同一题同一时间只能判定一次（`judgedLock` 判题锁，重复点击/键盘不再累计作答次数，翻题后解锁）。快捷键：`←/→` 翻题、`Space`/`Ctrl+Enter` 显隐答案、`S` 加入/移出错题集，保留 `A~F/1~6`、`Enter`、`C/X`、`?`、`Esc`。全局深色滚动条。管理员新建用户/邀请码表单使用常驻 `label.cloud-field` 标签，输入框 `flex:0 0 auto` 保持原高度。
+- **记录备份与错题集导出**：`buildRecordText/parseRecordText` 带 `subjectKey`，跨科备份拒绝导入，旧裸状态与数字错题记录先迁移；已登录云同步时顶层附带 `account:{username,role}`，不包含密码，导入时忽略该字段；错题集导出按错题顺序用 `order=ids` 拉题（每批最多 200）并修复了选项「← 正确 / ← 你选的」标注。改 SPA 模板或相关前端跑 `node _工具\自测\_spa_test.js`（Section 1–17，350 项断言）；后端改完跑 `cd ..\云端存储; node 自测\api_test.js`（227 checks）。
 
 ---
 
