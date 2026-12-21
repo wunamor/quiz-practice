@@ -2748,13 +2748,21 @@ function lastExamReq(env) {
       && html.includes('<span class="q-tags" data-ui="cardTags"><span class="tag chapter" data-tag-chapter="p1">掌握Python编程基础</span><span class="tag point" data-tag-point="p1-a">变量与数据类型</span></span>')
       && html.includes('<div class="card-tags card-meta" data-ui="cardTags"><span class="tag hot">出现 ×3</span>'),
       'R8-① 题卡合并头部：题型·分值徽章 + 知识点标签在左，题号进度与星标按钮在右（qhead-badges/qhead-ops）');
-    ok(html.includes('<div class="card-footer" data-ui="actions"><div class="action-main">')
+    ok(html.startsWith('<div class="card"') && html.includes('<div class="card-footer" data-ui="actions"><button type="button" class="nav-btn ghost" data-a="prev"')
+      && html.includes('<div class="action-main"><button type="button" class="primary" data-a="reveal"')
       && html.includes('class="primary" data-a="reveal" title="显示答案（Space / Ctrl+Enter）">显示答案<span class="kbd-hint">Space</span>')
       && html.includes('class="star-btn" data-a="star" aria-pressed="false" title="点击加入错题集（S）">☆ 加入错题集<span class="kbd-hint">S</span>')
       && html.includes('class="nav-btn ghost" data-a="prev" title="上一题（←）"><span>上一题</span><span class="kbd-hint">←</span>')
       && html.includes('class="nav-btn" data-a="next" title="下一题（→）"><span>下一题</span><span class="kbd-hint">→</span>')
-      && !html.includes('class="nav-btn primary"'),
-      '底部按钮：显示答案为主按钮、错题集为次级按钮、上下题左右分组并带快捷键提示');
+      && !html.includes('class="nav-btn primary"')
+      && html.indexOf('data-a="prev"') < html.indexOf('<div class="action-main">')
+      && html.indexOf('</div><button type="button" class="nav-btn" data-a="next') > html.indexOf('<div class="action-main">'),
+      '底部单行操作区：左「上一题」→ 中「显示答案 + 加入错题集」→ 右「下一题」，主次与快捷键提示保留');
+    // 精简：桌面端底部不再重复「题号」按钮，题号入口只剩卡片头与手机端吸底栏各一处。
+    ok((html.match(/class="nav-jump"/g) || []).length === 1
+      && html.slice(html.indexOf('<div class="q-dock"')).includes('class="nav-jump"')
+      && !html.slice(0, html.indexOf('<div class="q-dock"')).includes('class="nav-jump"'),
+      '题号按钮只在吸底栏出现一次，卡片底部操作区不再重复');
     env.fire('keydown', keyTarget(' '));
     html = env.els['#box'].innerHTML;
     ok(api.st().revealed[1] === 1 && html.includes('<div class="ans" style="display:block">')
@@ -2912,11 +2920,12 @@ function lastExamReq(env) {
       '深色主题：统一 color-scheme、占位符/下拉选项/输入框配色与 WebKit/Firefox 自定义滚动条');
     ok(SPA_TEMPLATE_HTML.includes('main{max-width:1040px;margin:0 auto;padding:18px 18px 28px}')
       && SPA_TEMPLATE_HTML.includes('.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:20px 22px;margin-bottom:16px;box-shadow:0 10px 28px rgba(0,0,0,.12)}')
-      && SPA_TEMPLATE_HTML.includes('.action-main{display:flex;flex-wrap:wrap;gap:8px;align-items:center}')
-      && SPA_TEMPLATE_HTML.includes('.action-nav{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%}')
+      && SPA_TEMPLATE_HTML.includes('.card-footer{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--bd)}')
+      && SPA_TEMPLATE_HTML.includes('.action-main{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;flex:1 1 auto;min-width:0}')
+      && !SPA_TEMPLATE_HTML.includes('.action-nav')
       && /@media\(max-width:760px\)\{[\s\S]*\.action-main button\{flex:1 1 auto;min-height:44px;font-size:14px\}/.test(SPA_TEMPLATE_HTML)
       && /@media\(max-width:760px\)\{[\s\S]*\.kbd-hint\{display:none\}/.test(SPA_TEMPLATE_HTML),
-      '答题卡加宽至 1040px 并增加留白；底部主次操作区与上下题左右分组，移动端隐藏快捷键提示');
+      '答题卡加宽至 1040px 并增加留白；桌面端底部为单行三段式（无 .action-nav 旧导航条），移动端隐藏快捷键提示');
     ok(SPA_TEMPLATE_HTML.includes('.topbar>.brand{grid-column:1;grid-row:1}')
       && SPA_TEMPLATE_HTML.includes('#settingsPanel>.search-wrap{grid-column:2;grid-row:1}')
       && SPA_TEMPLATE_HTML.includes('#settingsPanel>.save-wrap{grid-column:3;grid-row:1}')
@@ -3111,11 +3120,15 @@ function lastExamReq(env) {
     ok(api.st().opts.dropWrongOnCorrect === true && api.st().opts.optsAt > 123
       && savedOpts && savedOpts.dropWrongOnCorrect === true,
       '勾选变更写 st.opts（optsAt 刷新）并落盘 localStorage');
-    const foldIdx = SPA_TEMPLATE_HTML.indexOf('id="practiceFold"');
-    const wrongIdx = SPA_TEMPLATE_HTML.indexOf('id="wrongBar"');
-    ok(foldIdx > 0 && wrongIdx > foldIdx && SPA_TEMPLATE_HTML.includes('答对后自动移出错题集')
-      && SPA_TEMPLATE_HTML.includes('#practiceFold{order:4;margin-top:0}'),
-      '「刷题设置」折叠区位于 #wrongBar 上方，手机端 order 与文案齐全');
+    // 精简顶栏：刷题设置不再是独立折叠栏，改并入「展开筛选」面板底部（在 .filter-actions 之前）。
+    const foldStart = SPA_TEMPLATE_HTML.indexOf('id="filterFold"');
+    const practiceIdx = SPA_TEMPLATE_HTML.indexOf('class="filter-practice"');
+    const actionsIdx = SPA_TEMPLATE_HTML.indexOf('<div class="filter-actions">');
+    ok(foldStart > 0 && practiceIdx > foldStart && practiceIdx < actionsIdx
+      && SPA_TEMPLATE_HTML.includes('答对后自动移出错题集')
+      && !SPA_TEMPLATE_HTML.includes('practiceFold')
+      && SPA_TEMPLATE_HTML.includes('.filter-practice{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px'),
+      '「答对后自动移出错题集」并入 #filterFold，独立折叠栏与其样式已彻底移除');
     // ---- 备份 round-trip 保留 opts ----
     api.setState({mode: 'quiz', collection: 'all', right: {}, attempts: {},
       wrong: {3: {pick: 'A', at: 1}}, opts: {dropWrongOnCorrect: false, optsAt: 99}});
@@ -3598,8 +3611,8 @@ function lastExamReq(env) {
     ok(mobileCss.includes('.q-dock{display:flex;position:fixed;left:0;right:0;bottom:0;')
       && mobileCss.includes('padding:8px 12px calc(10px + env(safe-area-inset-bottom,0px))')
       && mobileCss.includes('main{padding:10px 10px calc(96px + env(safe-area-inset-bottom,0px))}')
-      && /@media\(max-width:760px\)\{[\s\S]*\.card-footer \.action-nav\{display:none\}/.test(SPA_TEMPLATE_HTML),
-      'R8-④：手机端吸底栏 fixed 到底 + 安全区 padding，主内容补 96px 防遮挡，卡片内旧导航条隐藏');
+      && /@media\(max-width:760px\)\{[\s\S]*\.card-footer>\.nav-btn\{display:none\}/.test(SPA_TEMPLATE_HTML),
+      'R8-④：手机端吸底栏 fixed 到底 + 安全区 padding，主内容补 96px 防遮挡，卡片内左右翻题按钮隐藏');
     ok(mobileCss.includes('.qhead-badges{order:1}')
       && mobileCss.includes('.qhead-ops{order:2;margin-left:auto}')
       && mobileCss.includes('.card-head .q-tags{flex-basis:100%}')
@@ -3622,9 +3635,10 @@ function lastExamReq(env) {
       && baseCss.includes('.tag.point{background:#1e2835;color:#aab8c9;font-size:10px;padding:1px 6px}'),
       'R8-③：章节/知识点标签字号调小（10px）、颜色调浅，弱于题型徽章与题干');
     // 桌面端回归保护：顶栏三行栅格、卡片底部分组与主题变量不被新样式破坏
-    ok(baseCss.includes('.card-footer{display:flex;flex-direction:column;gap:10px;margin-top:16px;padding-top:12px;border-top:1px solid var(--bd)}')
-      && baseCss.includes('.action-main{display:flex;flex-wrap:wrap;gap:8px;align-items:center}')
-      && baseCss.includes('.action-nav{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%}')
+    ok(baseCss.includes('.card-footer{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--bd)}')
+      && baseCss.includes('.action-main{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;flex:1 1 auto;min-width:0}')
+      && baseCss.includes('.nav-btn{min-width:112px;flex:0 0 auto}')
+      && !baseCss.includes('.action-nav')
       && baseCss.includes(':root{color-scheme:dark;--bg:#0f1216;--card:#171c22;')
       && SPA_TEMPLATE_HTML.includes('.topbar>.brand{grid-column:1;grid-row:1}')
       && SPA_TEMPLATE_HTML.includes('.topbar>.filter-bar{grid-column:1/-1;grid-row:2}')
@@ -3652,8 +3666,12 @@ function lastExamReq(env) {
       'R8-①：题头并入主卡（DOM 顺序 徽章组→标签→操作组，手机端用 order 分层），徽章带分值');
     ok((html.match(/<span>\d+ \/ \d+ 题<\/span>/g) || []).length === 1
       && !/\d+ \/ \d+ 题/.test(env.els['#stat'].textContent)
-      && !/\d+ \/ \d+ 题/.test(env.els['#context'].innerHTML),
-      'R6/R8-①：全页只剩卡片头一处「N / M」进度，#stat 与 #context 均无进度');
+      && !/\d+ \/ \d+ 题/.test(env.els['#context'].innerHTML)
+      && !env.els['#context'].innerHTML.includes('ctx-pos')
+      && !/共 \d+ 题/.test(env.els['#context'].innerHTML)
+      && env.els['#context'].innerHTML.includes('ctx-badge')
+      && env.els['#context'].innerHTML.includes('全部题型'),
+      'R6/精简顶栏：全页只剩卡片头一处「N / M」进度，#stat 与 #context 既无进度也无重复的「共 N 题」，仍保留集合/模式徽章与筛选摘要');
     const dock = html.slice(html.indexOf('<div class="q-dock"'));
     ok((html.match(/class="q-dock"/g) || []).length === 1
       && dock.includes('data-a="prev"') && dock.includes('class="nav-jump" data-a="jump" title="打开题号跳转网格">题号</button>')
@@ -3725,6 +3743,13 @@ function lastExamReq(env) {
     ok(dock.indexOf('data-e="submit"') === -1 && /\d+ \/ \d+ 题/.test(boxHtml)
       && boxHtml.slice(0, dockAt).includes('class="exam-submit-btn" data-e="submit"'),
       'R8-④：交卷按钮留在卡片内（吸底栏之前），不在吸底栏里；进度仍唯一');
+    // 精简：模考卡片底部同样单行三段（上一题 → 交卷 → 下一题），不再重复「题号」按钮
+    const cardArea = boxHtml.slice(0, dockAt);
+    ok(cardArea.includes('<div class="card-footer exam-actions" data-ui="actions"><button type="button" class="nav-btn ghost" data-e="prev"')
+      && cardArea.indexOf('data-e="prev"') < cardArea.indexOf('<div class="action-main">')
+      && cardArea.indexOf('<div class="action-main">') < cardArea.indexOf('class="nav-btn primary" data-e="next"')
+      && !cardArea.includes('nav-jump'),
+      '模考底部合并为单行：左上一题 · 中交卷 · 右下一题，卡片区内无重复题号按钮');
     // Enter 交卷 → 取消：不写成绩、不判分、仍在模考
     env.fire('keydown', keyTarget('enter'));
     ok(msgs.length === 1 && msgs[0] === '还有 75 题未做，确认交卷？'
