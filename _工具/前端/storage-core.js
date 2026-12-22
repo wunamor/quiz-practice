@@ -44,6 +44,20 @@
     };
   }
 
+  // 自动备份设置（本地滚动快照 + 定时云同步）：默认开启、每 5 分钟、保留 10 份快照；
+  // everyMin 只接受 1/5/15/30，snaps 限制 1–10，脏数据一律回落默认值。
+  function normalizeSync(raw) {
+    const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+    const every = Number(src.everyMin);
+    const snaps = Number(src.snaps);
+    return {
+      auto: typeof src.auto === 'boolean' ? src.auto : true,
+      everyMin: [1, 5, 15, 30].includes(every) ? every : 5,
+      snaps: Number.isInteger(snaps) && snaps >= 1 && snaps <= 10 ? snaps : 10,
+      syncAt: Number.isFinite(+src.syncAt) ? Math.max(0, +src.syncAt) : 0,
+    };
+  }
+
   // 兼容旧版 localStorage 的 wrong:{id:{n,pick,at}} / wrong:{id:n} 结构，统一迁移到新版状态。
   function normalizeState(raw) {
     const src = (raw && typeof raw === 'object') ? raw : {};
@@ -65,6 +79,8 @@
         : [],
       modeTipDismissed: !!src.modeTipDismissed,
       idx: Number.isFinite(+src.idx) ? Math.max(0, +src.idx) : 0,
+      // 最近一次展示的题目 id（刷新后按它定位全局题号；0 表示还没有记录）。
+      lastId: Number.isFinite(+src.lastId) ? Math.max(0, Math.floor(+src.lastId)) : 0,
       picks: objCopy(src.picks),
       order: src.order === 'rand' ? 'rand' : 'seq',
       wrongSort: ['wrong', 'rate', 'recent', 'id'].includes(src.wrongSort) ? src.wrongSort : 'wrong',
@@ -73,6 +89,8 @@
       ui: normalizeUi(src.ui),
       // 刷题行为配置（答对是否移出错题集），随记录同步。
       opts: normalizeOpts(src.opts),
+      // 自动备份设置（开关/间隔/快照份数/最近备份时间）。
+      sync: normalizeSync(src.sync),
     };
     migrateLegacyWrong(src, s);
     normalizeAttempts(s);
@@ -173,6 +191,19 @@
     return b.optsAt > a.optsAt ? copyOpts(b) : copyOpts(a);
   }
 
+  // 深拷贝自动备份设置，避免合并后两端对象互相引用。
+  function copySync(s) {
+    const n = normalizeSync(s);
+    return {auto: n.auto, everyMin: n.everyMin, snaps: n.snaps, syncAt: n.syncAt};
+  }
+
+  // 合并自动备份设置：syncAt 更新的一边生效；时间相同保留本机，避免覆盖本机刚改的间隔。
+  function pickNewerSync(localSync, cloudSync) {
+    const a = normalizeSync(localSync);
+    const b = normalizeSync(cloudSync);
+    return b.syncAt > a.syncAt ? copySync(b) : copySync(a);
+  }
+
   // 按题合并本机与云端记录：进度统计取并集；界面/当前题号等设置保留本机，界面配置取最近修改的一边。
   function mergeStates(localRaw, cloudRaw) {
     const a = normalizeState(localRaw);
@@ -209,11 +240,117 @@
     out.revealed = Object.assign({}, a.revealed, b.revealed);
     // 5) ui：界面配置取最近修改的一边，避免合并时丢失另一台设备刚改的设置
     out.ui = pickNewerUi(a.ui, b.ui);
+    // 6) sync：自动备份设置按 syncAt 取较新的一边（未改过时保留本机默认值）
+    out.sync = pickNewerSync(a.sync, b.sync);
     return out;
   }
 
+  // ---- 本地滚动快照：按内容去重、环形保留最近 N 份；空间不足时降级保留最近 3 份 ----
+  // 存储键：<lsKey>::snap::<slot> 存状态 JSON，<lsKey>::snapIndex 存 {next, slots:[{slot,at,bytes,summary}]}。
+  const SNAP_MAX = 10;
+  const SNAP_MIN = 3;
+
+  // 把任意异常都视为存储写入失败（配额满、隐私模式等），不向上抛出打断刷题。
+  function trySet(storage, key, value) {
+    try { storage.setItem(key, value); return true; } catch (e) { return false; }
+  }
+  function tryRemove(storage, key) {
+    try { storage.removeItem(key); } catch (e) {}
+  }
+
+  // 创建某科目存档的本地快照仓库；所有方法都不抛异常，失败时返回 null / false。
+  // 参数：storage 需实现 getItem/setItem/removeItem；lsKey 科目存档键。返回：读写/列表/恢复方法。
+  function createSnapshotStore(storage, lsKey) {
+    const prefix = lsKey + '::snap::';
+    const indexKey = lsKey + '::snapIndex';
+
+    // 读取快照索引：只保留形状合法的条目，损坏时返回空索引。
+    function readIndex() {
+      let idx = null;
+      try { idx = JSON.parse(storage.getItem(indexKey) || 'null'); } catch (e) { idx = null; }
+      const slots = idx && Array.isArray(idx.slots) ? idx.slots.filter(it =>
+        it && Number.isInteger(+it.slot) && +it.slot >= 0 && +it.slot < SNAP_MAX
+      ).map(it => ({
+        slot: +it.slot, at: Math.max(0, +it.at || 0), bytes: Math.max(0, +it.bytes || 0),
+        summary: (it.summary && typeof it.summary === 'object') ? it.summary : {},
+      })) : [];
+      return {next: Math.max(0, Math.floor(+((idx && idx.next) || 0))), slots};
+    }
+
+    // 取最近一份快照正文，用于内容去重。
+    function latestText(idx) {
+      if (!idx.slots.length) return null;
+      try { return storage.getItem(prefix + idx.slots[0].slot); } catch (e) { return null; }
+    }
+
+    // 写入索引（失败时返回 false）。
+    function writeIndex(idx) {
+      return trySet(storage, indexKey, JSON.stringify(idx));
+    }
+
+    // 列出快照元数据（最新在前），供记录备份弹窗展示。
+    function list() {
+      return readIndex().slots.slice();
+    }
+
+    // 写入一份状态快照：内容与最新一份相同则跳过；配额不足时裁剪到最近 3 份降级保存。
+    // 返回：{added, slot, degraded, skipped}；不抛异常。
+    function write(state) {
+      let text;
+      try { text = JSON.stringify(state); } catch (e) { return {added: false, slot: -1, degraded: false, skipped: true}; }
+      const idx = readIndex();
+      if (latestText(idx) === text) return {added: false, slot: idx.slots[0].slot, degraded: false, skipped: true};
+      const entry = {
+        slot: 0, at: Date.now(), bytes: text.length,
+        summary: {
+          done: Object.keys((state && state.done) || {}).length,
+          right: Object.keys((state && state.right) || {}).length,
+          wrong: Object.keys((state && state.wrong) || {}).length,
+          idx: Math.max(0, Number(state && state.idx) || 0),
+        },
+      };
+      // 环形分配 slot：优先用未占用的小编号，占满后按 next 轮转覆盖最旧的一份。
+      const used = new Set(idx.slots.map(s => s.slot));
+      let slot = -1;
+      for (let i = 0; i < SNAP_MAX; i++) if (!used.has(i)) { slot = i; break; }
+      if (slot < 0) slot = idx.next % SNAP_MAX;
+      entry.slot = slot;
+      const key = prefix + slot;
+      const oldText = (() => { try { return storage.getItem(key); } catch (e) { return null; } })();
+      if (!trySet(storage, key, text)) {
+        // 空间不足：先降到 3 份再重试，仍失败就放弃本次快照（不影响刷题记录）。
+        const keep = idx.slots.filter(s => s.slot !== slot).slice(0, SNAP_MIN - 1);
+        idx.slots.forEach(s => { if (!keep.some(k => k.slot === s.slot) && s.slot !== slot) tryRemove(storage, prefix + s.slot); });
+        const degradedIdx = {next: idx.next + 1, slots: keep};
+        if (!trySet(storage, key, text)) {
+          if (oldText != null) trySet(storage, key, oldText);
+          return {added: false, slot: -1, degraded: true, skipped: false};
+        }
+        degradedIdx.slots = [{slot, at: entry.at, bytes: entry.bytes, summary: entry.summary}].concat(keep);
+        writeIndex(degradedIdx);
+        return {added: true, slot, degraded: true, skipped: false};
+      }
+      // 正常写入：把新条目放到最前，超出上限的最旧快照删除。
+      const slots = [entry].concat(idx.slots.filter(s => s.slot !== slot)).slice(0, SNAP_MAX);
+      idx.slots.filter(s => !slots.some(k => k.slot === s.slot)).forEach(s => tryRemove(storage, prefix + s.slot));
+      writeIndex({next: idx.next + 1, slots});
+      return {added: true, slot, degraded: false, skipped: false};
+    }
+
+    // 读取指定 slot 的快照状态 JSON 文本；没有或损坏返回 null。
+    function readText(slot) {
+      if (!Number.isInteger(+slot) || +slot < 0 || +slot >= SNAP_MAX) return null;
+      try {
+        const v = storage.getItem(prefix + +slot);
+        return v == null ? null : v;
+      } catch (e) { return null; }
+    }
+
+    return {indexKey, readIndex, list, write, readText};
+  }
+
   global.QuizCore = {
-    TYPE_DEFS, UI_MODULE_KEYS, objCopy, normalizeUi, normalizeOpts, normalizeState, hasData,
-    utf8ByteLength, stateSizeBytes, mergeStates,
+    TYPE_DEFS, UI_MODULE_KEYS, objCopy, normalizeUi, normalizeOpts, normalizeSync, normalizeState, hasData,
+    utf8ByteLength, stateSizeBytes, mergeStates, SNAP_MAX, SNAP_MIN, createSnapshotStore,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

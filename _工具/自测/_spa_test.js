@@ -253,9 +253,16 @@ function createServer(options) {
       const offset = Number(req.query.offset || 0) || 0;
       const limit = Number(req.query.limit || 30) || 30;
       const items = clone(arr.slice(offset, offset + limit));
+      // 本轮 #1：typeCounts = 同一筛选剔除 types 参数后按题型分组的题量（与真实后端同口径）。
+      const tcQuery = Object.assign({}, req.query);
+      delete tcQuery.types;
+      const tcArr = filtered(key, tcQuery, null) || [];
+      const typeCounts = {single: 0, multi: 0, judge: 0, short: 0};
+      tcArr.forEach(q => { typeCounts[TYPE_GROUP(q.type)] += 1; });
       return resp(200, {
         subjectKey: key, subjectName: subject.name, version: 3, items, offset, limit, total: arr.length,
         nextOffset: offset + items.length, hasMore: offset + items.length < arr.length, stats: clone(subject),
+        typeCounts,
       });
     }
     // 全量题号索引：与真实 GET /subjects/:key/question-index 契约逐字一致——
@@ -413,6 +420,11 @@ const EL_DEFAULTS = {
   jumpModal: {hidden: true}, jumpNote: {}, jumpGrid: {}, jumpClose: {},
   jumpLegend: {}, jumpTypes: {hidden: true}, jumpPager: {hidden: true}, jumpGoto: {value: ''},
   statsModal: {hidden: true}, statsBody: {}, statsBtn: {}, statsClose: {},
+  // R10：重新刷题弹窗默认隐藏；自动备份控件、备份弹窗快照列表等假元素默认值。
+  resetModal: {hidden: true}, resetHard: {checked: false}, resetBackup: {checked: true},
+  resetCancel: {}, resetConfirm: {}, resetProgressBtn: {},
+  cfgAutoSync: {checked: true}, cfgSyncEvery: {value: '5'}, syncNowBtn: {}, syncInfo: {},
+  recordSnaps: {},
 };
 
 function createSpaEnv(opts) {
@@ -488,6 +500,18 @@ function createSpaEnv(opts) {
     return id;
   };
   const fakeClearTimeout = id => { if (deferred.has(id)) deferred.delete(id); };
+  // R10：自动备份定时的 setInterval 也由测试接管——记录间隔与回调，绝不在进程里留下真实长定时器。
+  const intervals = new Map();
+  let intervalSeq = 1;
+  const fakeSetInterval = (fn, ms) => {
+    const id = 'interval#' + (intervalSeq++);
+    intervals.set(id, {fn, ms});
+    return id;
+  };
+  const fakeClearInterval = id => { intervals.delete(id || ''); };
+  const runIntervals = () => {
+    Array.from(intervals.entries()).forEach(([, t]) => t.fn());
+  };
   const runDeferred = () => {
     for (let round = 0; round < 5 && deferred.size; round++) {
       const list = Array.from(deferred.entries());
@@ -499,10 +523,10 @@ function createSpaEnv(opts) {
   const fetchImpl = opts.fetch || server.fetch;
   new Function(
     'document', 'localStorage', 'window', 'navigator', 'confirm', 'Blob', 'URL',
-    'setTimeout', 'clearTimeout', 'fetch', 'location', 'history', 'AbortController',
+    'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'fetch', 'location', 'history', 'AbortController',
     SPA_SOURCE + '\n;'
   )(document, localStorage, win, navigator, opts.confirm || (() => true), FakeBlob, FakeURL,
-    fakeSetTimeout, fakeClearTimeout, fetchImpl, location, history, AbortController);
+    fakeSetTimeout, fakeClearTimeout, fakeSetInterval, fakeClearInterval, fetchImpl, location, history, AbortController);
 
   const fire = (type, ev) => (handlers[type] || []).forEach(fn => fn(Object.assign({
     target: {tagName: 'BODY', closest: () => null}, preventDefault() {}, ctrlKey: false, metaKey: false, altKey: false,
@@ -512,7 +536,7 @@ function createSpaEnv(opts) {
 
   return {
     api: win.__api, els, store, server, document, window: win, location, history, historyEntries,
-    downloads, copied, deferred, runDeferred, fire, fireWindow, getEl,
+    downloads, copied, deferred, runDeferred, intervals, runIntervals, fire, fireWindow, getEl,
   };
 }
 
@@ -1294,6 +1318,35 @@ function lastExamReq(env) {
     env.fire('click', optionClick(displayKeyForCanon(api, q72, 'B')));
     ok((api.st().picks[72] || []).join('') === 'B' && api.st().attempts[72].total === 1,
       '多选判错后选项锁定：再次点击不取消选择也不重复计次');
+    // Space 与 Enter 完全等价：未选答案显示答案、已选答案判定、已判定进入下一题
+    api.setState({types: ['multi'], mode: 'quiz', wrong: {}, attempts: {}, done: {}});
+    api.render();
+    await settle(env);
+    const spRevealQ = api.pool()[0];
+    env.fire('keydown', keyTarget(' '));
+    ok(api.st().revealed[spRevealQ.id] === 1 && api.st().attempts[spRevealQ.id] === undefined,
+      '未选答案时按 Space 显示答案（与 Enter 相同）');
+    api.setState({types: ['multi'], mode: 'quiz', wrong: {}, attempts: {}, done: {}});
+    api.render();
+    await settle(env);
+    const spJudgeQ = api.pool()[0];
+    env.fire('click', optionClick(wrongKeyOf(api, spJudgeQ)));
+    env.fire('keydown', keyTarget(' '));
+    ok(api.st().attempts[spJudgeQ.id] && api.st().attempts[spJudgeQ.id].total === 1
+      && api.st().attempts[spJudgeQ.id].wrong === 1 && env.window.__v && env.window.__v.ok === false,
+      '已选答案时按 Space 直接判定（多选不再只是显示答案）');
+    const spIdx = api.st().idx;
+    env.fire('keydown', keyTarget(' '));
+    ok(api.st().idx === spIdx + 1, '已判定后按 Space 进入下一题（与 Enter 相同）');
+    api.setState({mode: 'mem', types: ['multi'], wrong: {}, attempts: {}});
+    env.els['#mode'].value = 'mem';
+    api.render();
+    await settle(env);
+    const memSpaceQ = api.pool()[0];
+    env.fire('keydown', keyTarget(' '));
+    ok(api.st().attempts[memSpaceQ.id] === undefined && api.st().idx === 0,
+      '背题模式按 Space 不判题（与 Enter 相同）');
+    env.els['#mode'].value = 'quiz';
     // 简答：显示答案 -> 自评按钮
     api.setState({types: ['short'], mode: 'quiz', wrong: {}, attempts: {}, done: {}, revealed: {}});
     api.render();
@@ -1310,13 +1363,17 @@ function lastExamReq(env) {
       && api.st().attempts[96] === undefined,
       '按 Space 显示简答参考答案并出现自评按钮（不记作答）');
     env.fire('keydown', keyTarget(' '));
+    ok(api.st().revealed[96] === 1 && env.els['#box'].innerHTML.includes('data-a="self-ok"')
+      && !env.els['#box'].innerHTML.includes('style="display:none"') && api.st().attempts[96] === undefined,
+      '再次按 Space 仍只显示答案（与 Enter 同义，不再临时隐藏）');
+    env.fire('keydown', keyTarget('Enter', {ctrlKey: true}));
     ok(api.st().revealed[96] === 1 && env.els['#box'].innerHTML.includes('style="display:none"')
       && !env.els['#box'].innerHTML.includes('data-a="self-ok"') && api.st().attempts[96] === undefined,
-      '再按 Space 临时隐藏答案（保留 revealed、不记作答）');
+      'Ctrl+Enter 临时隐藏答案（保留 revealed、不记作答）');
     env.fire('keydown', keyTarget('Enter', {ctrlKey: true}));
     ok(env.els['#box'].innerHTML.includes('data-a="self-ok"')
       && !env.els['#box'].innerHTML.includes('style="display:none"') && api.st().revealed[96] === 1,
-      'Ctrl+Enter 重新显示答案并恢复自评按钮');
+      'Ctrl+Enter 再次显示答案并恢复自评按钮');
     env.fire('keydown', keyTarget('Enter', {metaKey: true}));
     ok(env.els['#box'].innerHTML.includes('style="display:none"') && api.st().revealed[96] === 1,
       'Meta+Enter 同样切换隐藏答案');
@@ -2750,7 +2807,7 @@ function lastExamReq(env) {
       'R8-① 题卡合并头部：题型·分值徽章 + 知识点标签在左，题号进度与星标按钮在右（qhead-badges/qhead-ops）');
     ok(html.startsWith('<div class="card"') && html.includes('<div class="card-footer" data-ui="actions"><button type="button" class="nav-btn ghost" data-a="prev"')
       && html.includes('<div class="action-main"><button type="button" class="primary" data-a="reveal"')
-      && html.includes('class="primary" data-a="reveal" title="显示答案（Space / Ctrl+Enter）">显示答案<span class="kbd-hint">Space</span>')
+      && html.includes('class="primary" data-a="reveal" title="显示答案（Ctrl+Enter）">显示答案<span class="kbd-hint">Ctrl+Enter</span>')
       && html.includes('class="star-btn" data-a="star" aria-pressed="false" title="点击加入错题集（S）">☆ 加入错题集<span class="kbd-hint">S</span>')
       && html.includes('class="nav-btn ghost" data-a="prev" title="上一题（←）"><span>上一题</span><span class="kbd-hint">←</span>')
       && html.includes('class="nav-btn" data-a="next" title="下一题（→）"><span>下一题</span><span class="kbd-hint">→</span>')
@@ -2766,19 +2823,25 @@ function lastExamReq(env) {
     env.fire('keydown', keyTarget(' '));
     html = env.els['#box'].innerHTML;
     ok(api.st().revealed[1] === 1 && html.includes('<div class="ans" style="display:block">')
-      && html.includes('class="ghost" data-a="reveal" title="隐藏答案（Space / Ctrl+Enter）">隐藏答案<span class="kbd-hint">Space</span>')
+      && html.includes('class="ghost" data-a="reveal" title="隐藏答案（Ctrl+Enter）">隐藏答案<span class="kbd-hint">Ctrl+Enter</span>')
       && html.includes('class="nav-btn primary" data-a="next" title="下一题（→）">')
       && !html.includes('data-a="submit"'),
       '按 Space 显示答案：按钮变「隐藏答案」次级，下一题升为主按钮，单选题无提交按钮');
     env.fire('keydown', keyTarget(' '));
     html = env.els['#box'].innerHTML;
+    ok(api.st().revealed[1] === 1 && html.includes('<div class="ans" style="display:block">')
+      && html.includes('class="ghost" data-a="reveal" title="隐藏答案（Ctrl+Enter）">隐藏答案')
+      && html.includes('class="nav-btn primary" data-a="next"'),
+      '再按 Space 仍显示答案（与 Enter 同义，不再临时隐藏）');
+    env.fire('keydown', keyTarget('Enter', {ctrlKey: true}));
+    html = env.els['#box'].innerHTML;
     ok(api.st().revealed[1] === 1 && html.includes('<div class="ans" style="display:none">')
-      && html.includes('class="primary" data-a="reveal" title="显示答案（Space / Ctrl+Enter）">显示答案')
+      && html.includes('class="primary" data-a="reveal" title="显示答案（Ctrl+Enter）">显示答案')
       && !html.includes('class="nav-btn primary"'),
-      '再按 Space 仅临时隐藏已显示答案：保留 revealed，主按钮回到「显示答案」');
-    env.fire('keydown', keyTarget(' '));
+      'Ctrl+Enter 临时隐藏已显示答案：保留 revealed，主按钮回到「显示答案」');
+    env.fire('keydown', keyTarget('Enter', {ctrlKey: true}));
     ok(api.st().revealed[1] === 1 && env.els['#box'].innerHTML.includes('<div class="ans" style="display:block">'),
-      '再次按 Space 恢复显示答案');
+      'Ctrl+Enter 再次恢复显示答案');
     env.fire('keydown', keyTarget('s'));
     html = env.els['#box'].innerHTML;
     ok(api.st().wrong[1] && typeof api.st().wrong[1] === 'object' && api.st().attempts[1] === undefined
@@ -2947,12 +3010,12 @@ function lastExamReq(env) {
       && SPA_TEMPLATE_HTML.includes('<div class="jump-legend" id="jumpLegend" aria-hidden="true"></div>')
       && SPA_TEMPLATE_HTML.includes('.jdot.done,.jdot.right{background:#12301f;border-color:#1f5c36}'),
       '答题卡配色（未做/正确/错误/已做/当前）、动态图例容器与判题锁样式齐全');
-    ok(SPA_TEMPLATE_HTML.includes('<kbd>Space</kbd>/<kbd>Ctrl+Enter</kbd> 显示/隐藏答案')
+    ok(SPA_TEMPLATE_HTML.includes('<kbd>Space</kbd>/<kbd>Enter</kbd> 判题/下一题')
       && SPA_TEMPLATE_HTML.includes('<kbd>S</kbd> 加入/移出错题集')
-      && SPA_TEMPLATE_HTML.includes('<dt><kbd>Space</kbd> / <kbd>Ctrl+Enter</kbd></dt><dd>显示 / 隐藏答案（非输入状态）</dd>')
+      && SPA_TEMPLATE_HTML.includes('<dt><kbd>Ctrl+Enter</kbd></dt><dd>显示 / 隐藏答案（非输入状态）</dd>')
       && SPA_TEMPLATE_HTML.includes('<dt><kbd>S</kbd></dt><dd>加入 / 移出错题集</dd>')
       && SPA_TEMPLATE_HTML.includes('点击题卡顶部「1 / N 题」可打开题号网格快速跳题'),
-      '页面底部快捷键提示与快捷键大全同步 Space/Ctrl+Enter 显隐答案、S 错题集与题号跳题说明');
+      '页面底部快捷键提示与快捷键大全同步 Space/Enter 判题、Ctrl+Enter 显隐答案、S 错题集与题号跳题说明');
     const adminHtml = SPA_TEMPLATE_HTML.slice(
       SPA_TEMPLATE_HTML.indexOf('id="cloudAdminFold"'),
       SPA_TEMPLATE_HTML.indexOf('id="cloudInviteList"')
@@ -3156,25 +3219,31 @@ function lastExamReq(env) {
     const env = createSpaEnv({server, search: '?subject=bigdata'});
     await settle(env);
     const api = env.api;
+    // 按 lastId 恢复位置会额外查题号索引；这里只比较「打开题号弹窗前后的增量」，确认网格确实重拉且只拉一次。
+    const idxCount = () => server.indexReqs().length;
     api.applyModeSwitch('quiz');
     await settle(env);
+    let beforeIdx = idxCount();
     api.openJumpModal();
     await settle(env);
-    ok(server.indexReqs().length === 1 && api.jumpIndexInfo()
-      && api.jumpIndexInfo().total === 100 && api.jumpIndexInfo().count === 100,
+    ok(idxCount() === beforeIdx + 1 && api.jumpIndexInfo()
+      && api.jumpIndexInfo().total === 100 && api.jumpIndexInfo().count === 100
+      && server.indexReqs()[beforeIdx].query.limit === '1000',
       '打开题号弹窗拉取全量索引并缓存 100 个题号');
+    const afterFirstIdx = idxCount();
     api.closeJumpModal();
     api.openJumpModal();
     await settle(env);
-    ok(server.indexReqs().length === 1, '同一筛选条件下重复打开命中缓存不重拉');
+    ok(idxCount() === afterFirstIdx, '同一筛选条件下重复打开命中缓存不重拉');
     api.closeJumpModal();
     env.els['#kw'].value = '关键词2';
     env.els['#kw'].oninput();
     await settle(env);
+    beforeIdx = idxCount();
     api.openJumpModal();
     await settle(env);
-    const kwIdx = server.indexReqs()[1];
-    ok(server.indexReqs().length === 2 && kwIdx.query.kw === '关键词2' && kwIdx.query.limit === '1000'
+    const kwIdx = server.indexReqs()[beforeIdx];
+    ok(idxCount() === beforeIdx + 1 && kwIdx && kwIdx.query.kw === '关键词2' && kwIdx.query.limit === '1000'
       && api.jumpIndexInfo().total === 20 && api.jumpIndexInfo().count === 20,
       '切筛选（关键词）后索引缓存失效重拉，网格换成筛选下的 20 个题号');
     api.closeJumpModal();
@@ -3182,24 +3251,28 @@ function lastExamReq(env) {
     await settle(env);
     api.switchSubject('english');
     await settle(env);
+    beforeIdx = idxCount();
     api.openJumpModal();
     await settle(env);
-    ok(server.indexReqs().length === 3 && /\/subjects\/english\/question-index$/.test(server.indexReqs()[2].path)
+    ok(idxCount() === beforeIdx + 1 && /\/subjects\/english\/question-index$/.test(server.indexReqs()[beforeIdx].path)
       && api.jumpIndexInfo().total === 12,
       '切科后按新科目重拉索引（缓存键含 subjectKey）');
     api.switchSubject('bigdata');
     await settle(env);
+    beforeIdx = idxCount();
     api.openJumpModal();
     await settle(env);
-    ok(server.indexReqs().length === 4 && api.jumpIndexInfo().total === 100
-      && server.indexReqs()[3].path === '/subjects/bigdata/question-index',
+    ok(idxCount() === beforeIdx + 1 && api.jumpIndexInfo().total === 100
+      && server.indexReqs()[beforeIdx].path === '/subjects/bigdata/question-index',
       '切回原科目也重新拉取（resetBankObject 连同索引缓存一起失效）');
     api.closeJumpModal();
     api.retryLoad(); // 题库重载入口（题卡「重试加载」/needReload）：startBankReload 必须一并作废索引缓存
     await settle(env);
+    beforeIdx = idxCount();
     api.openJumpModal();
     await settle(env);
-    ok(server.indexReqs().length === 5 && api.jumpIndexInfo().total === 100,
+    ok(idxCount() === beforeIdx + 1 && server.indexReqs()[beforeIdx].query.limit === '1000'
+      && api.jumpIndexInfo().total === 100,
       '题库重载（retryLoad）后索引缓存失效并重拉一次');
     api.closeJumpModal();
   }
@@ -3628,8 +3701,8 @@ function lastExamReq(env) {
     ok(mobileCss.includes('#context{display:none}'),
       'R8-①：手机端孤立的 #context 题头行整体隐藏（桌面端不受影响）');
     ok(baseCss.includes('.exam-submit-btn{background:#2a1d0e;border-color:#a66b1f;color:var(--warn);font-weight:600}')
-      && SPA_TEMPLATE_HTML.includes('data-e="submit" title="交卷并批改（Enter）">交卷并批改</button>')
-      && SPA_TEMPLATE_HTML.includes('<dt><kbd>Enter</kbd></dt><dd>交卷并批改（先弹二次确认，未做完会提示剩余题数）</dd>'),
+      && SPA_TEMPLATE_HTML.includes('data-e="submit" title="交卷并批改（Space / Enter）">交卷并批改</button>')
+      && SPA_TEMPLATE_HTML.includes('<dt><kbd>Space</kbd> / <kbd>Enter</kbd></dt><dd>交卷并批改（先弹二次确认，未做完会提示剩余题数）</dd>'),
       'R8-④：交卷按钮为琥珀描边色系（区别于 Primary/星标），帮助文案注明二次确认');
     ok(baseCss.includes('.tag.chapter{background:#1a2739;color:#7e9dc2;font-size:10px;padding:1px 6px}')
       && baseCss.includes('.tag.point{background:#1e2835;color:#aab8c9;font-size:10px;padding:1px 6px}'),
@@ -3750,6 +3823,10 @@ function lastExamReq(env) {
       && cardArea.indexOf('<div class="action-main">') < cardArea.indexOf('class="nav-btn primary" data-e="next"')
       && !cardArea.includes('nav-jump'),
       '模考底部合并为单行：左上一题 · 中交卷 · 右下一题，卡片区内无重复题号按钮');
+    ok(SPA_TEMPLATE_HTML.includes('<dt><kbd>Space</kbd> / <kbd>Enter</kbd></dt><dd>提交已选答案（多选用它判定）；已判题时进入下一题；未选答案时显示答案</dd>')
+      && SPA_TEMPLATE_HTML.includes('<dt><kbd>Ctrl+Enter</kbd></dt><dd>显示 / 隐藏答案（非输入状态）</dd>')
+      && SPA_TEMPLATE_HTML.includes('<kbd>Space</kbd>/<kbd>Enter</kbd> 判题/下一题 · <kbd>Ctrl+Enter</kbd> 显隐答案'),
+      '快捷键大全与底部提示：Space 与 Enter 同义（判定/下一题），Ctrl+Enter 单独负责显隐答案');
     // Enter 交卷 → 取消：不写成绩、不判分、仍在模考
     env.fire('keydown', keyTarget('enter'));
     ok(msgs.length === 1 && msgs[0] === '还有 75 题未做，确认交卷？'
@@ -3762,9 +3839,13 @@ function lastExamReq(env) {
     ok(msgs.length === 2 && msgs[1] === '还有 75 题未做，确认交卷？' && api.st().exam.submit === false,
       'R8-②/④：顶栏交卷入口走同一个 requestExamSubmit 确认流程');
     ok(SPA_SOURCE.includes("b.dataset.e === 'submit' && st.exam) { requestExamSubmit(); return; }")
-      && SPA_SOURCE.includes("k === 'enter') { e.preventDefault(); requestExamSubmit(); }")
+      && SPA_SOURCE.includes("k === 'enter' || k === ' ') { e.preventDefault(); requestExamSubmit(); }")
       && !/st\.exam\.submit = true; save\(\); render\(\)/.test(SPA_SOURCE),
-      'R8-④：源码层——按钮/Enter/顶栏三处交卷全部经 requestExamSubmit，不再直接置 submit');
+      'R8-④：源码层——按钮/Space/Enter/顶栏四处交卷全部经 requestExamSubmit，不再直接置 submit');
+    // Space 与 Enter 完全等价：同样走交卷二次确认（取消后仍留在模考）
+    env.fire('keydown', keyTarget(' '));
+    ok(msgs.length === 3 && msgs[2] === '还有 75 题未做，确认交卷？' && api.st().exam.submit === false,
+      'R8-④：Space 与 Enter 等价，同样弹「还有 N 题未做」确认，取消后不交卷');
     // 全部作答后确认 → N=0 文案，正常交卷判分
     const list = api.examList();
     list.forEach(q => {
@@ -3773,7 +3854,7 @@ function lastExamReq(env) {
     });
     allow = true;
     env.fire('click', clickOn('[data-e]', {e: 'submit'}));
-    ok(msgs.length === 3 && msgs[2] === '全部题目已作答，确认交卷？'
+    ok(msgs.length === 4 && msgs[3] === '全部题目已作答，确认交卷？'
       && api.st().exam.submit === true && api.st().exam.counted === true
       && env.els['#stat'].textContent.includes('得分 80 / 80')
       && env.els['#box'].innerHTML.includes('模考得分（客观题 75 题，满分 80）：80')
@@ -3815,6 +3896,713 @@ function lastExamReq(env) {
       && SPA_TEMPLATE_HTML.includes('<span class="subject-label">科目</span>')
       && SPA_TEMPLATE_HTML.includes('id="examSubmitTop" class="exam-submit-btn" data-e="submit" hidden'),
       'R8-②：#appTitle 文案逻辑保留（桌面显示），科目标签已包 span、顶栏交卷按钮初始 hidden');
+  }
+
+  section('22. R10：题型计数联动 / 重新刷题 / held 翻题 / lastId 恢复 / 本地快照与自动云备份');
+
+  {
+    // ---- #1 题型计数随筛选联动（忽略 types）、空集合/无匹配归零、失败回落 ----
+    const tallyOf = arr => arr.reduce((o, q) => {
+      const g = (q.type === 'single' || q.type === 'multi' || q.type === 'judge') ? q.type : 'short';
+      o[g] += 1;
+      return o;
+    }, {single: 0, multi: 0, judge: 0, short: 0});
+    const sameCounts = (a, b) => !!a && !!b && ['single', 'multi', 'judge', 'short'].every(k => a[k] === b[k]);
+    const zeroTc = {single: 0, multi: 0, judge: 0, short: 0};
+
+    const server = createServer();
+    const env = createSpaEnv({server, search: '?subject=bigdata'});
+    await settle(env);
+    const api = env.api;
+    const allTc = tallyOf(BANKS.bigdata);
+    const bank0 = api.bankState();
+    ok(sameCounts(api.currentTypeCounts(), allTc) && sameCounts(bank0.typeCounts, allTc)
+      && allTc.single === 70 && allTc.multi === 10 && allTc.judge === 15 && allTc.short === 5,
+      '#1 首屏后端 typeCounts 与题库分题型题量一致（70/10/15/5）');
+    ok(['single', 'multi', 'judge', 'short'].every(k =>
+      env.els['#types'].innerHTML.includes(`data-type-count="${k}">${allTc[k]}</em>`)),
+      '#1 题型胶囊旁的数量来自本次筛选的 typeCounts');
+    const ems = ['single', 'multi', 'judge', 'short'].map(k => ({
+      key: k, textContent: '',
+      getAttribute: n => (n === 'data-type-count' ? k : null),
+    }));
+    env.els['#types'].querySelectorAll = sel => (sel === 'em[data-type-count]' ? ems : []);
+
+    // 已选题型不改变计数：请求里带 types=multi，但 typeCounts 按剔除 types 的关键词匹配集统计。
+    const kw = '关键词0';
+    const kwTc = tallyOf(BANKS.bigdata.filter(q => q.stem.toLowerCase().includes(kw)));
+    api.setState({types: ['multi'], kw, collection: 'all', chapter: '', points: [], right: {}, wrong: {}});
+    api.syncControls();
+    api.render();
+    await settle(env);
+    const reqKw = lastQuestionReq(env);
+    ok(sameCounts(api.currentTypeCounts(), kwTc) && kwTc.single > 0 && kwTc.multi > 0
+      && api.st().types.join(',') === 'multi' && reqKw.query.types === 'multi' && reqKw.query.kw === kw,
+      '#1 关键词+已选题型：计数按关键词匹配集统计且忽略 types');
+    ok(ems.every(em => em.textContent === String(kwTc[em.key])),
+      '#1 refreshTypeCounts 只回写胶囊数量，与当前筛选计数一致');
+
+    // 章节 + 知识点筛选沿用同一口径。
+    const tagTc = tallyOf(BANKS.bigdata.filter(q => q.chapter === 'p1' && q.points.includes('p1-a')));
+    api.setState({types: [], kw: '', chapter: 'p1', points: ['p1-a'], collection: 'all', right: {}, wrong: {}});
+    api.syncControls();
+    api.render();
+    await settle(env);
+    ok(sameCounts(api.currentTypeCounts(), tagTc) && lastQuestionReq(env).query.chapter === 'p1'
+      && lastQuestionReq(env).query.points === 'p1-a',
+      '#1 章节+知识点筛选：typeCounts 与筛选条件同口径');
+
+    // 剩余题：排除已掌握与错题集后再统计。
+    const remainTc = tallyOf(BANKS.bigdata.filter(q => ![1, 2, 3].includes(q.id)));
+    api.setState({types: [], kw: '', chapter: '', points: [], collection: 'remain',
+      right: {1: 1, 2: 1}, wrong: {3: {pick: '', at: 1}}});
+    api.syncControls();
+    api.render();
+    await settle(env);
+    ok(sameCounts(api.currentTypeCounts(), remainTc) && api.bankState().total === 97
+      && lastQuestionReq(env).query.exclude === 'bigdata:1,bigdata:2,bigdata:3',
+      '#1 剩余题集合：exclude 已掌握/错题后按剩余题量统计各题型');
+    ok(ems.every(em => em.textContent === String(remainTc[em.key])),
+      '#1 剩余题筛选后胶囊数量同步更新（不重建复选框）');
+
+    // 空集合：不发题库请求，类型计数与胶囊立即清零。
+    const reqsBeforeEmpty = server.questionReqs().length;
+    api.setState({collection: 'wrong', wrong: {}, types: [], kw: '', chapter: '', points: [], right: {}});
+    api.syncControls();
+    api.render();
+    await settle(env);
+    ok(server.questionReqs().length === reqsBeforeEmpty && sameCounts(api.currentTypeCounts(), zeroTc)
+      && bankZero(api.bankState().typeCounts) && ems.every(em => em.textContent === '0'),
+      '#1 空集合不请求后端，typeCounts 与胶囊同时清零');
+    function bankZero(tc) { return sameCounts(tc, zeroTc); }
+
+    // 关键词无匹配：后端返回空列表与四项 0。
+    api.setState({collection: 'all', types: [], kw: '绝对不存在的关键词xyz', chapter: '', points: [], right: {}, wrong: {}});
+    api.syncControls();
+    api.render();
+    await settle(env);
+    ok(api.bankState().total === 0 && sameCounts(api.currentTypeCounts(), zeroTc)
+      && ems.every(em => em.textContent === '0'),
+      '#1 关键词无匹配：计数归零且胶囊同步');
+
+    // 首屏加载失败：尚无 typeCounts，回落科目注册表的全库 counts。
+    const failServer = createServer();
+    failServer.failNext(req => /\/questions$/.test(req.path) && req.method === 'GET', 500,
+      {error: 'internal_error', message: '题库挂了'});
+    const failEnv = createSpaEnv({server: failServer, search: '?subject=bigdata'});
+    await settle(failEnv);
+    const failBank = failEnv.api.bankState();
+    ok(!!failBank.error && failBank.typeCounts === null
+      && sameCounts(failEnv.api.currentTypeCounts(), CATALOG[0].counts),
+      '#1 首屏加载失败无 typeCounts 时回落科目 counts（不显示 0）');
+  }
+
+  {
+    // ---- #2 重新刷题：默认温和 + 默认下载备份、Esc/互斥、备份开关、彻底重置二次确认 ----
+    const msgs = [];
+    const env = createSpaEnv({
+      server: createServer(), search: '?subject=bigdata',
+      confirm: m => { msgs.push(String(m)); return true; },
+    });
+    await settle(env);
+    const api = env.api;
+    const seed = {
+      mode: 'quiz', collection: 'remain', types: [], kw: '', order: 'seq', idx: 0,
+      attempts: {1: {total: 2, wrong: 1, lastWrongAt: 5, lastPick: 'A'}},
+      wrong: {2: {pick: 'B', at: 6}}, right: {3: 1},
+      done: {3: 1}, revealed: {3: 1}, picks: {1: ['A']}, exam: null,
+      opts: {dropWrongOnCorrect: true, optsAt: 1},
+    };
+    api.setState(seed);
+    api.syncControls();
+    api.render();
+    await settle(env);
+    api.markByKey(true); // 在剩余题答对：写入 sessionKept 与答题统计/已掌握
+    ok(api.sessionKeptIds().length === 1 && api.st().attempts[1] && api.st().right[1] === 1,
+      '#2 前置：剩余题作答后进入会话保留集并累计统计');
+
+    ok(api.resetAction('open') === true && env.els['#resetModal'].hidden === false
+      && env.els['#resetHard'].checked === false && env.els['#resetBackup'].checked === true
+      && env.els['#resetModal'].hidden === false,
+      '#2 打开重新刷题弹窗：默认温和模式并勾选先下载 .json 备份');
+    env.fire('keydown', keyTarget('Escape'));
+    ok(env.els['#resetModal'].hidden === true, '#2 弹窗打开时 Esc 关闭');
+    api.openRecordModal();
+    ok(api.resetAction('open') === false && env.els['#resetModal'].hidden === true,
+      '#2 其它弹窗打开时不叠加重新刷题弹窗');
+    api.closeRecordModal();
+    env.fire('click', clickOn('[data-reset]', {reset: 'open'}));
+    ok(env.els['#resetModal'].hidden === false, '#2 设置区 [data-reset=open] 点击打开弹窗');
+
+    const dlBefore = env.downloads.length;
+    const mild = api.resetAction('confirm');
+    const dl = env.downloads[env.downloads.length - 1];
+    ok(mild === true && env.downloads.length === dlBefore + 1
+      && /^大数据分析-学习记录-\d{4}-\d{2}-\d{2}\.json$/.test(dl.download)
+      && env.els['#resetModal'].hidden === true,
+      '#2 温和重置确认前先下载当前记录 .json 备份并关闭弹窗');
+    const stAfter = api.st();
+    ok(api.sessionKeptIds().length === 0 && Object.keys(stAfter.done).length === 0
+      && Object.keys(stAfter.revealed).length === 0 && Object.keys(stAfter.picks).length === 0
+      && stAfter.idx === 0 && stAfter.exam === null
+      && stAfter.lastId === (api.pool()[0] ? api.pool()[0].id : 0)
+      && stAfter.attempts[1] && stAfter.attempts[1].total >= 2 && !!stAfter.wrong[2]
+      && stAfter.right[3] === 1 && stAfter.right[1] === 1
+      && env.els['#cloudToast'].textContent === '已重新开始刷题（答题统计、已掌握和错题本已保留）',
+      '#2 温和重置清本轮进度与会话保留集，保留答题统计/已掌握/错题本');
+
+    api.setState(Object.assign({}, seed, {idx: 1, done: {1: 1}}));
+    api.syncControls();
+    api.render();
+    api.resetAction('open');
+    env.els['#resetBackup'].checked = false;
+    const dlNoBackup = env.downloads.length;
+    ok(api.resetAction('confirm') === true && env.downloads.length === dlNoBackup,
+      '#2 取消勾选「先下载备份」时重置不触发下载');
+
+    // 彻底重置取消二次确认：状态与弹窗均保持。
+    let denyCalls = 0;
+    const envNo = createSpaEnv({
+      server: createServer(), search: '?subject=bigdata',
+      confirm: m => { denyCalls += 1; return !/彻底重置/.test(String(m)); },
+    });
+    await settle(envNo);
+    const apiNo = envNo.api;
+    apiNo.setState({
+      mode: 'quiz', collection: 'all', types: [], kw: '', order: 'seq', idx: 2,
+      attempts: {1: {total: 2, wrong: 1, lastWrongAt: 5, lastPick: 'A'}},
+      wrong: {2: {pick: 'B', at: 6}}, right: {3: 1}, done: {1: 1}, revealed: {1: 1}, picks: {1: ['A']},
+    });
+    apiNo.syncControls();
+    apiNo.render();
+    await settle(envNo);
+    apiNo.resetAction('open');
+    envNo.els['#resetHard'].checked = true;
+    const dlDeny = envNo.downloads.length;
+    const stateDeny = JSON.stringify(apiNo.st());
+    const hardDeny = apiNo.resetAction('confirm');
+    ok(hardDeny === false && denyCalls === 1
+      && envNo.els['#resetModal'].hidden === false && envNo.downloads.length === dlDeny
+      && JSON.stringify(apiNo.st()) === stateDeny,
+      '#2 彻底重置二次确认取消：不发下载、不改状态、弹窗保持打开');
+
+    // 彻底重置确认：清空统计 / 已掌握 / 错题本，仍先下载备份。
+    let yesCalls = 0;
+    const envYes = createSpaEnv({
+      server: createServer(), search: '?subject=bigdata',
+      confirm: m => { yesCalls += 1; return /彻底重置/.test(String(m)); },
+    });
+    await settle(envYes);
+    const apiYes = envYes.api;
+    apiYes.setState({
+      mode: 'quiz', collection: 'all', types: [], kw: '', order: 'seq', idx: 2,
+      attempts: {1: {total: 2, wrong: 1, lastWrongAt: 5, lastPick: 'A'}},
+      wrong: {2: {pick: 'B', at: 6}}, right: {3: 1}, done: {1: 1}, revealed: {1: 1}, picks: {1: ['A']},
+    });
+    apiYes.syncControls();
+    apiYes.render();
+    await settle(envYes);
+    apiYes.resetAction('open');
+    envYes.els['#resetHard'].checked = true;
+    const dlYes = envYes.downloads.length;
+    const hardYes = apiYes.resetAction('confirm');
+    const stYes = apiYes.st();
+    ok(hardYes === true && yesCalls === 1 && envYes.downloads.length === dlYes + 1
+      && Object.keys(stYes.attempts).length === 0 && Object.keys(stYes.right).length === 0
+      && Object.keys(stYes.wrong).length === 0 && Object.keys(stYes.done).length === 0
+      && stYes.idx === 0
+      && envYes.els['#cloudToast'].textContent.includes('已彻底重置本机刷题记录'),
+      '#2 彻底重置二次确认后清空统计/已掌握/错题本并提示');
+  }
+
+  {
+    // ---- #3 held 持有题翻题：仍在池中前进、页尾先加载下一页、离开集合夹到原位置、剩余错题刷完 ----
+    const env = createSpaEnv({server: createServer(), search: '?subject=bigdata'});
+    await settle(env);
+    const api = env.api;
+    const mkWrong = ids => Object.fromEntries(ids.map(id => [id, {pick: '', at: id}]));
+    const setHeldState = async (idx, ids, drop) => {
+      api.setState({
+        mode: 'quiz', collection: 'wrong', wrongSort: 'id', types: [], kw: '', order: 'seq', idx,
+        wrong: mkWrong(ids), right: {}, attempts: {}, done: {}, picks: {}, revealed: {},
+        opts: {dropWrongOnCorrect: drop, optsAt: 1},
+      });
+      api.syncControls();
+      api.render();
+      await settle(env); // setState 会触发题库重载，等 mock 首屏返回后再取题目池
+      return api.pool();
+    };
+    const ansOf = q => q.answerLetters.split('').sort();
+
+    let hp = await setHeldState(0, [1, 2, 3], false);
+    api.judge(ansOf(hp[0]));
+    ok(!!api.st().wrong[1] && api.st().right[1] === 1, '#3 前置：关闭移出时答对后错题记录仍保留');
+    api.next();
+    ok(api.st().idx === 1 && api.pool()[1].id === 2,
+      '#3 held 仍在池中（关闭移出）：next 正常前进一题');
+
+    // 页尾填满一页且 hasMore：先 loadMore 再进入下一页第一题。
+    // 先停在未触发预取的 idx=5 载入首屏（30/40、hasMore），再模拟快速翻到页尾：此时下一页仍在途。
+    const ids40 = Array.from({length: 40}, (_, i) => i + 1);
+    hp = await setHeldState(5, ids40, false);
+    ok(hp.length === 30 && api.bankState().hasMore === true && api.st().idx === 5,
+      '#3 前置：40 道错题首屏加载 30 道且 hasMore');
+    api.st().idx = 29;
+    api.judge(ansOf(hp[29]));
+    api.next();
+    await settle(env);
+    const nextPagePool = api.pool();
+    ok(api.bankState().items.length === 40 && api.bankState().hasMore === false
+      && api.st().idx === 30 && nextPagePool[30].id === 31,
+      '#3 held 在已载窗口页尾且 hasMore：next 先 loadMore 再前进到第 31 题');
+
+    // 中间位置答对移出错题集：解除 held 后同下标即下一题。
+    hp = await setHeldState(1, [1, 2, 3], true);
+    api.judge(ansOf(hp[1]));
+    ok(api.st().wrong[2] === undefined && api.st().right[2] === 1,
+      '#3 默认设置答对后立即移出错题集');
+    api.next();
+    const afterGone = api.pool();
+    ok(afterGone.length === 2 && api.st().idx === 1 && afterGone[1].id === 3,
+      '#3 held 离开集合（中间位置）：next 取 min(原下标, 池尾) 即原下一题');
+
+    // 剩余错题最后一道答对：空池出完成卡与「剩余错题已刷完」提示。
+    api.setState({
+      mode: 'quiz', collection: 'wrongRemain', wrongSort: 'id', types: [], kw: '', order: 'seq', idx: 0,
+      wrong: {1: {pick: '', at: 1}}, right: {}, attempts: {}, done: {}, picks: {}, revealed: {},
+      opts: {dropWrongOnCorrect: true, optsAt: 1},
+    });
+    api.syncControls();
+    api.render();
+    await settle(env);
+    const lastWrong = api.pool()[0];
+    api.judge(ansOf(lastWrong));
+    api.next();
+    ok(api.pool().length === 0 && api.roundFinished() === true && api.st().idx === 0
+      && env.els['#box'].innerHTML.includes('本轮已刷完')
+      && env.els['#cloudToast'].hidden === false
+      && env.els['#cloudToast'].textContent.includes('剩余错题已刷完'),
+      '#3 剩余错题最后一道答对：next 出空池完成卡并提示「剩余错题已刷完」');
+  }
+
+  {
+    // ---- #4a lastId 恢复：刷新回到原题、改筛选不跳回、剩余题离开集合定位下一题、失败重试/切科恢复 ----
+    const storeA = {};
+    const envA = createSpaEnv({server: createServer(), store: storeA, search: '?subject=bigdata'});
+    await settle(envA);
+    const apiA = envA.api;
+    apiA.setState({mode: 'quiz', collection: 'all', types: [], kw: '', order: 'seq', idx: 7});
+    apiA.syncControls();
+    apiA.render();
+    await settle(envA);
+    const savedA = JSON.parse(storeA['xxtquiz::bigdata']);
+    ok(apiA.pool()[7].id === 8 && savedA.lastId === 8 && savedA.idx === 7,
+      '#4a render 把当前题 lastId 写入本地存档');
+
+    const envB = createSpaEnv({server: createServer(), store: storeA, search: '?subject=bigdata'});
+    await settle(envB);
+    ok(envB.api.st().idx === 7 && envB.api.pool()[7].id === 8
+      && envB.els['#box'].innerHTML.includes('data-id="8"'),
+      '#4a 刷新后按 lastId 恢复到上次题目（第 8 题）');
+    envB.els['#kw'].value = '不存在关键词xyz';
+    envB.els['#kw'].oninput();
+    await settle(envB);
+    envB.els['#kwClear'].onclick();
+    await settle(envB);
+    ok(envB.api.st().idx === 0 && envB.api.pool()[0].id === 1 && envB.api.bankState().total === 100,
+      '#4a 改关键词再清空后保持第 1 题，不按旧 lastId 跳回第 8 题');
+
+    // 剩余题里上次题目已答对离开集合：按基础顺序找到后一题并提示。
+    const storeG = {};
+    const envG0 = createSpaEnv({server: createServer(), store: storeG, search: '?subject=bigdata'});
+    await settle(envG0);
+    envG0.api.setState({mode: 'quiz', collection: 'remain', types: [], kw: '', order: 'seq', idx: 0,
+      right: {}, wrong: {}, attempts: {}});
+    envG0.api.syncControls();
+    envG0.api.render();
+    await settle(envG0);
+    const rawG = JSON.parse(storeG['xxtquiz::bigdata']);
+    rawG.right = {5: 1};
+    rawG.lastId = 5;
+    rawG.idx = 0;
+    storeG['xxtquiz::bigdata'] = JSON.stringify(rawG);
+    const envG = createSpaEnv({server: createServer(), store: storeG, search: '?subject=bigdata'});
+    await settle(envG);
+    ok(envG.api.st().idx === 4 && envG.api.pool()[4].id === 6
+      && envG.els['#cloudToast'].hidden === false
+      && envG.els['#cloudToast'].textContent === '上次题目已离开「剩余题」，已定位到其后一题',
+      '#4a 剩余题 lastId 已离开集合：定位到基础顺序后一题（第 6 题）并轻提示');
+
+    // 非剩余题查不到 lastId：回落旧 st.idx。
+    const storeF = {};
+    const envF0 = createSpaEnv({server: createServer(), store: storeF, search: '?subject=bigdata'});
+    await settle(envF0);
+    envF0.api.setState({mode: 'quiz', collection: 'all', types: [], kw: '', order: 'seq', idx: 3});
+    envF0.api.syncControls();
+    envF0.api.render();
+    await settle(envF0);
+    const rawF = JSON.parse(storeF['xxtquiz::bigdata']);
+    rawF.lastId = 987654;
+    rawF.idx = 3;
+    storeF['xxtquiz::bigdata'] = JSON.stringify(rawF);
+    const envF = createSpaEnv({server: createServer(), store: storeF, search: '?subject=bigdata'});
+    await settle(envF);
+    ok(envF.api.st().idx === 3 && envF.api.pool()[3].id === 4,
+      '#4a 非剩余题找不到 lastId 时回落存档 idx（第 4 题）');
+
+    // 首屏加载失败后重试：恢复标记保留，重试成功仍按 lastId 定位。
+    const storeR = {};
+    const envR0 = createSpaEnv({server: createServer(), store: storeR, search: '?subject=bigdata'});
+    await settle(envR0);
+    envR0.api.setState({mode: 'quiz', collection: 'all', types: [], kw: '', order: 'seq', idx: 19});
+    envR0.api.syncControls();
+    envR0.api.render();
+    await settle(envR0);
+    const srvR = createServer();
+    srvR.failNext(req => /\/questions$/.test(req.path) && req.method === 'GET', 500,
+      {error: 'internal_error', message: '首屏挂了'});
+    const envR = createSpaEnv({server: srvR, store: storeR, search: '?subject=bigdata'});
+    await settle(envR);
+    ok(!!envR.api.bankState().error && envR.api.bankState().items.length === 0 && envR.api.st().idx === 19,
+      '#4a 首屏加载失败：报错且不破坏存档 idx');
+    await envR.api.retryLoad();
+    await settle(envR);
+    ok(!envR.api.bankState().error && envR.api.st().idx === 19 && envR.api.pool()[19].id === 20,
+      '#4a 首屏失败后重试仍按 lastId 恢复到第 20 题');
+
+    // 切走再切回科目：按上次题目恢复。
+    const storeSw = {};
+    const envSw = createSpaEnv({server: createServer(), store: storeSw, search: '?subject=bigdata'});
+    await settle(envSw);
+    const swApi = envSw.api;
+    swApi.setState({mode: 'quiz', collection: 'all', types: [], kw: '', order: 'seq', idx: 5});
+    swApi.syncControls();
+    swApi.render();
+    await settle(envSw);
+    const swTarget = swApi.pool()[5].id;
+    swApi.switchSubject('english');
+    await settle(envSw);
+    swApi.switchSubject('bigdata');
+    await settle(envSw);
+    ok(swApi.subjectKey() === 'bigdata' && swApi.st().idx === 5 && swApi.pool()[5].id === swTarget,
+      '#4a 切到英语再切回大数据：按 lastId 恢复到原题目');
+  }
+
+  {
+    // ---- #4b 本地滚动快照：去重、10 份轮转、弹窗列表、恢复、损坏/缺失保护、配额降级提示 ----
+    const storeS = {};
+    const envS = createSpaEnv({server: createServer(), store: storeS, search: '?subject=bigdata'});
+    await settle(envS);
+    const sApi = envS.api;
+    const sRt = sApi.runtimes().get('bigdata');
+    ok(!!sRt.snaps && sRt.snaps.list().length === 0, '#4b 每科 runtime 挂载本地快照仓库（初始为空）');
+    sApi.markStar(sApi.pool()[0]);
+    ok(sRt.snaps.list().length === 1 && !!storeS['xxtquiz::bigdata::snapIndex']
+      && !!storeS['xxtquiz::bigdata::snap::0'],
+      '#4b 保存状态时写入首份快照与索引');
+    const dup = sApi.snapshotLocal();
+    ok(dup && dup.added === false && dup.skipped === true && sRt.snaps.list().length === 1,
+      '#4b 内容相同的快照自动跳过（去重）');
+    for (let i = 0; i < 12; i++) {
+      sApi.st().kw = '轮转' + i;
+      sApi.snapshotLocal();
+    }
+    const snapList = sRt.snaps.list();
+    ok(snapList.length === 10 && new Set(snapList.map(it => it.slot)).size === 10
+      && snapList.every(it => it.slot >= 0 && it.slot < 10)
+      && Object.keys(storeS).filter(k => k.startsWith('xxtquiz::bigdata::snap::')).length === 10,
+      '#4b 环形只保留最近 10 份快照且删除被覆盖的旧正文');
+    sApi.openRecordModal();
+    const snapsHtml = envS.els['#recordSnaps'].innerHTML;
+    ok((snapsHtml.match(/data-snap="/g) || []).length === 10 && snapsHtml.includes('恢复此快照')
+      && envS.els['#recordModal'].hidden === false,
+      '#4b 记录备份弹窗列出 10 份本地快照与一键恢复按钮');
+    sApi.closeRecordModal();
+
+    // 恢复旧快照：回滚状态并按快照 lastId 定位题目。
+    const storeT = {};
+    const envT = createSpaEnv({server: createServer(), store: storeT, search: '?subject=bigdata'});
+    await settle(envT);
+    const tApi = envT.api;
+    const tRt = tApi.runtimes().get('bigdata');
+    tApi.st().idx = 5;
+    tApi.render();
+    const qOld = tApi.pool()[5];
+    tApi.markStar(qOld);
+    const oldSnap = tRt.snaps.list()[0];
+    tApi.resetProgress(false);
+    ok(tRt.snaps.list().length === 2 && !!tApi.st().wrong[qOld.id],
+      '#4b 状态变化后新增快照（重置前后共 2 份，温和重置保留错题本）');
+    tApi.openRecordModal();
+    envT.fire('click', {
+      target: {
+        tagName: 'BUTTON',
+        closest: sel => (sel === '[data-snap]' ? {dataset: {snap: String(oldSnap.slot)}} : null),
+      },
+    });
+    await settle(envT);
+    ok(tApi.st().wrong[qOld.id] && tApi.st().idx === 5 && tApi.pool()[5].id === qOld.id
+      && envT.els['#recordMsg'].textContent.includes('已从本地快照恢复'),
+      '#4b 点击「恢复此快照」：回滚状态并按快照 lastId 回到原题');
+
+    // 损坏与缺失快照拒绝恢复。
+    const badSlot = tRt.snaps.list()[0].slot;
+    const badKey = Object.keys(storeT).find(k => k.endsWith('::snap::' + badSlot));
+    storeT[badKey] = '{损坏';
+    const stateBeforeBad = JSON.stringify(tApi.st());
+    ok(tApi.restoreSnapshot(badSlot) === false && JSON.stringify(tApi.st()) === stateBeforeBad
+      && envT.els['#recordMsg'].textContent.includes('损坏'),
+      '#4b 快照正文损坏时拒绝恢复并提示，不改当前状态');
+    ok(tApi.restoreSnapshot(999) === false
+      && envT.els['#recordMsg'].textContent.includes('不存在'),
+      '#4b 快照不存在时拒绝恢复并提示');
+
+    // 备份解析 known 字段：单独只有 lastId / sync 也合法；导出包含新字段。
+    const parsedId = tApi.parseRecordText(JSON.stringify({
+      app: 'xxtquiz-record', version: 1, subjectKey: 'bigdata', state: {lastId: 42},
+    }));
+    ok(!parsedId.error && parsedId.state.lastId === 42, '#4b 备份解析接受仅含 lastId 的文本');
+    const parsedSync = tApi.parseRecordText(JSON.stringify({state: {sync: {auto: false, everyMin: 15, snaps: 5, syncAt: 7}}}));
+    ok(!parsedSync.error && parsedSync.state.sync.auto === false && parsedSync.state.sync.everyMin === 15
+      && parsedSync.state.sync.snaps === 5 && parsedSync.state.sync.syncAt === 7,
+      '#4b 备份解析接受 sync 字段并按 normalizeSync 规范化');
+    const exportedState = JSON.parse(tApi.buildRecordText()).state;
+    ok(exportedState && typeof exportedState.sync === 'object' && exportedState.lastId === qOld.id,
+      '#4b 导出备份包含 lastId 与 sync 设置');
+
+    // 配额不足：降级保留最近 3 份，并在页面轻提示。
+    const envQ = createSpaEnv({server: createServer(), search: '?subject=bigdata'});
+    await settle(envQ);
+    const qApi = envQ.api;
+    const qRt = qApi.runtimes().get('bigdata');
+    const qStore = {};
+    let failSnap = false;
+    const qStorage = {
+      getItem: k => (k in qStore ? qStore[k] : null),
+      setItem: (k, v) => {
+        if (failSnap && /::snap::\d+$/.test(k)) { failSnap = false; throw new Error('quota'); }
+        qStore[k] = String(v);
+      },
+      removeItem: k => { delete qStore[k]; },
+    };
+    const qSnaps = envQ.window.QuizCore.createSnapshotStore(qStorage, 'qkey');
+    for (let i = 0; i < 5; i++) qSnaps.write({idx: i, done: {}, right: {}, wrong: {}});
+    failSnap = true;
+    const prevSnaps = qRt.snaps;
+    qRt.snaps = qSnaps;
+    const qRes = qApi.snapshotLocal();
+    qRt.snaps = prevSnaps;
+    ok(qRes && qRes.added === true && qRes.degraded === true && qSnaps.list().length === 3
+      && envQ.els['#cloudToast'].hidden === false
+      && envQ.els['#cloudToast'].textContent.includes('浏览器存储空间不足，本地自动快照已降级为保留最近 3 份'),
+      '#4b 配额不足降级保留最近 3 份快照并轻提示');
+  }
+
+  {
+    // ---- #4b 自动备份：登录后启动定时器、仅 dirty 上传、间隔/开关、切科 owner、隐藏标签页补传 ----
+    const meUser = {id: 7, username: 'alice', role: 'user', quota_bytes: 5242880, used_bytes: 1024};
+    const server = createServer({
+      meUser,
+      records: {bigdata: {version: 2, state: {mode: 'mem'}, size_bytes: 12}},
+    });
+    const store = {
+      'xxtquiz::bigdata': JSON.stringify({mode: 'quiz', collection: 'all', types: [], kw: '', order: 'seq', idx: 0}),
+      'xxtquiz::bigdata::cloud': JSON.stringify({
+        user: 'alice', userId: 7, version: 2, dirty: false, syncedAt: 1700000000000, sizeBytes: 12,
+      }),
+    };
+    const env = createSpaEnv({server, store, search: '?subject=bigdata'});
+    await settle(env);
+    const api = env.api;
+    const mgr = api.cloudManager();
+    const recGets = () => server.requests.filter(r => r.path === '/records/bigdata' && r.method === 'GET').length;
+    const recPuts = () => server.requests.filter(r => r.path === '/records/bigdata' && r.method === 'PUT');
+    ok(api.autoSyncState().on === true && api.autoSyncState().owner === 'bigdata' && env.intervals.size === 1
+      && Array.from(env.intervals.values())[0].ms === 300000,
+      '#4b 登录后启动自动备份定时器（默认 5 分钟），owner 为当前科目');
+    ok(env.els['#cfgAutoSync'].checked === true && env.els['#cfgSyncEvery'].value === '5'
+      && env.els['#syncInfo'].textContent.includes('最近云备份')
+      && env.els['#syncInfo'].textContent.includes('本地快照 0 份'),
+      '#4b 设置区回填自动备份开关/间隔并显示最近备份与快照数');
+
+    // 干净状态：定时触发不发请求。
+    const getsBeforeClean = recGets();
+    env.runIntervals();
+    for (let i = 0; i < 8; i++) await tick();
+    ok(recGets() === getsBeforeClean && mgr.readMeta().dirty === false,
+      '#4b 无改动时定时触发不发任何云端请求');
+
+    // 有改动：定时任务上传并提示。
+    api.markStar(api.pool()[1]);
+    ok(mgr.readMeta().dirty === true, '#4b 本地保存后同步元数据标记 dirty');
+    env.runIntervals();
+    for (let i = 0; i < 12; i++) await tick();
+    await settle(env);
+    const putsAfterUpload = recPuts();
+    const metaAfter = mgr.readMeta();
+    ok(putsAfterUpload.length === 1 && putsAfterUpload[0].body.base_version === 2
+      && metaAfter.version === 3 && metaAfter.dirty === false
+      && env.els['#cloudToast'].textContent === '自动备份：已上传云端'
+      && env.els['#cloudToast'].className.includes('ok'),
+      '#4b 有改动时定时任务上传云端（version+1、清 dirty、提示已上传）');
+
+    // 间隔改 15 分钟 → 900000ms；开关关闭/重开立即停/启定时器。
+    env.els['#cfgSyncEvery'].value = '15';
+    env.els['#cfgSyncEvery'].onchange();
+    ok(api.st().sync.everyMin === 15 && env.intervals.size === 1
+      && Array.from(env.intervals.values())[0].ms === 900000
+      && env.els['#syncInfo'].textContent.includes('有改动待上传'),
+      '#4b 间隔改 15 分钟后重排定时器为 900000ms');
+    env.els['#cfgAutoSync'].checked = false;
+    env.els['#cfgAutoSync'].onchange();
+    ok(api.st().sync.auto === false && env.intervals.size === 0 && api.autoSyncState().on === false,
+      '#4b 关闭自动备份开关立即停止定时器');
+    env.els['#cfgAutoSync'].checked = true;
+    env.els['#cfgAutoSync'].onchange();
+    ok(api.st().sync.auto === true && env.intervals.size === 1 && api.autoSyncState().on === true
+      && Array.from(env.intervals.values())[0].ms === 900000,
+      '#4b 重开自动备份开关按当前 15 分钟间隔重启定时器');
+    api.stopAutoSyncTimer();
+    ok(env.intervals.size === 0 && api.autoSyncState().on === false, '#4b stopAutoSyncTimer 清除定时器');
+    api.applyAutoSync();
+    ok(env.intervals.size === 1 && api.autoSyncState().on === true, '#4b applyAutoSync 可重新挂上定时器');
+
+    // 切科：旧定时器停掉，仅保留新科目且 owner/间隔跟随新科。
+    api.switchSubject('english');
+    await settle(env);
+    ok(api.subjectKey() === 'english' && api.autoSyncState().on === true
+      && api.autoSyncState().owner === 'english' && env.intervals.size === 1
+      && Array.from(env.intervals.values())[0].ms === 300000,
+      '#4b 切到英语：仅保留 1 个定时器且 owner=english（默认 5 分钟）');
+    api.switchSubject('bigdata');
+    await settle(env);
+    ok(api.subjectKey() === 'bigdata' && api.autoSyncState().owner === 'bigdata'
+      && env.intervals.size === 1 && Array.from(env.intervals.values())[0].ms === 900000,
+      '#4b 切回大数据：owner 回到 bigdata 并沿用其 15 分钟间隔');
+
+    // visibilitychange：仍可见不触发；hidden 补一次（只处理 dirty）。
+    const visServer = createServer({meUser, records: {bigdata: {version: 2, state: {mode: 'mem'}, size_bytes: 12}}});
+    const visStore = {
+      'xxtquiz::bigdata': JSON.stringify({mode: 'quiz', collection: 'all', types: [], kw: '', order: 'seq', idx: 0}),
+      'xxtquiz::bigdata::cloud': JSON.stringify({
+        user: 'alice', userId: 7, version: 2, dirty: false, syncedAt: 1700000000000, sizeBytes: 12,
+      }),
+    };
+    const envV = createSpaEnv({server: visServer, store: visStore, search: '?subject=bigdata'});
+    await settle(envV);
+    const vApi = envV.api;
+    const vMgr = vApi.cloudManager();
+    const vGets = () => visServer.requests.filter(r => r.path === '/records/bigdata' && r.method === 'GET').length;
+    const vPuts = () => visServer.requests.filter(r => r.path === '/records/bigdata' && r.method === 'PUT').length;
+    vApi.markStar(vApi.pool()[0]);
+    const vGetsBefore = vGets();
+    envV.document.hidden = false;
+    envV.fire('visibilitychange', {});
+    for (let i = 0; i < 10; i++) await tick();
+    ok(vGets() === vGetsBefore && vPuts() === 0 && vMgr.readMeta().dirty === true,
+      '#4b visibilitychange 但页面仍可见：不触发补传');
+    envV.document.hidden = true;
+    envV.fire('visibilitychange', {});
+    for (let i = 0; i < 15; i++) await tick();
+    await settle(envV);
+    ok(vGets() === vGetsBefore + 1 && vPuts() === 1 && vMgr.readMeta().dirty === false
+      && vMgr.readMeta().version === 3
+      && envV.els['#cloudToast'].textContent === '自动备份：已上传云端',
+      '#4b 页面切后台（hidden）且 dirty：立即补传云端并清 dirty');
+  }
+
+  {
+    // ---- #4b 自动备份冲突合并、失败/401 提示、立即备份入口（未登录/已登录 latest） ----
+    const meUser = {id: 7, username: 'alice', role: 'user', quota_bytes: 5242880, used_bytes: 1024};
+    const baseCloud = JSON.stringify({
+      user: 'alice', userId: 7, version: 2, dirty: false, syncedAt: 1700000000000, sizeBytes: 12,
+    });
+    const baseLocal = JSON.stringify({mode: 'quiz', collection: 'all', types: [], kw: '', order: 'seq', idx: 0});
+
+    // 冲突：云端 version 更新且本地 dirty → 自动按题合并上传。
+    const cfServer = createServer({
+      meUser,
+      records: {bigdata: {version: 3, state: {mode: 'mem', right: {5: 1}}, size_bytes: 20}},
+    });
+    const cfEnv = createSpaEnv({
+      server: cfServer,
+      store: {'xxtquiz::bigdata': baseLocal, 'xxtquiz::bigdata::cloud': baseCloud},
+      search: '?subject=bigdata',
+    });
+    await settle(cfEnv);
+    const cfApi = cfEnv.api;
+    const cfMgr = cfApi.cloudManager();
+    cfApi.markStar(cfApi.pool()[0]);
+    cfEnv.runIntervals();
+    for (let i = 0; i < 20; i++) await tick();
+    await settle(cfEnv);
+    const cfPuts = cfServer.requests.filter(r => r.path === '/records/bigdata' && r.method === 'PUT');
+    ok(cfPuts.length === 1 && cfPuts[0].body.base_version === 3
+      && cfMgr.readMeta().version === 4 && cfMgr.readMeta().dirty === false
+      && cfApi.st().right['5'] === 1 && !!cfApi.st().wrong[1]
+      && cfEnv.els['#cloudToast'].textContent === '自动备份：已按题合并并上传'
+      && cfEnv.els['#cloudToast'].className.includes('ok'),
+      '#4b 云端较新且本地 dirty：自动按题合并并上传（base_version=3→v4）');
+
+    // 失败（500）与 401：给出 warn 提示，dirty 保留。
+    const errServer = createServer({
+      meUser,
+      records: {bigdata: {version: 2, state: {mode: 'mem'}, size_bytes: 12}},
+    });
+    const errEnv = createSpaEnv({
+      server: errServer,
+      store: {'xxtquiz::bigdata': baseLocal, 'xxtquiz::bigdata::cloud': baseCloud},
+      search: '?subject=bigdata',
+    });
+    await settle(errEnv);
+    const errApi = errEnv.api;
+    const errMgr = errApi.cloudManager();
+    errApi.markStar(errApi.pool()[0]);
+    errServer.failNext(req => /^\/records\/bigdata$/.test(req.path) && req.method === 'GET', 500,
+      {error: 'internal_error', message: '服务器开小差'});
+    errEnv.runIntervals();
+    for (let i = 0; i < 12; i++) await tick();
+    ok(errEnv.els['#cloudToast'].hidden === false
+      && errEnv.els['#cloudToast'].textContent === '自动备份失败：服务器开小差'
+      && errEnv.els['#cloudToast'].className.includes('warn') && errMgr.readMeta().dirty === true,
+      '#4b 自动备份 500 失败：warning 提示并保留 dirty');
+    errServer.failNext(req => /^\/records\/bigdata$/.test(req.path) && req.method === 'GET', 401,
+      {error: 'unauthorized', message: '登录过期'});
+    errEnv.runIntervals();
+    for (let i = 0; i < 12; i++) await tick();
+    ok(errEnv.els['#cloudToast'].textContent === '自动备份失败：登录已过期，请重新登录'
+      && errEnv.els['#cloudToast'].className.includes('warn') && errMgr.readMeta().dirty === true,
+      '#4b 自动备份 401：提示「登录已过期，请重新登录」并保留 dirty');
+
+    // 未登录「立即备份」：返回 false 并提示先登录。
+    const unlogged = createSpaEnv({server: createServer(), search: '?subject=bigdata'});
+    await settle(unlogged);
+    const recCountBefore = unlogged.server.requests.filter(r => /^\/records\//.test(r.path)).length;
+    ok(unlogged.api.syncNowAction() === false
+      && unlogged.els['#cloudToast'].textContent === '请先在「云同步（可选）」登录账号，再使用云端立即备份'
+      && unlogged.els['#cloudToast'].className.includes('warn')
+      && unlogged.server.requests.filter(r => /^\/records\//.test(r.path)).length === recCountBefore,
+      '#4b 未登录点「立即备份」：返回 false 并提示先登录，不发云端请求');
+
+    // 已登录「立即备份」：走云面板同一套同步流程并弹结果提示。
+    const nowServer = createServer({
+      meUser,
+      records: {bigdata: {version: 2, state: {mode: 'mem'}, size_bytes: 12}},
+    });
+    const nowEnv = createSpaEnv({
+      server: nowServer,
+      store: {'xxtquiz::bigdata': baseLocal, 'xxtquiz::bigdata::cloud': baseCloud},
+      search: '?subject=bigdata',
+    });
+    await settle(nowEnv);
+    const nowGetsBefore = nowServer.requests.filter(r => r.path === '/records/bigdata' && r.method === 'GET').length;
+    ok(nowEnv.api.syncNowAction() === true, '#4b 已登录点「立即备份」入口返回 true');
+    for (let i = 0; i < 15; i++) await tick();
+    await settle(nowEnv);
+    const nowGetsAfter = nowServer.requests.filter(r => r.path === '/records/bigdata' && r.method === 'GET').length;
+    ok(nowGetsAfter === nowGetsBefore + 1 && nowEnv.els['#cloudToast'].textContent === '已是最新（云端 v2）'
+      && nowEnv.els['#cloudToast'].className.includes('ok'),
+      '#4b 已登录「立即备份」走云面板同步并提示「已是最新（云端 v2）」');
   }
 
   if (fails) {

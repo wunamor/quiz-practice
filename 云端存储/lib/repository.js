@@ -463,6 +463,26 @@ export function createMySqlRepository(db) {
       return {rows: rows.map(mapQuestion), total};
     },
 
+    // 按题型汇总当前筛选条件下的题量（忽略 types）：供前端题型胶囊计数随关键词/集合/标签筛选变化。
+    // 参数：subjectKey 科目 key；opts 与 listQuestions 相同的筛选选项（其中 types 会被忽略）。
+    // 返回：{single, multi, judge, short} 各题型题量；无副作用。
+    async countQuestionsByType(subjectKey, opts) {
+      const out = {single: 0, multi: 0, judge: 0, short: 0};
+      if (Array.isArray(opts.ids) && opts.ids.length === 0) return out;
+      const scopeOpts = Object.assign({}, opts);
+      delete scopeOpts.types; // 题型计数不受已选题型影响，其余筛选口径与列表查询一致
+      const filter = buildQuestionFilter(subjectKey, scopeOpts);
+      const whereSql = 'WHERE ' + filter.where.join(' AND ');
+      const [rows] = await db.execute(
+        `SELECT type_group, COUNT(*) AS n FROM questions ${whereSql} GROUP BY type_group`,
+        filter.params
+      );
+      rows.forEach(row => {
+        if (Object.prototype.hasOwnProperty.call(out, row.type_group)) out[row.type_group] = num(row.n);
+      });
+      return out;
+    },
+
     // 分页查询某科目题号索引：WHERE 与 ORDER 逻辑与 listQuestions 完全共用（buildQuestionFilter /
     // buildQuestionOrderSql），只 SELECT 索引列（question_id/type_group/chapter_key/points_json/hot_count），
     // 不取题干/选项/答案/解析，保证 payload 小；供 GET /subjects/:key/question-index 使用。

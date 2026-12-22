@@ -173,9 +173,51 @@
       throw new Error('未知的冲突处理方式');
     }
 
+    let autoTimer = null; // 自动同步定时器（无 setInterval 环境保持 null）
+    let autoBusy = false; // 防止上一轮自动同步未完成时重叠发起下一轮
+
+    // 本地是否有「已登录且待上传」的改动：自动同步只在 dirty 时才会真正发请求。
+    function autoSyncPending() {
+      const meta = readMeta();
+      return !!(meta && meta.user && meta.dirty);
+    }
+
+    // 自动同步单次执行：未登录/不脏时不请求云端；遇到云端更新自动按题合并；
+    // 失败时抛出由调用方（定时器 onResult 或测试）处理；返回同步结果或 null。
+    async function autoSyncTick() {
+      if (autoBusy || !autoSyncPending()) return null;
+      autoBusy = true;
+      try {
+        let res = await sync();
+        if (res && res.status === 'conflict') res = await resolveConflict('merge', res);
+        return res;
+      } finally { autoBusy = false; }
+    }
+
+    // 启动定时自动同步：先停掉旧定时器；onResult(err, res) 在每轮结束时回调。
+    // intervalMs 最小 1000ms，缺省 5 分钟；返回定时器 id（无 setInterval 时返回 null）。
+    function scheduleAutoSync(opts) {
+      stopAutoSync();
+      if (typeof setInterval !== 'function') return null;
+      const everyMs = Math.max(1000, Number(opts && opts.intervalMs) || 5 * 60000);
+      const onResult = opts && typeof opts.onResult === 'function' ? opts.onResult : null;
+      autoTimer = setInterval(() => {
+        autoSyncTick().then(res => { if (res && onResult) onResult(null, res); })
+          .catch(err => { if (onResult) onResult(err, null); });
+      }, everyMs);
+      return autoTimer;
+    }
+
+    // 停止自动同步定时器（切科/退出/关闭自动备份时调用）。
+    function stopAutoSync() {
+      if (autoTimer != null && typeof clearInterval === 'function') clearInterval(autoTimer);
+      autoTimer = null;
+    }
+
     return {
       metaKey, readMeta, ensureMeta, markDirty, clearMeta,
       sync, upload, download, resolveConflict,
+      autoSyncTick, scheduleAutoSync, stopAutoSync,
     };
   }
 

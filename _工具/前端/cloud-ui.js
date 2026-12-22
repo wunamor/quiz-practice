@@ -148,12 +148,15 @@
 
   // 切回未登录界面（会话过期或退出登录后调用）。
   function showLoggedOut() {
+    const hadUser = !!me;
     me = null;
     clearAccountInputs();
     if ($('cloudAuthBox')) $('cloudAuthBox').hidden = false;
     if ($('cloudUserBox')) $('cloudUserBox').hidden = true;
     if ($('cloudAdminFold')) $('cloudAdminFold').hidden = true;
     renderAuthMode();
+    // 只有从已登录变为未登录才通知宿主停掉自动备份（首次恢复会话失败不打扰）。
+    if (hadUser && deps && typeof deps.onAuthChange === 'function') deps.onAuthChange(false);
   }
 
   // 进入已登录界面：记录同步元数据、刷新配额与管理员面板。
@@ -170,6 +173,8 @@
     renderQuota();
     renderSyncStatus();
     if (me.role === 'admin') loadAdmin();
+    // 通知宿主页面登录态已建立（SPA 用它启动自动备份定时器）。
+    if (deps && typeof deps.onAuthChange === 'function') deps.onAuthChange(true);
   }
 
   // 会话过期：清空界面登录态并提示重新登录。
@@ -274,6 +279,7 @@
       feedback(syncResultText(res), 'ok', source);
       renderSyncStatus();
       await refreshMe();
+      if (deps && typeof deps.onSyncDone === 'function') deps.onSyncDone(res);
     } catch (err) { handleActionError(err, source); } finally { busy = false; }
   }
 
@@ -346,6 +352,7 @@
       setMsg(syncResultText(res), 'ok');
       renderSyncStatus();
       await refreshMe();
+      if (deps && typeof deps.onSyncDone === 'function') deps.onSyncDone(res);
     } catch (err) {
       // 上传 / 合并期间云端又被更新：保留弹窗，换成最新的云端记录让用户重新选择
       if (err && err.code === 'conflict' && err.record) {
@@ -613,5 +620,8 @@
     return {username: me.username || '', role: me.role || 'user'};
   }
 
-  global.QuizCloudUI = { init, refresh, conflictAction, handleRecordAction, accountInfo };
+  // 暴露给宿主「立即备份」按钮：按 source 走同一套同步流程（冲突仍弹三选一）。
+  function syncNow(source) { return runSync(source || 'record'); }
+
+  global.QuizCloudUI = { init, refresh, conflictAction, handleRecordAction, accountInfo, syncNow };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -101,6 +101,13 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
 .record-msg{min-height:18px;margin:8px 0 0;font-size:12px;color:var(--mut)}
 .record-msg.warn{color:var(--warn)}
 .record-msg.ok{color:var(--ok)}
+.record-snaps-head{margin-top:12px;padding-top:8px;border-top:1px dashed var(--bd)}
+.record-snaps{margin-top:8px;display:flex;flex-direction:column;gap:6px}
+.record-snaps .snap-item{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--mut);border:1px dashed var(--bd);border-radius:8px;padding:6px 8px}
+.record-snaps .snap-item button{min-height:30px;font-size:12px}
+.link-btn{background:none;border:1px solid var(--bd);color:var(--mut);border-radius:7px;padding:4px 8px;font-size:12px;cursor:pointer}
+.link-btn:hover{color:var(--txt);border-color:var(--ac)}
+.practice-reset{margin-top:8px}
 .filter-fold>summary{display:none}
 .filter-fold{grid-column:1/-1;border:0;margin:0;padding:0}
 .settings-panel{display:contents}
@@ -397,6 +404,7 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
         <div class="cloud-body">
           <label class="chk"><input type="checkbox" id="cfgDropWrong"><span>答对后自动移出错题集</span></label>
           <p class="cloud-tip">关闭后，答对仍计入「已掌握」，但题目会保留在错题集里，可用 <kbd>S</kbd> 或「✔ 已掌握，移出错题集」手动移出。剩余题口径：没答对过、且不在错题集的题。</p>
+          <div class="practice-reset"><button type="button" id="resetProgressBtn" class="link-btn" data-reset="open">重新刷题…</button></div>
         </div>
       </details>
       <div id="wrongBar" class="row" data-ui="wrongTools" hidden style="margin-top:6px">
@@ -406,7 +414,7 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
       </div>
       <div id="stat" class="stat" data-ui="stat" style="margin-top:4px"></div>
       <div class="hint" id="hint" data-ui="shortcutHint">
-        ⌨ <kbd>A</kbd>~<kbd>F</kbd> / <kbd>1</kbd>~<kbd>6</kbd> 选项（单选/判断选完自动判题，多选按 <kbd>Enter</kbd> 判定）·
+        ⌨ <kbd>A</kbd>~<kbd>F</kbd> / <kbd>1</kbd>~<kbd>6</kbd> 选项（单选/判断选完自动判题，多选按 <kbd>Enter</kbd> / <kbd>Space</kbd> 判定）·
         <kbd>←</kbd><kbd>→</kbd> 翻题 · <kbd>S</kbd> 显示答案 · <kbd>C</kbd> 会 · <kbd>X</kbd> 不会 ·
         <button type="button" id="shortcutBtn" class="hint-btn" data-h="open">快捷键大全（?）</button>
       </div>
@@ -447,8 +455,7 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
     <h3 class="help-sec">刷题模式</h3>
     <dl class="kbd-grid">
       <dt><kbd>A</kbd>~<kbd>F</kbd> / <kbd>1</kbd>~<kbd>6</kbd></dt><dd>选择当前显示的选项（单选、判断选完自动判题；多选可反复勾选）</dd>
-      <dt><kbd>Enter</kbd></dt><dd>提交已选答案（多选用它判定）；已判题时进入下一题</dd>
-      <dt><kbd>Space</kbd></dt><dd>未选答案时显示答案；已判题时进入下一题</dd>
+      <dt><kbd>Space</kbd> / <kbd>Enter</kbd></dt><dd>提交已选答案（多选用它判定）；已判题时进入下一题；未选答案时显示答案</dd>
       <dt><kbd>S</kbd></dt><dd>显示答案</dd>
       <dt><kbd>C</kbd></dt><dd>自评判对（会）</dd>
       <dt><kbd>X</kbd></dt><dd>自评判错（不会）</dd>
@@ -462,7 +469,7 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
     <dl class="kbd-grid">
       <dt><kbd>A</kbd>~<kbd>F</kbd> / <kbd>1</kbd>~<kbd>6</kbd></dt><dd>选择选项；单选、判断选完自动跳下一题，多选可反复勾选</dd>
       <dt><kbd>←</kbd> / <kbd>K</kbd>　<kbd>→</kbd> / <kbd>J</kbd></dt><dd>上一题 / 下一题</dd>
-      <dt><kbd>Enter</kbd></dt><dd>交卷并批改</dd>
+      <dt><kbd>Space</kbd> / <kbd>Enter</kbd></dt><dd>交卷并批改</dd>
     </dl>
     <ul class="help-list">
       <li>切换模式确认框打开时只响应 <kbd>Esc</kbd> 取消，其他快捷键暂停。</li>
@@ -488,6 +495,20 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
       <button type="button" id="recordCopy" data-r="copy">复制</button>
       <button type="button" id="recordDownload" data-r="download">下载 .json</button>
       <button type="button" id="recordImport" class="primary" data-r="import">导入恢复</button>
+    </div>
+    <div class="record-snaps-head"><span class="stat">本机自动快照（最近 10 份，按内容去重）</span></div>
+    <div id="recordSnaps" class="record-snaps" role="list"></div>
+  </div>
+</div>
+<div id="resetModal" class="modal-mask" role="dialog" aria-modal="true" aria-labelledby="resetTitle" hidden>
+  <div class="modal">
+    <h2 id="resetTitle">重新刷题</h2>
+    <p id="resetText">会清空当前科目的本轮进度（已做标记、已显示解析、当前选择与题号），保留答题统计、已掌握和错题本；默认先自动下载一份 .json 备份。</p>
+    <label class="chk"><input type="checkbox" id="resetHard"><span>彻底重置：同时清空答题统计、已掌握和错题本（需再次确认）</span></label>
+    <label class="chk"><input type="checkbox" id="resetBackup" checked><span>重置前先下载当前记录备份（.json）</span></label>
+    <div class="modal-bar">
+      <button type="button" id="resetCancel" data-reset="cancel">取消</button>
+      <button type="button" id="resetConfirm" class="primary" data-reset="confirm">确定重新刷题</button>
     </div>
   </div>
 </div>
@@ -765,6 +786,10 @@ migrateLegacyLocalState();
 
 // 本地浏览器缓存始终写入；是否再写本地文件由 loadRemoteState() 决定。
 const localAdapter = window.QuizLocal.createLocalAdapter(LS, localStorage);
+// 本地滚动快照仓库（纯本机，离线可用；单科离线页不挂自动云同步定时器）。
+const snaps = (window.QuizCore && typeof window.QuizCore.createSnapshotStore === 'function')
+  ? window.QuizCore.createSnapshotStore(localStorage, LS) : null;
+let restoreLastIdPending = true; // 首次加载/导入备份/云端覆盖后按 lastId 恢复题目位置
 let st = normalizeState(localAdapter.load() || (PREVIEW ? DEMO : null));
 let kw = st.kw || '';
 let orderCache = {key: '', list: []};
@@ -791,6 +816,14 @@ function loadLocal(){
 function saveLocalOnly(){
   localAdapter.save(st);
 }
+// 把当前状态写入本地滚动快照（内容相同自动跳过；配额不足降级 3 份并提示）。
+function snapshotLocal(){
+  if (!snaps) return null;
+  let res = null;
+  try { res = snaps.write(st); } catch (e) { res = null; }
+  if (res && res.degraded && res.added) showCloudToast('浏览器存储空间不足，本地自动快照已降级为保留最近 3 份', 'warn');
+  return res;
+}
 function setSaveHint(text, cls){
   const el = $('#saveState'); if (!el) return;
   el.textContent = text;
@@ -810,6 +843,7 @@ async function loadRemoteState(){
       st = normalizeState(data);
       kw = st.kw || '';
       heldId = 0;
+      restoreLastIdPending = true; // 从本地文件载入后按 lastId 恢复位置
       saveLocalOnly();
       syncControls();
       buildTypes();
@@ -837,6 +871,7 @@ function postState(){
 }
 function save(){
   saveLocalOnly();
+  snapshotLocal();
   // 已登录云同步时标记本地有未上传改动；未登录时 markDirty 自动忽略。
   if (cloudMgr) cloudMgr.markDirty();
   if (canFetch && remoteOK) {
@@ -852,6 +887,7 @@ function applyCloudState(nextState){
   st = normalizeState(nextState);
   kw = st.kw || '';
   heldId = 0;
+  restoreLastIdPending = true; // 云端覆盖本地后按新状态的 lastId/idx 恢复位置
   orderCache = {key: '', list: []};
   window.__v = null;
   syncControls();
@@ -953,10 +989,36 @@ function pool(){
   return orderCache.list;
 }
 
+// 单科页本地题型计数：按当前集合与关键词（忽略题型多选本身）统计，口径与 basePool 一致。
+function currentTypeCounts(){
+  const out = {single: 0, multi: 0, judge: 0, short: 0};
+  const needle = kw ? String(kw).toLowerCase() : '';
+  BANK.forEach(q => {
+    if (st.collection !== 'all') {
+      const dynamic = isDynamicCollection(st.collection);
+      if (!(inCollection(q, st.collection) || (dynamic && q.id === heldId))) return;
+    }
+    if (needle && !(q.stem || '').toLowerCase().includes(needle)) return;
+    const g = typeGroup(q);
+    if (Object.prototype.hasOwnProperty.call(out, g)) out[g] += 1;
+  });
+  return out;
+}
+// 局部刷新题型胶囊旁的数量（不重建复选框，保住焦点与勾选态）。
+function refreshTypeCounts(){
+  const el = $('#types');
+  if (!el || typeof el.querySelectorAll !== 'function') return;
+  const counts = currentTypeCounts();
+  Array.from(el.querySelectorAll('em[data-type-count]') || []).forEach(em => {
+    const key = em.getAttribute ? em.getAttribute('data-type-count') : '';
+    if (key && Object.prototype.hasOwnProperty.call(counts, key)) em.textContent = String(counts[key] || 0);
+  });
+}
+
 function buildTypes(){
-  const counts = window.QuizBank.counts();
+  const counts = currentTypeCounts();
   $('#types').innerHTML = '<span class="ctl-label">题型（多选，不选=全部）</span>' + TYPE_DEFS.map(([v, t]) =>
-    `<label class="chk"><input type="checkbox" class="type-cb" value="${v}" ${st.types.includes(v) ? 'checked' : ''}><span>${t} <em>${counts[v] || 0}</em></span></label>`
+    `<label class="chk"><input type="checkbox" class="type-cb" value="${v}" ${st.types.includes(v) ? 'checked' : ''}><span>${t} <em data-type-count="${v}">${counts[v] || 0}</em></span></label>`
   ).join('');
   $('#types').querySelectorAll('input[type=checkbox]').forEach(cb => {
     cb.onchange = () => {
@@ -988,6 +1050,7 @@ function resetView(clearPicks){
   heldId = 0;
   st.idx = 0;
   st.exam = null;
+  restoreLastIdPending = false; // 用户主动改筛选/顺序/集合：不按旧 lastId 跳题
   if (clearPicks) st.picks = {};
   orderCache = {key: '', list: []};
 }
@@ -1022,6 +1085,7 @@ function applyModeSwitch(nextMode){
   st.revealed = {};
   st.done = {};
   st.exam = null;
+  restoreLastIdPending = false; // 切换模式清空本轮进度，不按旧 lastId 定位
   orderCache = {key: '', list: []};
   st.mode = nextMode;
   if ($('#mode')) $('#mode').value = nextMode;
@@ -1117,7 +1181,7 @@ function parseRecordText(text){
     return {error: `这份备份属于「${obj.subject}」，当前页面是「${SUBJECT}」`};
   }
   const raw = (obj.state && typeof obj.state === 'object' && !Array.isArray(obj.state)) ? obj.state : obj;
-  const known = ['attempts', 'wrong', 'right', 'done', 'revealed', 'picks', 'types', 'collection', 'mode', 'idx', 'order', 'wrongSort', 'kw', 'exam', 'ui', 'opts'];
+  const known = ['attempts', 'wrong', 'right', 'done', 'revealed', 'picks', 'types', 'collection', 'mode', 'idx', 'order', 'wrongSort', 'kw', 'exam', 'ui', 'opts', 'sync', 'lastId'];
   if (!known.some(k => k in raw)) return {error: '文本里没有刷题学习记录字段'};
   return {state: normalizeState(raw)};
 }
@@ -1127,12 +1191,74 @@ function applyImportedState(nextState){
   st = normalizeState(nextState);
   kw = st.kw || '';
   heldId = 0;
+  restoreLastIdPending = true; // 导入后按导入状态的 lastId/idx 恢复位置
   orderCache = {key: '', list: []};
   window.__v = null;
   syncControls();
   buildTypes();
   save();
   render();
+}
+
+// 重新刷题：温和模式只清本轮进度，保留答题统计/已掌握/错题本；彻底模式连统计一起清空。
+function resetProgress(hard){
+  sessionKept.clear();
+  st.done = {};
+  st.revealed = {};
+  st.picks = {};
+  st.idx = 0;
+  st.lastId = 0;
+  st.exam = null;
+  heldId = 0;
+  restoreLastIdPending = false;
+  window.__v = null;
+  if (hard) {
+    st.attempts = {};
+    st.right = {};
+    st.wrong = {};
+  }
+  resetView();
+  save();
+  render();
+  return true;
+}
+// 打开「重新刷题」确认弹窗：其它弹窗打开时不叠加；默认温和模式 + 先下载备份。
+function openResetModal(){
+  const ids = ['#modeModal', '#helpModal', '#recordModal', '#cloudConflictModal', '#uiModal'];
+  for (let i = 0; i < ids.length; i++) {
+    const el = $(ids[i]);
+    if (el && !el.hidden) return false;
+  }
+  const modal = $('#resetModal');
+  if (!modal) return false;
+  if ($('#resetHard')) $('#resetHard').checked = false;
+  if ($('#resetBackup')) $('#resetBackup').checked = true;
+  modal.hidden = false;
+  if ($('#resetCancel')) $('#resetCancel').focus();
+  return true;
+}
+function closeResetModal(){
+  if ($('#resetModal')) $('#resetModal').hidden = true;
+}
+// 处理「重新刷题」弹窗按钮：彻底模式再确认一次；勾选备份时先下载当前记录 .json。
+function resetAction(action){
+  if (action === 'open') return openResetModal();
+  if (action === 'cancel' || action === 'close') { closeResetModal(); return false; }
+  if (action !== 'confirm') return false;
+  const hard = !!($('#resetHard') && $('#resetHard').checked);
+  const backup = !($('#resetBackup') && !$('#resetBackup').checked);
+  if (hard && !confirm('彻底重置会清空全部答题统计、已掌握和错题本，确定继续？')) return false;
+  if (backup) {
+    try { downloadRecordText(buildRecordText()); } catch (e) {}
+  }
+  closeResetModal();
+  const done = resetProgress(hard);
+  if (done) {
+    showCloudToast(hard
+      ? '已彻底重置本机刷题记录（答题统计、已掌握和错题本已清空）'
+      : '已重新开始刷题（答题统计、已掌握和错题本已保留）', 'ok');
+  }
+  return done;
 }
 
 // 更新备份弹窗里的提示文字与状态颜色。
@@ -1143,6 +1269,38 @@ function setRecordMsg(text, cls){
   el.className = 'record-msg' + (cls ? ' ' + cls : '');
 }
 
+// 渲染记录备份弹窗内的本地滚动快照列表：最新在前，每项带一键恢复。
+function renderRecordSnaps(){
+  const box = $('#recordSnaps');
+  if (!box) return;
+  const items = snaps && typeof snaps.list === 'function' ? snaps.list() : [];
+  if (!items.length) {
+    box.innerHTML = '<div class="stat">暂无本地快照（每次保存学习记录时自动生成，最多保留 10 份，内容相同自动去重）</div>';
+    return;
+  }
+  box.innerHTML = items.map(it => {
+    const when = it.at ? new Date(it.at).toLocaleString() : '未知时间';
+    const sm = (it.summary && typeof it.summary === 'object') ? it.summary : {};
+    return `<div class="snap-item" role="listitem"><span>${esc(when)} · 已做 ${Number(sm.done) || 0} / 正确 ${Number(sm.right) || 0} / 错题 ${Number(sm.wrong) || 0} · ${Number(it.bytes) || 0} B</span>`
+      + `<button type="button" class="link-btn" data-snap="${Number(it.slot) || 0}">恢复此快照</button></div>`;
+  }).join('');
+}
+// 用本地滚动快照覆盖当前学习记录：校验归属后二次确认恢复。
+function restoreSnapshot(slot){
+  if (!snaps) return false;
+  const text = snaps.readText(slot);
+  if (!text) { setRecordMsg('这份快照已不存在或读取失败。', 'warn'); return false; }
+  let raw = null;
+  try { raw = JSON.parse(text); } catch (e) { raw = null; }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { setRecordMsg('快照内容已损坏，无法恢复。', 'warn'); return false; }
+  const parsed = parseRecordText(JSON.stringify({app: RECORD_APP, version: 1, subject: SUBJECT, state: raw}));
+  if (parsed.error) { setRecordMsg(parsed.error, 'warn'); return false; }
+  if (!confirm('用这份本地快照覆盖当前学习记录吗？当前进度会被替换。')) return false;
+  applyImportedState(parsed.state);
+  setRecordMsg('已从本地快照恢复并保存到本机浏览器。', 'ok');
+  renderRecordSnaps();
+  return true;
+}
 // 打开记录备份弹窗并预填当前记录，方便直接复制或下载。
 function openRecordModal(){
   const mm = $('#modeModal'), hm = $('#helpModal');
@@ -1154,6 +1312,7 @@ function openRecordModal(){
   const ta = $('#recordText');
   if (ta) ta.value = buildRecordText();
   setRecordMsg('已生成当前记录备份；换手机或清缓存前请先复制/下载保存。');
+  renderRecordSnaps();
   rm.hidden = false;
   if ($('#recordClose')) $('#recordClose').focus();
 }
@@ -1225,11 +1384,39 @@ function contextHtml(mode, count, extra){
     + `<span class="ctx-sub"><span class="ctx-pos">${esc(pos)}</span><span class="ctx-filter" data-ui="contextFilter"> · ${esc(sub)}</span></span>`;
 }
 
+// 按 lastId 恢复上次题目位置（单科页本地顺序固定）：当前池里找到就定位；
+// 「剩余题」里已离开（答对/进错题集）则按全库顺序定位到其后一题并轻提示。
+function restoreIdxByLastId(){
+  restoreLastIdPending = false;
+  const lastId = st.lastId;
+  if (!lastId) return false;
+  const a = pool();
+  let at = a.findIndex(q => q.id === lastId);
+  if (at < 0 && st.collection === 'remain') {
+    const lastPos = BANK.findIndex(q => q.id === lastId);
+    if (lastPos >= 0) {
+      for (let i = 0; i < a.length; i++) {
+        const pos = BANK.findIndex(q => q.id === a[i].id);
+        if (pos > lastPos) { at = i; break; }
+      }
+      if (at >= 0) {
+        st.idx = at;
+        showCloudToast('上次题目已离开「剩余题」，已定位到其后一题', 'ok');
+        return true;
+      }
+    }
+  }
+  if (at >= 0) { st.idx = at; return true; }
+  return false;
+}
+
 function render(){
   const m = $('#mode').value;
   const isWrong = isWrongCollection(st.collection);
   if ($('#sortWrap')) $('#sortWrap').hidden = !isWrong;
   if ($('#wrongBar')) $('#wrongBar').hidden = !isWrong;
+  refreshTypeCounts(); // 集合/关键词变化后题型数量随之更新
+  if (restoreLastIdPending) restoreIdxByLastId();
   if (m === 'exam') return renderExam();
   const a = pool();
   if (!a.length) {
@@ -1250,6 +1437,8 @@ function render(){
   if (st.idx >= a.length) st.idx = a.length - 1;
   if (st.idx < 0) st.idx = 0;
   const cur = a[st.idx];
+  // 记住当前展示的题目 id：刷新后按 lastId 恢复位置（不触发快照，避免每次重绘制造脏记录）。
+  if (cur && st.lastId !== cur.id) { st.lastId = cur.id; saveLocalOnly(); }
   $('#context').innerHTML = contextHtml(m, a.length, `${st.idx + 1} / ${a.length} 题`);
   $('#stat').textContent = `${COLL_NAME[st.collection]} · ${MODE_NAME[m]} · 第 ${st.idx + 1} / ${a.length} 题 · 错题 ${Object.keys(st.wrong).length}`;
   $('#prog').style.width = (100 * (st.idx + 1) / a.length) + '%';
@@ -1455,12 +1644,20 @@ function currentIsHeld(){
   return !!(a[st.idx] && a[st.idx].id === heldId);
 }
 function next(){
-  const wasHeld = currentIsHeld();
+  // 持有题（刚答对、临时留在动态集合里展示反馈）在下一次翻页时先解除持有再重算池。
+  const heldQ = currentIsHeld() ? pool()[st.idx] : null;
   window.__v = null;
-  if (wasHeld) {
+  if (heldQ) {
     const oldIdx = st.idx;
     heldId = 0;
     const a = pool();
+    // 持有题仍在池中（如关闭「答对移出错题集」）：按正常顺序前进；到页尾就停在最后一题。
+    if (a.some(x => x.id === heldQ.id)) {
+      st.idx = oldIdx + 1 < a.length ? oldIdx + 1 : Math.max(0, a.length - 1);
+      save(); render();
+      return;
+    }
+    // 持有题已离开集合（如错题集答对移出）：原位置现在就是下一道剩余题，夹到池尾；不再无条件弹「已刷完」。
     st.idx = a.length ? Math.min(oldIdx, a.length - 1) : 0;
     save(); render();
     return;
@@ -1584,7 +1781,7 @@ function renderExam(){
   let h = `<div class="card"><span class="tag">${q.type === 'single' ? '单选 1分' : q.type === 'multi' ? '多选 2分' : '判断 1分'}</span>${st.exam.no + 1}.</div>`;
   h += card0(q);
   $('#box').innerHTML = h + `<div class="bar"><button type="button" data-e="prev">← 上一题</button><button type="button" data-e="next">下一题 →</button><button type="button" data-e="submit">交卷并批改</button></div>`;
-  $('#box').insertAdjacentHTML('beforeend', `<div class="hint" data-ui="shortcutHint">⌨ <kbd>A</kbd>~<kbd>D</kbd>/<kbd>1</kbd>~<kbd>6</kbd> 选项（单选、判断选完自动跳下一题）· <kbd>←</kbd><kbd>→</kbd> 翻题 · <kbd>Enter</kbd> 交卷</div>`);
+  $('#box').insertAdjacentHTML('beforeend', `<div class="hint" data-ui="shortcutHint">⌨ <kbd>A</kbd>~<kbd>D</kbd>/<kbd>1</kbd>~<kbd>6</kbd> 选项（单选、判断选完自动跳下一题）· <kbd>←</kbd><kbd>→</kbd> 翻题 · <kbd>Space</kbd> / <kbd>Enter</kbd> 交卷</div>`);
 }
 function card0(q){
   const p = st.exam.picks[q.id] || [];
@@ -1756,9 +1953,21 @@ document.addEventListener('click', e => {
   // 学习记录备份弹窗打开时只处理框内按钮/遮罩，避免误触背后的选项。
   const recordModal = $('#recordModal');
   if (recordModal && !recordModal.hidden) {
-    const rb = e.target.closest('[data-r]');
-    if (rb) { e.preventDefault(); recordAction(rb.dataset.r); }
-    else if (e.target === recordModal) closeRecordModal();
+    const sb = e.target.closest('[data-snap]');
+    if (sb) { e.preventDefault(); restoreSnapshot(+sb.dataset.snap); }
+    else {
+      const rb = e.target.closest('[data-r]');
+      if (rb) { e.preventDefault(); recordAction(rb.dataset.r); }
+      else if (e.target === recordModal) closeRecordModal();
+    }
+    return;
+  }
+  // 「重新刷题」确认弹窗打开时只处理框内按钮/遮罩，避免误触背后的选项。
+  const resetModal = $('#resetModal');
+  if (resetModal && !resetModal.hidden) {
+    const rb = e.target.closest('[data-reset]');
+    if (rb) { e.preventDefault(); resetAction(rb.dataset.reset); }
+    else if (e.target === resetModal) resetAction('cancel');
     return;
   }
   // 界面显示弹层打开时只处理层内按钮/遮罩，避免误触背后的答题操作。
@@ -1790,6 +1999,9 @@ document.addEventListener('click', e => {
     if (!e.target.closest('#settingsPanel')) return;
     const recInPanel = e.target.closest('[data-rec]');
     if (recInPanel && recInPanel.dataset.rec === 'open') { e.preventDefault(); closePanel(); openRecordAction(); return; }
+    // 设置抽屉里的「重新刷题」：先收起抽屉，再打开确认弹窗。
+    const resetInPanel = e.target.closest('[data-reset]');
+    if (resetInPanel) { e.preventDefault(); closePanel(); resetAction(resetInPanel.dataset.reset); return; }
     const helpInPanel = e.target.closest('[data-h]');
     if (helpInPanel && helpInPanel.dataset.h === 'open') { e.preventDefault(); closePanel(); openHelp(); return; }
     const wbInPanel = e.target.closest('[data-w]');
@@ -1800,6 +2012,8 @@ document.addEventListener('click', e => {
   if (uiBtn) { e.preventDefault(); closePcSettings(); uiAction(uiBtn.dataset.u); return; }
   const recBtn = e.target.closest('[data-rec]');
   if (recBtn && recBtn.dataset.rec === 'open') { e.preventDefault(); openRecordAction(); return; }
+  const resetBtn = e.target.closest('[data-reset]');
+  if (resetBtn) { e.preventDefault(); resetAction(resetBtn.dataset.reset); return; }
   const helpBtn = e.target.closest('[data-h]');
   if (helpBtn && helpBtn.dataset.h === 'open') { e.preventDefault(); openHelp(); return; }
   const wb = e.target.closest('[data-w]');
@@ -1855,6 +2069,12 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Escape' || e.key === '?') { e.preventDefault(); closeHelp(); }
     return;
   }
+  // 「重新刷题」确认弹窗打开时，Esc 取消；其余快捷键暂停。
+  const resetModalKd = $('#resetModal');
+  if (resetModalKd && !resetModalKd.hidden) {
+    if (e.key === 'Escape') { e.preventDefault(); resetAction('cancel'); }
+    return;
+  }
   // 学习记录备份打开时，Esc 关闭；文本框里的普通输入不受影响，其余快捷键暂停。
   const recordModal = $('#recordModal');
   if (recordModal && !recordModal.hidden) {
@@ -1898,7 +2118,7 @@ document.addEventListener('keydown', e => {
     if (KEYMAP.hasOwnProperty(k) && dispOpts[KEYMAP[k]]) { e.preventDefault(); examPick(q, dispOpts[KEYMAP[k]].key); return; }
     if (k === 'arrowright' || k === 'j') { e.preventDefault(); st.exam.no = Math.min(list.length - 1, st.exam.no + 1); save(); render(); }
     else if (k === 'arrowleft' || k === 'k') { e.preventDefault(); st.exam.no = Math.max(0, st.exam.no - 1); save(); render(); }
-    else if (k === 'enter') { e.preventDefault(); st.exam.submit = true; save(); render(); }
+    else if (k === 'enter' || k === ' ') { e.preventDefault(); st.exam.submit = true; save(); render(); }
     return;
   }
   if (m === 'mem') {
@@ -1980,7 +2200,7 @@ render();
 loadRemoteState();
 initCloud();
 window.__api = {
-  BANK, pool, basePool, render, buildTypes, chooseKey, judge, wrongStat, wrongSortList, normalizeState,
+  BANK, pool, basePool, render, buildTypes, currentTypeCounts, refreshTypeCounts, chooseKey, judge, wrongStat, wrongSortList, normalizeState,
   mergeStates, applyCloudState, initCloud,
   recordAttempt, markMastered, markStar, markByKey, wrongAction, exportBook, examPick, card, card0,
   examRatioOf,
@@ -1988,6 +2208,11 @@ window.__api = {
   hasModeProgress, applyModeSwitch, requestModeSwitch, modeModalAction,
   openHelp, closeHelp, buildRecordText, parseRecordText, applyImportedState,
   openRecordModal, closeRecordModal, recordAction, openRecordAction, showCloudToast,
+  // 本轮新增：重新刷题、本地滚动快照、按 lastId 恢复位置。
+  resetProgress, openResetModal, closeResetModal, resetAction,
+  renderRecordSnaps, restoreSnapshot, snapshotLocal, restoreIdxByLastId,
+  snaps: () => snaps, restoreLastIdPending: () => restoreLastIdPending,
+  setRestoreLastIdPending: (v) => { restoreLastIdPending = !!v; },
   pcSettingsOpen, openPcSettings, closePcSettings, togglePcSettings, pcCloudOpen, openPcCloud, closePcCloud,
   syncPcCloudEntry,
   openPanel, closePanel, panelAction, panelIsOpen, initMobilePanel,

@@ -20,7 +20,14 @@ const section = title => console.log('\n== ' + title + ' ==');
 // 在独立上下文中加载所有前端模块，window 指向沙箱自身，模拟浏览器的全局对象。
 function loadModules() {
   const cookieJar = {value: ''};
-  const sandbox = {console, setTimeout, clearTimeout};
+  // 假 setInterval/clearInterval：供自动同步调度测试使用，并暴露执行/查看记录。
+  const intervals = new Map();
+  let intervalSeq = 1;
+  const sandbox = {
+    console, setTimeout, clearTimeout,
+    setInterval: (fn, ms) => { const id = 'iv' + (intervalSeq++); intervals.set(id, {fn, ms}); return id; },
+    clearInterval: id => { intervals.delete(id); },
+  };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
   for (const name of MODULES) {
@@ -29,6 +36,8 @@ function loadModules() {
     vm.runInContext(code, sandbox, {filename: name});
   }
   sandbox.__cookieJar = cookieJar;
+  sandbox.__intervals = intervals;
+  sandbox.__runIntervals = () => Array.from(intervals.values()).forEach(t => t.fn());
   return sandbox;
 }
 
@@ -163,6 +172,41 @@ const Core = env.QuizCore;
     {wrong: {3: {pick: 'B', at: 9}}});
   ok(legacyWrongMerge.right['3'] === 1 && !legacyWrongMerge.wrong['3'],
     'legacy states without opts keep old behavior (right removes wrong)');
+
+  // R10：自动备份设置 normalizeSync、lastId 与合并口径（sync 按 syncAt 新者胜，lastId 保留本机）。
+  const syncFresh = Core.normalizeState({}).sync;
+  ok(syncFresh.auto === true && syncFresh.everyMin === 5 && syncFresh.snaps === 10 && syncFresh.syncAt === 0,
+    'normalizeState fills default sync {auto:true,everyMin:5,snaps:10,syncAt:0}');
+  const syncValid = Core.normalizeSync({auto: false, everyMin: 30, snaps: 1, syncAt: 123});
+  const syncDirty = Core.normalizeSync({auto: 'no', everyMin: 7, snaps: 11, syncAt: -5});
+  ok(syncValid.auto === false && syncValid.everyMin === 30 && syncValid.snaps === 1 && syncValid.syncAt === 123
+    && syncDirty.auto === true && syncDirty.everyMin === 5 && syncDirty.snaps === 10 && syncDirty.syncAt === 0
+    && Core.normalizeSync({everyMin: 1, snaps: 10}).everyMin === 1
+    && Core.normalizeSync({everyMin: 15, snaps: 5}).everyMin === 15,
+    'normalizeSync accepts 1/5/15/30 minutes and 1-10 snaps, rejects bad payloads');
+  ok(Core.normalizeState({lastId: '42.9'}).lastId === 42
+    && Core.normalizeState({lastId: -3}).lastId === 0
+    && Core.normalizeState({lastId: 'abc'}).lastId === 0
+    && Core.normalizeState({}).lastId === 0,
+    'normalizeState adds lastId (non-negative integer, default 0)');
+  const mergeSyncCloudNewer = Core.mergeStates(
+    {lastId: 7, sync: {auto: true, everyMin: 5, snaps: 10, syncAt: 100}},
+    {lastId: 99, sync: {auto: false, everyMin: 15, snaps: 4, syncAt: 200}});
+  const mergeSyncLocalNewer = Core.mergeStates(
+    {sync: {auto: true, everyMin: 30, snaps: 8, syncAt: 300}},
+    {sync: {auto: false, everyMin: 1, snaps: 2, syncAt: 200}});
+  const mergeSyncTie = Core.mergeStates(
+    {sync: {auto: true, everyMin: 15, snaps: 6, syncAt: 400}},
+    {sync: {auto: false, everyMin: 30, snaps: 3, syncAt: 400}});
+  ok(mergeSyncCloudNewer.sync.auto === false && mergeSyncCloudNewer.sync.everyMin === 15
+    && mergeSyncCloudNewer.sync.snaps === 4 && mergeSyncCloudNewer.sync.syncAt === 200
+    && mergeSyncCloudNewer.lastId === 7,
+    'mergeStates takes newer cloud sync by syncAt while keeping local lastId');
+  ok(mergeSyncLocalNewer.sync.auto === true && mergeSyncLocalNewer.sync.everyMin === 30
+    && mergeSyncLocalNewer.sync.snaps === 8 && mergeSyncLocalNewer.sync.syncAt === 300,
+    'mergeStates keeps local sync when local syncAt is newer');
+  ok(mergeSyncTie.sync.auto === true && mergeSyncTie.sync.everyMin === 15 && mergeSyncTie.sync.snaps === 6,
+    'mergeStates keeps local sync on equal syncAt');
 
   const localState = {
     mode: 'quiz', collection: 'wrong', idx: 5, kw: 'kw', picks: {1: ['A']}, types: ['single'],
@@ -910,6 +954,211 @@ const Core = env.QuizCore;
       && JSON.parse(storage.getItem('xxtquiz::english::cloud')).version === 0
       && els.cloudMsg.textContent.includes('合并'),
       'merge updates A meta only and keeps modal closed');
+  }
+
+  section('10. Snapshot store: dedup / ring rotation / corrupt index / quota degrade');
+  {
+    const st = createStorage();
+    const snaps = Core.createSnapshotStore(st, 'snapkey');
+    ok(snaps.indexKey === 'snapkey::snapIndex' && snaps.list().length === 0 && snaps.readText(0) === null
+      && snaps.readIndex().next === 0, 'fresh snapshot store has empty index and no text');
+    const s0 = {mode: 'quiz', idx: 3, done: {1: 1}, right: {1: 1}, wrong: {2: {pick: 'A', at: 1}}};
+    const w0 = snaps.write(s0);
+    ok(w0.added === true && w0.slot === 0 && w0.degraded === false && w0.skipped === false
+      && snaps.list().length === 1 && snaps.readText(0) === JSON.stringify(s0)
+      && JSON.parse(st.getItem('snapkey::snapIndex')).slots.length === 1,
+      'write stores snapshot text + index and returns slot');
+    const w0dup = snaps.write(s0);
+    ok(w0dup.added === false && w0dup.skipped === true && w0dup.slot === 0 && snaps.list().length === 1,
+      'identical latest snapshot is skipped (dedup)');
+    const w1 = snaps.write({mode: 'quiz', idx: 4, done: {1: 1}, right: {1: 1}, wrong: {}});
+    ok(w1.added === true && w1.slot === 1 && snaps.list().length === 2
+      && snaps.list()[0].slot === 1 && snaps.list()[0].summary.idx === 4
+      && snaps.list()[0].summary.done === 1 && snaps.list()[0].summary.right === 1
+      && snaps.list()[1].slot === 0, 'new snapshot prepends summary metadata');
+    ok(snaps.readText(99) === null && snaps.readText(-1) === null && snaps.readText('x') === null,
+      'readText rejects out-of-range or non-numeric slots');
+
+    const rotStore = createStorage();
+    const rot = Core.createSnapshotStore(rotStore, 'rk');
+    for (let i = 0; i < 12; i++) rot.write({idx: i, done: {}, right: {}, wrong: {}});
+    const rlist = rot.list();
+    ok(rlist.length === Core.SNAP_MAX && Core.SNAP_MAX === 10 && Core.SNAP_MIN === 3
+      && new Set(rlist.map(x => x.slot)).size === 10
+      && rlist[0].summary.idx === 11 && rlist[9].summary.idx === 2
+      && JSON.parse(rot.readText(rlist[0].slot)).idx === 11
+      && rotStore.keys().filter(k => k.startsWith('rk::snap::')).length === 10,
+      'ring rotation keeps newest 10 snapshots and overwrites oldest text');
+
+    const brokenStore = createStorage({'bk::snapIndex': '{broken'});
+    const broken = Core.createSnapshotStore(brokenStore, 'bk');
+    ok(broken.list().length === 0 && broken.readIndex().next === 0, 'corrupt index falls back to empty index');
+    brokenStore.setItem('bk::snapIndex', JSON.stringify({next: 3, slots: [
+      {slot: 0, at: 1, bytes: 2, summary: {idx: 1}}, {slot: 99}, null,
+      {slot: -1}, {slot: '2', at: '5', bytes: '7', summary: 'bad'},
+    ]}));
+    const bIdx = broken.readIndex();
+    ok(bIdx.next === 3 && bIdx.slots.length === 2 && bIdx.slots[0].slot === 0
+      && bIdx.slots[1].slot === 2 && bIdx.slots[1].at === 5 && bIdx.slots[1].bytes === 7
+      && typeof bIdx.slots[1].summary === 'object' && !Array.isArray(bIdx.slots[1].summary),
+      'readIndex filters malformed slots and normalizes numeric fields');
+
+    // 写入新快照时配额不足一次：先裁剪到最近 3 份并删除被丢弃正文，再重试成功。
+    const qStore = createStorage();
+    const qBase = Core.createSnapshotStore(qStore, 'q');
+    for (let i = 0; i < 5; i++) qBase.write({idx: i});
+    let failSnapOnce = true;
+    const qFlaky = {
+      getItem: k => qStore.getItem(k),
+      removeItem: k => qStore.removeItem(k),
+      setItem: (k, v) => {
+        if (failSnapOnce && /^q::snap::\d+$/.test(k)) { failSnapOnce = false; throw new Error('quota'); }
+        qStore.setItem(k, v);
+      },
+    };
+    const qSnaps = Core.createSnapshotStore(qFlaky, 'q');
+    const qw = qSnaps.write({idx: 9});
+    const qList = qSnaps.list();
+    ok(qw.added === true && qw.degraded === true && qw.slot === 5 && qList.length === Core.SNAP_MIN
+      && qList[0].slot === 5 && qList[0].summary.idx === 9
+      && qList.map(x => x.slot).join(',') === '5,4,3'
+      && qStore.keys().filter(k => k.startsWith('q::snap::')).length === 3
+      && qStore.getItem('q::snap::0') === null && qStore.getItem('q::snap::1') === null
+      && qStore.getItem('q::snap::2') === null,
+      'quota failure degrades to newest 3 snapshots and removes dropped text');
+
+    const pStore = createStorage();
+    const pBase = Core.createSnapshotStore(pStore, 'p');
+    for (let i = 0; i < 5; i++) pBase.write({idx: i});
+    const pFlaky = {
+      getItem: k => pStore.getItem(k),
+      removeItem: k => pStore.removeItem(k),
+      setItem: (k, v) => { if (/^p::snap::\d+$/.test(k)) throw new Error('quota'); pStore.setItem(k, v); },
+    };
+    const pSnaps = Core.createSnapshotStore(pFlaky, 'p');
+    const pw = pSnaps.write({idx: 99});
+    ok(pw.added === false && pw.degraded === true && pw.slot === -1 && pw.skipped === false,
+      'persistent quota failure reports not added + degraded without throwing');
+  }
+
+  section('11. Sync manager: automatic backup tick / schedule / stop');
+  {
+    // 干净元数据或未登录：autoSyncTick 不发起任何云端请求。
+    const clean = createSyncEnv({
+      meta: {user: 'u', version: 2, dirty: false, syncedAt: 0, sizeBytes: 12},
+      cloudRecord: {version: 2, state: {idx: 1}, size_bytes: 12},
+    });
+    ok(await clean.manager.autoSyncTick() === null && clean.adapter.calls.length === 0,
+      'autoSyncTick skips clean meta without network');
+    const anon = createSyncEnv({});
+    ok(await anon.manager.autoSyncTick() === null && anon.adapter.calls.length === 0,
+      'autoSyncTick skips logged-out manager without network');
+
+    // dirty 时上传，随后清 dirty；再次 tick 不再请求。
+    const up = createSyncEnv({
+      meta: {user: 'u', version: 2, dirty: true, syncedAt: 0, sizeBytes: 12},
+      cloudRecord: {version: 2, state: {idx: 1}, size_bytes: 12},
+      state: {mode: 'quiz', idx: 5, attempts: {1: {total: 1, wrong: 0, lastWrongAt: 0, lastPick: 'A'}}},
+    });
+    const upRes = await up.manager.autoSyncTick();
+    const upPut = up.adapter.calls.filter(c => c.method === 'putRecord');
+    ok(upRes && upRes.status === 'uploaded' && upRes.version === 3 && upPut.length === 1
+      && upPut[0].payload.base_version === 2 && up.manager.readMeta().dirty === false,
+      'autoSyncTick uploads dirty state on top of same cloud version');
+    const upCalls = up.adapter.calls.length;
+    ok(await up.manager.autoSyncTick() === null && up.adapter.calls.length === upCalls,
+      'autoSyncTick does nothing once dirty cleared');
+
+    // 云端较新 + 本地 dirty：自动按题合并并上传。
+    const cf = createSyncEnv({
+      meta: {user: 'u', version: 2, dirty: true, syncedAt: 0, sizeBytes: 12},
+      cloudRecord: {version: 3, state: {mode: 'quiz', attempts: {2: {total: 2, wrong: 1, lastWrongAt: 5, lastPick: 'B'}}}, size_bytes: 20},
+      state: {mode: 'quiz', attempts: {1: {total: 1, wrong: 0, lastWrongAt: 0, lastPick: 'A'}}},
+    });
+    const cfRes = await cf.manager.autoSyncTick();
+    const cfPut = cf.adapter.calls.find(c => c.method === 'putRecord');
+    ok(cfRes && cfRes.status === 'merged' && cfRes.version === 4 && cfPut
+      && cfPut.payload.base_version === 3 && cfPut.payload.state.attempts['1'].total === 1
+      && cfPut.payload.state.attempts['2'].total === 2 && cf.applied.length === 1
+      && cf.manager.readMeta().version === 4 && cf.manager.readMeta().dirty === false,
+      'autoSyncTick merges conflict by question and uploads as v4');
+
+    // 上一轮自动同步仍在途时再次 tick：直接跳过，不发出第二次请求。
+    let releaseGet = null;
+    let getCount = 0;
+    const slowAdapter = {
+      async getRecord() {
+        getCount += 1;
+        await new Promise(r => { releaseGet = r; });
+        return {record: {version: 2, state: {}, size_bytes: 0}};
+      },
+      async putRecord() { return {record: {version: 3, state: {}, size_bytes: 0}}; },
+    };
+    const slowStorage = createStorage({'k::cloud': JSON.stringify({user: 'u', version: 2, dirty: true, syncedAt: 0, sizeBytes: 0})});
+    const slowMgr = env.QuizHybrid.createSyncManager({
+      adapter: slowAdapter, subject: 's', localKey: 'k', storage: slowStorage,
+      getState: () => ({attempts: {1: {total: 1}}}), applyState: () => {}, now: () => 10,
+    });
+    const firstTick = slowMgr.autoSyncTick();
+    await new Promise(r => setTimeout(r, 0));
+    const secondRes = await slowMgr.autoSyncTick();
+    const countWhileBusy = getCount;
+    releaseGet();
+    const firstRes = await firstTick;
+    ok(countWhileBusy === 1 && secondRes === null && firstRes && firstRes.status === 'uploaded',
+      'autoSyncTick ignores overlapping tick while previous auto sync is in flight');
+
+    // 定时器：干净 tick 不请求也不回调；dirty tick 上传并回调结果；重排清旧定时器；停表。
+    env.__intervals.clear();
+    const results = [];
+    const sch = createSyncEnv({
+      meta: {user: 'u', version: 2, dirty: false, syncedAt: 0, sizeBytes: 12},
+      cloudRecord: {version: 2, state: {idx: 1}, size_bytes: 12},
+      state: {mode: 'quiz', idx: 5, attempts: {1: {total: 1, wrong: 0, lastWrongAt: 0, lastPick: 'A'}}},
+    });
+    const tid = sch.manager.scheduleAutoSync({intervalMs: 60000, onResult: (err, res) => results.push({err, res})});
+    ok(!!tid && env.__intervals.size === 1 && Array.from(env.__intervals.values())[0].ms === 60000,
+      'scheduleAutoSync registers interval with requested delay');
+    env.__runIntervals();
+    await new Promise(r => setTimeout(r, 0));
+    ok(results.length === 0 && sch.adapter.calls.length === 0,
+      'clean interval tick does not call cloud or onResult');
+    sch.manager.markDirty();
+    env.__runIntervals();
+    await new Promise(r => setTimeout(r, 0));
+    await new Promise(r => setTimeout(r, 0));
+    const r0 = results[0];
+    ok(results.length === 1 && r0.err === null && r0.res && r0.res.status === 'uploaded'
+      && r0.res.version === 3 && sch.adapter.calls.some(c => c.method === 'putRecord')
+      && sch.manager.readMeta().dirty === false,
+      'dirty interval tick uploads and reports result through onResult');
+    const tid2 = sch.manager.scheduleAutoSync({intervalMs: 10, onResult: () => {}});
+    ok(!!tid2 && env.__intervals.size === 1 && Array.from(env.__intervals.values())[0].ms === 1000,
+      'scheduleAutoSync reschedules (clears old timer) and clamps interval to 1000ms');
+    sch.manager.stopAutoSync();
+    ok(env.__intervals.size === 0, 'stopAutoSync clears interval timer');
+
+    // 定时同步失败：错误交给 onResult(err, null)，元数据保持 dirty。
+    const failAdapter = {
+      async getRecord() { throw new Error('网络不通'); },
+      async putRecord() { throw new Error('不应上传'); },
+    };
+    const failStorage = createStorage({'k::cloud': JSON.stringify({user: 'u', version: 2, dirty: true, syncedAt: 0, sizeBytes: 0})});
+    const failMgr = env.QuizHybrid.createSyncManager({
+      adapter: failAdapter, subject: 's', localKey: 'k', storage: failStorage,
+      getState: () => ({attempts: {1: {total: 1}}}), applyState: () => {}, now: () => 10,
+    });
+    const failResults = [];
+    failMgr.scheduleAutoSync({intervalMs: 5000, onResult: (err, res) => failResults.push({err, res})});
+    env.__runIntervals();
+    await new Promise(r => setTimeout(r, 0));
+    await new Promise(r => setTimeout(r, 0));
+    const f0 = failResults[0];
+    ok(failResults.length === 1 && f0.err && /网络不通/.test(f0.err.message) && f0.res === null
+      && failMgr.readMeta().dirty === true,
+      'interval tick failure reports error to onResult and keeps meta dirty');
+    failMgr.stopAutoSync();
+    env.__intervals.clear();
   }
 
   console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED');

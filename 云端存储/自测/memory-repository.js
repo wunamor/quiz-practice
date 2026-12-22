@@ -315,6 +315,20 @@ export function createMemoryRepository() {
         return {rows, total: sorted.length};
       },
 
+      // 按题型汇总当前筛选条件下的题量（忽略 types，其余口径同 listQuestions），供前端题型胶囊动态计数。
+      // 参数：subjectKey 科目 key；opts 筛选选项；返回：{single, multi, judge, short}；无副作用。
+      async countQuestionsByType(subjectKey, opts) {
+        const out = {single: 0, multi: 0, judge: 0, short: 0};
+        if (Array.isArray(opts.ids) && opts.ids.length === 0) return out;
+        const scopeOpts = Object.assign({}, opts);
+        delete scopeOpts.types; // 忽略已选题型，只统计其它筛选条件下各题型各有多少题
+        for (const row of state.questions.values()) {
+          if (!matchesQuestion(row, subjectKey, scopeOpts)) continue;
+          if (Object.prototype.hasOwnProperty.call(out, row.type_group)) out[row.type_group] += 1;
+        }
+        return out;
+      },
+
       // 题号索引：筛选/排序/total 与 listQuestions 完全同口径（matchesQuestion / sortQuestions），
       // 只返回索引字段行，模拟 MySQL 版 listQuestionIndex 的最小 SELECT 结果。
       async listQuestionIndex(subjectKey, opts) {

@@ -1,0 +1,204 @@
+// 本地预发布预览回归测试：通过「启动刷题.cmd --port 0」启动真实本地服务（隐藏窗口），
+// 校验新版 SPA、本地题库全量解析、typeCounts、题号索引、考纲标签、模考与隐藏云入口；不连 MySQL/线上。
+// 用法：node _local_preview_test.js
+const { spawn, spawnSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+const TOOL_DIR = path.resolve(__dirname, '..');
+const COURSE_ROOT = path.resolve(TOOL_DIR, '..');
+const SPA_FILE = path.join(COURSE_ROOT, '_部署', 'quiz', 'index.html');
+const DATA_DIR = path.join(COURSE_ROOT, '题目', '习近平经济思想概论', '数据');
+const QUESTIONS = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'questions.json'), 'utf8')).questions;
+const TAG_FILE = JSON.parse(fs.readFileSync(path.join(DATA_DIR, '_考纲标签.json'), 'utf8'));
+
+let checks = 0;
+let fails = 0;
+// 统一断言入口：累加断言总数并打印 ASCII 结果，便于隐藏进程下读取日志。
+function ok(cond, msg) {
+  checks++;
+  console.log((cond ? '  OK ' : '  FAIL ') + msg);
+  if (!cond) fails++;
+}
+const section = title => console.log('\n== ' + title + ' ==');
+
+// 等待启动脚本输出实际本地地址；超时抛出已收集的输出，便于定位启动失败。
+function waitForUrl(child, getOut) {
+  return new Promise((resolve, reject) => {
+    const started = Date.now();
+    const timer = setInterval(() => {
+      const m = /http:\/\/127\.0\.0\.1:(\d+)\/quiz\//.exec(getOut());
+      if (m) {
+        clearInterval(timer);
+        resolve(m[0]);
+      } else if (Date.now() - started > 20000) {
+        clearInterval(timer);
+        reject(new Error('preview URL not printed in time; output=' + getOut()));
+      }
+    }, 150);
+  });
+}
+
+// 发请求并按内容类型解析 JSON 或文本；默认手工处理重定向以核对跳转地址。
+async function httpReq(base, pathname, options) {
+  const opts = Object.assign({redirect: 'manual'}, options || {});
+  const resp = await fetch(base + pathname, opts);
+  const text = await resp.text();
+  let data = text;
+  try { data = JSON.parse(text); } catch (e) {}
+  return {status: resp.status, headers: resp.headers, data};
+}
+
+// 校验首页跳转、新版 SPA 内容来源与同源 API 改写。
+async function checkPage(base) {
+  section('page');
+  let r = await httpReq(base, '/?subject=xi-econ');
+  ok(r.status === 302 && r.headers.get('location') === '/quiz/?subject=xi-econ', 'root keeps query and redirects to /quiz/');
+  r = await httpReq(base, '/quiz?subject=xi-econ');
+  ok(r.status === 302 && r.headers.get('location') === '/quiz/?subject=xi-econ', '/quiz adds trailing slash and keeps query');
+
+  const rawSpa = fs.readFileSync(SPA_FILE, 'utf8');
+  const expected = rawSpa.replace(/const API_BASE = (["'])[^"']*\1;/, 'const API_BASE = "/api/cloud";');
+  r = await httpReq(base, '/quiz/?subject=xi-econ');
+  const html = String(r.data || '');
+  ok(r.status === 200 && r.headers.get('x-quiz-mode') === 'local-preview', '/quiz/ served by local preview');
+  ok(html === expected && html.includes('const API_BASE = "/api/cloud"'),
+    '/quiz/ equals local _部署 SPA with API_BASE rewritten to same-origin');
+  ok(['statsBtn', 'autoSyncTick', 'typeCounts', 'resetProgress', 'createSnapshotStore']
+    .every(mark => html.includes(mark)) && !html.includes('id="practiceFold"'),
+    '/quiz/ is the new SPA, not the legacy single-subject page');
+}
+
+// 校验健康检查与科目列表：云同步保持隐藏，科目与题量来自本地注册表。
+async function checkCatalog(base) {
+  section('catalog');
+  let r = await httpReq(base, '/api/cloud/health');
+  ok(r.status === 200 && r.data && r.data.ok === false && r.data.local === true,
+    'health returns {ok:false, local:true} to hide cloud login/sync');
+  r = await httpReq(base, '/api/cloud/subjects');
+  const subjects = (r.data && r.data.subjects) || [];
+  const xi = subjects.find(s => s.key === 'xi-econ');
+  const big = subjects.find(s => s.key === 'bigdata');
+  ok(r.status === 200 && !!xi && xi.questionCount === 620
+    && xi.counts.single === 320 && xi.counts.multi === 150 && xi.counts.judge === 150,
+    'subjects include xi-econ with 620 questions (320/150/150)');
+  ok(!!big && big.questionCount === 337 && xi && xi.version === 1,
+    'subjects include bigdata and version metadata');
+}
+
+// 翻页拉取 xi-econ 全量题目，与本地 questions.json 的题干/答案/解析逐题核对。
+async function checkQuestions(base) {
+  section('questions');
+  const localById = new Map(QUESTIONS.map(q => [q.id, q]));
+  const seen = new Map();
+  let first = null;
+  let itemsAllHaveFields = true;
+  for (let offset = 0; offset < 620; offset += 200) {
+    const r = await httpReq(base, `/api/cloud/subjects/xi-econ/questions?offset=${offset}&limit=200`);
+    if (!first) first = r;
+    ok(r.status === 200 && Array.isArray(r.data.items) && r.data.items.length === Math.min(200, 620 - offset)
+      && r.data.total === 620 && r.data.typeCounts
+      && r.data.typeCounts.single === 320 && r.data.typeCounts.multi === 150
+      && r.data.typeCounts.judge === 150 && r.data.typeCounts.short === 0,
+      `page offset=${offset} has 620 total and typeCounts 320/150/150/0`);
+    for (const item of r.data.items || []) {
+      seen.set(item.id, item);
+      const q = localById.get(item.id);
+      if (!q || q.stem !== item.stem || q.answer !== item.answer || q.explain !== item.explain
+        || q.explainSource !== item.explainSource || q.type !== item.type
+        || q.chapter !== item.chapter || JSON.stringify(q.points) !== JSON.stringify(item.points)) {
+        itemsAllHaveFields = false;
+      }
+    }
+  }
+  ok(seen.size === 620 && itemsAllHaveFields,
+    'all 620 served questions match local questions.json including rewritten explains');
+  const item1 = seen.get(1);
+  const local1 = localById.get(1);
+  ok(!!item1 && !!local1 && item1.explain === local1.explain && item1.explainSource === 'AI整理',
+    'question #1 carries local AI整理 explain');
+  const firstPage = first && first.data ? first.data : {};
+  ok(Array.isArray(firstPage.items) && firstPage.items[0].id === 1 && firstPage.hasMore === true,
+    'default first page is id 1 and reports hasMore');
+
+  let r = await httpReq(base, '/api/cloud/subjects/xi-econ/questions?types=multi&limit=5');
+  const multi = r.data || {};
+  ok(r.status === 200 && multi.total === 150 && multi.items.length === 5
+    && multi.items.every(q => q.type === 'multi') && multi.typeCounts && multi.typeCounts.single === 320,
+    'types=multi filters pool to 150 while typeCounts still reports full single/multi/judge');
+}
+
+// 校验全量题号索引、考纲标签与模考组卷接口。
+async function checkIndexTagsExam(base) {
+  section('index / tags / exam');
+  let r = await httpReq(base, '/api/cloud/subjects/xi-econ/question-index?offset=0&limit=1000');
+  const idx = r.data || {};
+  ok(r.status === 200 && idx.total === 620 && idx.items.length === 620
+    && idx.items.every(it => Number.isInteger(it.id) && it.type && it.chapter && Array.isArray(it.points))
+    && idx.hasMore === false,
+    'question-index returns all 620 lightweight entries in one request');
+
+  r = await httpReq(base, '/api/cloud/subjects/xi-econ/tags');
+  const tags = r.data || {};
+  ok(r.status === 200 && Array.isArray(tags.chapters) && tags.chapters.length === 15
+    && Array.isArray(tags.points) && tags.points.length === 15,
+    'tags returns 15 chapters and 15 points');
+  ok(tags.chapters && tags.questions
+    && JSON.stringify(tags.chapters.map(c => c.key)) === JSON.stringify(TAG_FILE.chapters.map(c => c.key))
+    && Object.keys(tags.questions).length === Object.keys(TAG_FILE.questions).length,
+    'tags catalog and question mapping mirror _考纲标签.json');
+
+  r = await httpReq(base, '/api/cloud/subjects/xi-econ/exam', {
+    method: 'POST', headers: {'content-type': 'application/json'},
+    body: JSON.stringify({ratio: {single: 40, multi: 15, judge: 15}}),
+  });
+  const exam = r.data || {};
+  ok(r.status === 200 && Array.isArray(exam.items) && exam.items.length === 70
+    && exam.counts && exam.counts.single === 40 && exam.counts.multi === 15 && exam.counts.judge === 15
+    && exam.items.every(q => q.uid && q.options),
+    'exam POST uses requested ratio and returns 70 full questions');
+
+  r = await httpReq(base, '/api/cloud/subjects/xi-econ/exam', {
+    method: 'POST', headers: {'content-type': 'application/json'},
+    body: JSON.stringify({ratio: {single: 0}}),
+  });
+  ok(r.status === 400 && r.data && r.data.error === 'invalid_ratio',
+    'exam rejects invalid ratio with 400 invalid_ratio');
+}
+
+// 启动 cmd 入口并跑完全部检查，最后终止整个进程树并确认无残留。
+async function run() {
+  let out = '';
+  let err = '';
+  const child = spawn('cmd.exe', ['/d', '/c', '启动刷题.cmd', '--port', '0'], {
+    cwd: COURSE_ROOT, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stdout.on('data', c => { out += c.toString('utf8'); });
+  child.stderr.on('data', c => { err += c.toString('utf8'); });
+  try {
+    const url = await waitForUrl(child, () => out);
+    const base = new URL(url).origin;
+    ok(/期末刷题本地预览已启动/.test(out) || /本地预览/.test(out), 'cmd prints local preview startup output');
+    ok(out.includes(url), 'cmd prints actual local URL ' + url);
+    await checkPage(base);
+    await checkCatalog(base);
+    await checkQuestions(base);
+    await checkIndexTagsExam(base);
+  } finally {
+    if (child.pid) spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {windowsHide: true, stdio: 'ignore'});
+    await new Promise(r => setTimeout(r, 250));
+  }
+  if (err.trim()) console.log('stderr: ' + err.trim().slice(0, 500));
+}
+
+(async () => {
+  await run();
+  if (fails) {
+    console.error(`\nFAILED: ${fails} / ${checks} checks failed`);
+    process.exit(1);
+  }
+  console.log(`\nALL PASSED (${checks} checks)`);
+})().catch(err => {
+  console.error('TEST CRASH:', (err && err.stack) || err);
+  process.exit(1);
+});

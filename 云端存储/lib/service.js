@@ -674,7 +674,21 @@ export function createService(opts) {
     const tagScope = buildTagScope(subject);
     const repoOpts = Object.assign({}, opts, {offset, limit});
     if (tagScope) repoOpts.tagScope = tagScope;
-    const {rows, total} = await repository.listQuestions(subjectKey, repoOpts);
+    // 题型计数与列表并行查询：筛选口径一致但忽略 types，供前端显示「切到某题型会有多少题」。
+    const typeOpts = Object.assign({}, repoOpts);
+    delete typeOpts.types;
+    const [listResult, rawTypeCounts] = await Promise.all([
+      repository.listQuestions(subjectKey, repoOpts),
+      repository.countQuestionsByType(subjectKey, typeOpts),
+    ]);
+    const {rows, total} = listResult;
+    const tc = rawTypeCounts || {};
+    const typeCounts = {
+      single: Math.max(0, Number(tc.single) || 0),
+      multi: Math.max(0, Number(tc.multi) || 0),
+      judge: Math.max(0, Number(tc.judge) || 0),
+      short: Math.max(0, Number(tc.short) || 0),
+    };
     const items = rows.map(publicQuestion);
     const nextOffset = offset + items.length;
     return {
@@ -688,6 +702,7 @@ export function createService(opts) {
       nextOffset,
       hasMore: nextOffset < total,
       stats: publicSubject(subject),
+      typeCounts,
     };
   }
 

@@ -936,6 +936,81 @@ try {
       'import script migrates remaining legacy cloud records');
   }
 
+  section('12b. question typeCounts (types ignored + keyword/chapter/points/ids/exclude/hot/empty)');
+  {
+    const baseTc = {single: 190, multi: 25, judge: 65, short: 57};
+    const sameTc = (a, b) => !!a && !!b && ['single', 'multi', 'judge', 'short'].every(k => a[k] === b[k]);
+    // 按给定筛选（不含题型）翻完所有分页，汇总各题型组的期望题量；请求失败返回 null。
+    const tallyAll = async qs => {
+      const tc = {single: 0, multi: 0, judge: 0, short: 0};
+      let offset = 0;
+      for (;;) {
+        const r = await rawHttp('GET', `/subjects/bigdata/questions?limit=200&offset=${offset}${qs ? '&' + qs : ''}`, {});
+        if (r.status !== 200) return null;
+        r.json.items.forEach(q => {
+          const g = ['single', 'multi', 'judge'].includes(q.type) ? q.type : 'short';
+          tc[g] += 1;
+        });
+        offset += r.json.items.length;
+        if (!r.json.hasMore || !r.json.items.length) return {tc, total: r.json.total};
+      }
+    };
+
+    const qbase = await rawHttp('GET', '/subjects/bigdata/questions?limit=30', {});
+    ok(qbase.status === 200 && sameTc(qbase.json.typeCounts, baseTc)
+      && qbase.json.typeCounts.single === 190 && qbase.json.typeCounts.multi === 25
+      && qbase.json.typeCounts.judge === 65 && qbase.json.typeCounts.short === 57,
+      'list questions returns typeCounts for all four groups');
+    const onlySingle = await rawHttp('GET', '/subjects/bigdata/questions?types=single&limit=30', {});
+    ok(onlySingle.status === 200 && onlySingle.json.total === 190
+      && onlySingle.json.items.every(q => q.type === 'single')
+      && sameTc(onlySingle.json.typeCounts, baseTc),
+      'typeCounts ignores types filter and still counts every group');
+
+    const needle = qbase.json.items[0].stem.slice(0, 6);
+    const kwQs = 'kw=' + encodeURIComponent(needle);
+    const kwExp = await tallyAll(kwQs);
+    const kwJudge = await rawHttp('GET', '/subjects/bigdata/questions?types=judge&limit=5&' + kwQs, {});
+    ok(kwExp && kwJudge.status === 200 && sameTc(kwJudge.json.typeCounts, kwExp.tc)
+      && kwExp.tc.single + kwExp.tc.multi + kwExp.tc.judge + kwExp.tc.short === kwExp.total
+      && kwJudge.json.items.every(q => q.type === 'judge' && q.stem.toLowerCase().includes(needle.toLowerCase())),
+      'typeCounts follows keyword filter while ignoring types');
+    const tagQs = 'chapter=p1&points=p1-op';
+    const tagExp = await tallyAll(tagQs);
+    const tagSingle = await rawHttp('GET', '/subjects/bigdata/questions?types=single&limit=5&' + tagQs, {});
+    ok(tagExp && tagExp.total > 0 && tagSingle.status === 200
+      && sameTc(tagSingle.json.typeCounts, tagExp.tc)
+      && tagSingle.json.total === tagExp.tc.single
+      && tagSingle.json.items.every(q => q.type === 'single'),
+      'typeCounts follows chapter + points filters while ignoring types');
+    const hotExp = await tallyAll('hot=1');
+    const hotJudge = await rawHttp('GET', '/subjects/bigdata/questions?types=judge&hot=1&limit=5', {});
+    ok(hotExp && hotJudge.status === 200 && sameTc(hotJudge.json.typeCounts, hotExp.tc)
+      && hotJudge.json.items.every(q => q.type === 'judge' && q.count > 1),
+      'typeCounts follows hot filter while ignoring types');
+
+    const exQs = 'exclude=' + encodeURIComponent(qbase.json.items.slice(0, 4).map(q => q.uid).join(','));
+    const exExp = await tallyAll(exQs);
+    const exResp = await rawHttp('GET', '/subjects/bigdata/questions?types=multi&limit=5&' + exQs, {});
+    ok(exExp && exExp.total === 333 && exResp.status === 200 && sameTc(exResp.json.typeCounts, exExp.tc)
+      && exResp.json.items.every(q => q.type === 'multi'),
+      'typeCounts excludes listed ids while ignoring types');
+    const idsQs = 'ids=' + encodeURIComponent('bigdata:1,bigdata:2,bigdata:3');
+    const idExp = await tallyAll(idsQs);
+    const idResp = await rawHttp('GET', '/subjects/bigdata/questions?types=judge&' + idsQs, {});
+    ok(idExp && idResp.status === 200 && sameTc(idResp.json.typeCounts, idExp.tc)
+      && idExp.total === 3 && idResp.json.total === idExp.tc.judge
+      && idResp.json.items.every(q => q.type === 'judge'),
+      'typeCounts follows ids filter while ignoring types');
+    const zeroTc = {single: 0, multi: 0, judge: 0, short: 0};
+    const noKw = await rawHttp('GET', '/subjects/bigdata/questions?kw='
+      + encodeURIComponent('绝对不存在的关键词zzz'), {});
+    const emptyIds = await rawHttp('GET', '/subjects/bigdata/questions?ids=&limit=10', {});
+    ok(noKw.status === 200 && noKw.json.total === 0 && sameTc(noKw.json.typeCounts, zeroTc)
+      && emptyIds.status === 200 && emptyIds.json.total === 0 && sameTc(emptyIds.json.typeCounts, zeroTc),
+      'empty keyword / empty ids return zeroed typeCounts');
+  }
+
   section('13. exam tags (catalog + chapter/points filters + exam + import validation)');
   {
     const examClient = createClient();

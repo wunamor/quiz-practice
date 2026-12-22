@@ -240,6 +240,13 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
 .filter-practice{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-top:12px;padding-top:10px;border-top:1px dashed var(--bd)}
 .filter-practice .chk{font-size:13px}
 .filter-practice-note{font-size:12px;color:var(--mut);line-height:1.5;min-width:0}
+.filter-practice select{font-size:12px;padding:3px 6px}
+/* 本地滚动快照列表：记录备份弹窗内的可一键恢复条目 */
+.record-snaps{margin-top:10px;display:flex;flex-direction:column;gap:6px}
+.record-snaps .snap-item{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--mut);border:1px dashed var(--bd);border-radius:8px;padding:6px 8px}
+.record-snaps .snap-item button{min-height:30px;font-size:12px}
+.link-btn{background:none;border:1px solid var(--bd);color:var(--mut);border-radius:7px;padding:4px 8px;font-size:12px;cursor:pointer}
+.link-btn:hover{color:var(--txt);border-color:var(--ac)}
 /* 手机端设置抽屉内的筛选开关：桌面端不显示，手机端由窄屏样式打开。 */
 .panel-filter-bar{display:none}
 .panel-filter-label{font-size:13px;color:var(--mut)}
@@ -553,6 +560,18 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
         <div class="filter-practice">
           <label class="chk"><input type="checkbox" id="cfgDropWrong"><span>答对后自动移出错题集</span></label>
           <span class="filter-practice-note">关闭后答对仍计入「已掌握」，题目保留在错题集，可用 <kbd>S</kbd> 手动移出</span>
+          <label class="chk"><input type="checkbox" id="cfgAutoSync" checked><span>自动备份（本地快照 + 云端同步）</span></label>
+          <label class="chk">间隔
+            <select id="cfgSyncEvery" aria-label="自动云备份间隔">
+              <option value="1">1 分钟</option>
+              <option value="5">5 分钟</option>
+              <option value="15">15 分钟</option>
+              <option value="30">30 分钟</option>
+            </select>
+          </label>
+          <button type="button" id="syncNowBtn" class="link-btn" data-sync="now">立即备份</button>
+          <span id="syncInfo" class="filter-practice-note" role="status"></span>
+          <button type="button" id="resetProgressBtn" class="link-btn" data-reset="open">重新刷题…</button>
         </div>
         <div class="filter-actions">
           <button type="button" id="filterDone" class="primary" data-f="close">开始刷题 / 收起</button>
@@ -644,7 +663,7 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
       <div id="stat" class="stat" data-ui="stat" style="margin-top:4px"></div>
       <div class="hint" id="hint" data-ui="shortcutHint">
         ⌨ <kbd>A</kbd>~<kbd>F</kbd> / <kbd>1</kbd>~<kbd>6</kbd> 选项 · <kbd>←</kbd><kbd>→</kbd> 翻题 ·
-        <kbd>Space</kbd>/<kbd>Ctrl+Enter</kbd> 显示/隐藏答案 · <kbd>S</kbd> 加入/移出错题集 · <kbd>C</kbd> 会 · <kbd>X</kbd> 不会 ·
+        <kbd>Space</kbd>/<kbd>Enter</kbd> 判题/下一题 · <kbd>Ctrl+Enter</kbd> 显隐答案 · <kbd>S</kbd> 加入/移出错题集 · <kbd>C</kbd> 会 · <kbd>X</kbd> 不会 ·
         <button type="button" id="shortcutBtn" class="hint-btn" data-h="open">快捷键大全（?）</button>
       </div>
     </div>
@@ -684,8 +703,8 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
     <h3 class="help-sec">刷题模式</h3>
     <dl class="kbd-grid">
       <dt><kbd>A</kbd>~<kbd>F</kbd> / <kbd>1</kbd>~<kbd>6</kbd></dt><dd>选择当前显示的选项（单选、判断选完自动判题；多选可反复勾选）</dd>
-      <dt><kbd>Enter</kbd></dt><dd>提交已选答案（多选用它判定）；已判题时进入下一题</dd>
-      <dt><kbd>Space</kbd> / <kbd>Ctrl+Enter</kbd></dt><dd>显示 / 隐藏答案（非输入状态）</dd>
+      <dt><kbd>Space</kbd> / <kbd>Enter</kbd></dt><dd>提交已选答案（多选用它判定）；已判题时进入下一题；未选答案时显示答案</dd>
+      <dt><kbd>Ctrl+Enter</kbd></dt><dd>显示 / 隐藏答案（非输入状态）</dd>
       <dt><kbd>S</kbd></dt><dd>加入 / 移出错题集</dd>
       <dt><kbd>C</kbd></dt><dd>自评判对（会）</dd>
       <dt><kbd>X</kbd></dt><dd>自评判错（不会）</dd>
@@ -699,7 +718,7 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
     <dl class="kbd-grid">
       <dt><kbd>A</kbd>~<kbd>F</kbd> / <kbd>1</kbd>~<kbd>6</kbd></dt><dd>选择选项；单选、判断选完自动跳下一题，多选可反复勾选</dd>
       <dt><kbd>←</kbd> / <kbd>K</kbd>　<kbd>→</kbd> / <kbd>J</kbd></dt><dd>上一题 / 下一题</dd>
-      <dt><kbd>Enter</kbd></dt><dd>交卷并批改（先弹二次确认，未做完会提示剩余题数）</dd>
+      <dt><kbd>Space</kbd> / <kbd>Enter</kbd></dt><dd>交卷并批改（先弹二次确认，未做完会提示剩余题数）</dd>
     </dl>
     <ul class="help-list">
       <li>切换模式确认框、题号跳转弹窗打开时，答题和翻题快捷键暂停，<kbd>Esc</kbd> 关闭当前弹窗。</li>
@@ -750,6 +769,20 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
       <button type="button" id="recordCopy" data-r="copy">复制</button>
       <button type="button" id="recordDownload" data-r="download">下载 .json</button>
       <button type="button" id="recordImport" class="primary" data-r="import">导入恢复</button>
+    </div>
+    <div class="record-snaps-head"><span class="stat">本机自动快照（最近 10 份，按内容去重）</span></div>
+    <div id="recordSnaps" class="record-snaps" role="list"></div>
+  </div>
+</div>
+<div id="resetModal" class="modal-mask" role="dialog" aria-modal="true" aria-labelledby="resetTitle" hidden>
+  <div class="modal">
+    <h2 id="resetTitle">重新刷题</h2>
+    <p id="resetText">会清空当前科目的本轮进度（已做标记、已显示解析、当前选择与题号），保留答题统计、已掌握和错题本；默认先自动下载一份 .json 备份。</p>
+    <label class="chk"><input type="checkbox" id="resetHard"><span>彻底重置：同时清空答题统计、已掌握和错题本（需再次确认）</span></label>
+    <label class="chk"><input type="checkbox" id="resetBackup" checked><span>重置前先下载当前记录备份（.json）</span></label>
+    <div class="modal-bar">
+      <button type="button" id="resetCancel" data-reset="cancel">取消</button>
+      <button type="button" id="resetConfirm" class="primary" data-reset="confirm">确定重新刷题</button>
     </div>
   </div>
 </div>
@@ -832,6 +865,20 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
     };
   }
 
+  // 自动备份设置（本地滚动快照 + 定时云同步）：默认开启、每 5 分钟、保留 10 份快照；
+  // everyMin 只接受 1/5/15/30，snaps 限制 1–10，脏数据一律回落默认值。
+  function normalizeSync(raw) {
+    const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+    const every = Number(src.everyMin);
+    const snaps = Number(src.snaps);
+    return {
+      auto: typeof src.auto === 'boolean' ? src.auto : true,
+      everyMin: [1, 5, 15, 30].includes(every) ? every : 5,
+      snaps: Number.isInteger(snaps) && snaps >= 1 && snaps <= 10 ? snaps : 10,
+      syncAt: Number.isFinite(+src.syncAt) ? Math.max(0, +src.syncAt) : 0,
+    };
+  }
+
   // 兼容旧版 localStorage 的 wrong:{id:{n,pick,at}} / wrong:{id:n} 结构，统一迁移到新版状态。
   function normalizeState(raw) {
     const src = (raw && typeof raw === 'object') ? raw : {};
@@ -853,6 +900,8 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
         : [],
       modeTipDismissed: !!src.modeTipDismissed,
       idx: Number.isFinite(+src.idx) ? Math.max(0, +src.idx) : 0,
+      // 最近一次展示的题目 id（刷新后按它定位全局题号；0 表示还没有记录）。
+      lastId: Number.isFinite(+src.lastId) ? Math.max(0, Math.floor(+src.lastId)) : 0,
       picks: objCopy(src.picks),
       order: src.order === 'rand' ? 'rand' : 'seq',
       wrongSort: ['wrong', 'rate', 'recent', 'id'].includes(src.wrongSort) ? src.wrongSort : 'wrong',
@@ -861,6 +910,8 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
       ui: normalizeUi(src.ui),
       // 刷题行为配置（答对是否移出错题集），随记录同步。
       opts: normalizeOpts(src.opts),
+      // 自动备份设置（开关/间隔/快照份数/最近备份时间）。
+      sync: normalizeSync(src.sync),
     };
     migrateLegacyWrong(src, s);
     normalizeAttempts(s);
@@ -961,6 +1012,19 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
     return b.optsAt > a.optsAt ? copyOpts(b) : copyOpts(a);
   }
 
+  // 深拷贝自动备份设置，避免合并后两端对象互相引用。
+  function copySync(s) {
+    const n = normalizeSync(s);
+    return {auto: n.auto, everyMin: n.everyMin, snaps: n.snaps, syncAt: n.syncAt};
+  }
+
+  // 合并自动备份设置：syncAt 更新的一边生效；时间相同保留本机，避免覆盖本机刚改的间隔。
+  function pickNewerSync(localSync, cloudSync) {
+    const a = normalizeSync(localSync);
+    const b = normalizeSync(cloudSync);
+    return b.syncAt > a.syncAt ? copySync(b) : copySync(a);
+  }
+
   // 按题合并本机与云端记录：进度统计取并集；界面/当前题号等设置保留本机，界面配置取最近修改的一边。
   function mergeStates(localRaw, cloudRaw) {
     const a = normalizeState(localRaw);
@@ -997,12 +1061,118 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
     out.revealed = Object.assign({}, a.revealed, b.revealed);
     // 5) ui：界面配置取最近修改的一边，避免合并时丢失另一台设备刚改的设置
     out.ui = pickNewerUi(a.ui, b.ui);
+    // 6) sync：自动备份设置按 syncAt 取较新的一边（未改过时保留本机默认值）
+    out.sync = pickNewerSync(a.sync, b.sync);
     return out;
   }
 
+  // ---- 本地滚动快照：按内容去重、环形保留最近 N 份；空间不足时降级保留最近 3 份 ----
+  // 存储键：<lsKey>::snap::<slot> 存状态 JSON，<lsKey>::snapIndex 存 {next, slots:[{slot,at,bytes,summary}]}。
+  const SNAP_MAX = 10;
+  const SNAP_MIN = 3;
+
+  // 把任意异常都视为存储写入失败（配额满、隐私模式等），不向上抛出打断刷题。
+  function trySet(storage, key, value) {
+    try { storage.setItem(key, value); return true; } catch (e) { return false; }
+  }
+  function tryRemove(storage, key) {
+    try { storage.removeItem(key); } catch (e) {}
+  }
+
+  // 创建某科目存档的本地快照仓库；所有方法都不抛异常，失败时返回 null / false。
+  // 参数：storage 需实现 getItem/setItem/removeItem；lsKey 科目存档键。返回：读写/列表/恢复方法。
+  function createSnapshotStore(storage, lsKey) {
+    const prefix = lsKey + '::snap::';
+    const indexKey = lsKey + '::snapIndex';
+
+    // 读取快照索引：只保留形状合法的条目，损坏时返回空索引。
+    function readIndex() {
+      let idx = null;
+      try { idx = JSON.parse(storage.getItem(indexKey) || 'null'); } catch (e) { idx = null; }
+      const slots = idx && Array.isArray(idx.slots) ? idx.slots.filter(it =>
+        it && Number.isInteger(+it.slot) && +it.slot >= 0 && +it.slot < SNAP_MAX
+      ).map(it => ({
+        slot: +it.slot, at: Math.max(0, +it.at || 0), bytes: Math.max(0, +it.bytes || 0),
+        summary: (it.summary && typeof it.summary === 'object') ? it.summary : {},
+      })) : [];
+      return {next: Math.max(0, Math.floor(+((idx && idx.next) || 0))), slots};
+    }
+
+    // 取最近一份快照正文，用于内容去重。
+    function latestText(idx) {
+      if (!idx.slots.length) return null;
+      try { return storage.getItem(prefix + idx.slots[0].slot); } catch (e) { return null; }
+    }
+
+    // 写入索引（失败时返回 false）。
+    function writeIndex(idx) {
+      return trySet(storage, indexKey, JSON.stringify(idx));
+    }
+
+    // 列出快照元数据（最新在前），供记录备份弹窗展示。
+    function list() {
+      return readIndex().slots.slice();
+    }
+
+    // 写入一份状态快照：内容与最新一份相同则跳过；配额不足时裁剪到最近 3 份降级保存。
+    // 返回：{added, slot, degraded, skipped}；不抛异常。
+    function write(state) {
+      let text;
+      try { text = JSON.stringify(state); } catch (e) { return {added: false, slot: -1, degraded: false, skipped: true}; }
+      const idx = readIndex();
+      if (latestText(idx) === text) return {added: false, slot: idx.slots[0].slot, degraded: false, skipped: true};
+      const entry = {
+        slot: 0, at: Date.now(), bytes: text.length,
+        summary: {
+          done: Object.keys((state && state.done) || {}).length,
+          right: Object.keys((state && state.right) || {}).length,
+          wrong: Object.keys((state && state.wrong) || {}).length,
+          idx: Math.max(0, Number(state && state.idx) || 0),
+        },
+      };
+      // 环形分配 slot：优先用未占用的小编号，占满后按 next 轮转覆盖最旧的一份。
+      const used = new Set(idx.slots.map(s => s.slot));
+      let slot = -1;
+      for (let i = 0; i < SNAP_MAX; i++) if (!used.has(i)) { slot = i; break; }
+      if (slot < 0) slot = idx.next % SNAP_MAX;
+      entry.slot = slot;
+      const key = prefix + slot;
+      const oldText = (() => { try { return storage.getItem(key); } catch (e) { return null; } })();
+      if (!trySet(storage, key, text)) {
+        // 空间不足：先降到 3 份再重试，仍失败就放弃本次快照（不影响刷题记录）。
+        const keep = idx.slots.filter(s => s.slot !== slot).slice(0, SNAP_MIN - 1);
+        idx.slots.forEach(s => { if (!keep.some(k => k.slot === s.slot) && s.slot !== slot) tryRemove(storage, prefix + s.slot); });
+        const degradedIdx = {next: idx.next + 1, slots: keep};
+        if (!trySet(storage, key, text)) {
+          if (oldText != null) trySet(storage, key, oldText);
+          return {added: false, slot: -1, degraded: true, skipped: false};
+        }
+        degradedIdx.slots = [{slot, at: entry.at, bytes: entry.bytes, summary: entry.summary}].concat(keep);
+        writeIndex(degradedIdx);
+        return {added: true, slot, degraded: true, skipped: false};
+      }
+      // 正常写入：把新条目放到最前，超出上限的最旧快照删除。
+      const slots = [entry].concat(idx.slots.filter(s => s.slot !== slot)).slice(0, SNAP_MAX);
+      idx.slots.filter(s => !slots.some(k => k.slot === s.slot)).forEach(s => tryRemove(storage, prefix + s.slot));
+      writeIndex({next: idx.next + 1, slots});
+      return {added: true, slot, degraded: false, skipped: false};
+    }
+
+    // 读取指定 slot 的快照状态 JSON 文本；没有或损坏返回 null。
+    function readText(slot) {
+      if (!Number.isInteger(+slot) || +slot < 0 || +slot >= SNAP_MAX) return null;
+      try {
+        const v = storage.getItem(prefix + +slot);
+        return v == null ? null : v;
+      } catch (e) { return null; }
+    }
+
+    return {indexKey, readIndex, list, write, readText};
+  }
+
   global.QuizCore = {
-    TYPE_DEFS, UI_MODULE_KEYS, objCopy, normalizeUi, normalizeOpts, normalizeState, hasData,
-    utf8ByteLength, stateSizeBytes, mergeStates,
+    TYPE_DEFS, UI_MODULE_KEYS, objCopy, normalizeUi, normalizeOpts, normalizeSync, normalizeState, hasData,
+    utf8ByteLength, stateSizeBytes, mergeStates, SNAP_MAX, SNAP_MIN, createSnapshotStore,
   };
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -1326,9 +1496,51 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
       throw new Error('未知的冲突处理方式');
     }
 
+    let autoTimer = null; // 自动同步定时器（无 setInterval 环境保持 null）
+    let autoBusy = false; // 防止上一轮自动同步未完成时重叠发起下一轮
+
+    // 本地是否有「已登录且待上传」的改动：自动同步只在 dirty 时才会真正发请求。
+    function autoSyncPending() {
+      const meta = readMeta();
+      return !!(meta && meta.user && meta.dirty);
+    }
+
+    // 自动同步单次执行：未登录/不脏时不请求云端；遇到云端更新自动按题合并；
+    // 失败时抛出由调用方（定时器 onResult 或测试）处理；返回同步结果或 null。
+    async function autoSyncTick() {
+      if (autoBusy || !autoSyncPending()) return null;
+      autoBusy = true;
+      try {
+        let res = await sync();
+        if (res && res.status === 'conflict') res = await resolveConflict('merge', res);
+        return res;
+      } finally { autoBusy = false; }
+    }
+
+    // 启动定时自动同步：先停掉旧定时器；onResult(err, res) 在每轮结束时回调。
+    // intervalMs 最小 1000ms，缺省 5 分钟；返回定时器 id（无 setInterval 时返回 null）。
+    function scheduleAutoSync(opts) {
+      stopAutoSync();
+      if (typeof setInterval !== 'function') return null;
+      const everyMs = Math.max(1000, Number(opts && opts.intervalMs) || 5 * 60000);
+      const onResult = opts && typeof opts.onResult === 'function' ? opts.onResult : null;
+      autoTimer = setInterval(() => {
+        autoSyncTick().then(res => { if (res && onResult) onResult(null, res); })
+          .catch(err => { if (onResult) onResult(err, null); });
+      }, everyMs);
+      return autoTimer;
+    }
+
+    // 停止自动同步定时器（切科/退出/关闭自动备份时调用）。
+    function stopAutoSync() {
+      if (autoTimer != null && typeof clearInterval === 'function') clearInterval(autoTimer);
+      autoTimer = null;
+    }
+
     return {
       metaKey, readMeta, ensureMeta, markDirty, clearMeta,
       sync, upload, download, resolveConflict,
+      autoSyncTick, scheduleAutoSync, stopAutoSync,
     };
   }
 
@@ -1485,12 +1697,15 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
 
   // 切回未登录界面（会话过期或退出登录后调用）。
   function showLoggedOut() {
+    const hadUser = !!me;
     me = null;
     clearAccountInputs();
     if ($('cloudAuthBox')) $('cloudAuthBox').hidden = false;
     if ($('cloudUserBox')) $('cloudUserBox').hidden = true;
     if ($('cloudAdminFold')) $('cloudAdminFold').hidden = true;
     renderAuthMode();
+    // 只有从已登录变为未登录才通知宿主停掉自动备份（首次恢复会话失败不打扰）。
+    if (hadUser && deps && typeof deps.onAuthChange === 'function') deps.onAuthChange(false);
   }
 
   // 进入已登录界面：记录同步元数据、刷新配额与管理员面板。
@@ -1507,6 +1722,8 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
     renderQuota();
     renderSyncStatus();
     if (me.role === 'admin') loadAdmin();
+    // 通知宿主页面登录态已建立（SPA 用它启动自动备份定时器）。
+    if (deps && typeof deps.onAuthChange === 'function') deps.onAuthChange(true);
   }
 
   // 会话过期：清空界面登录态并提示重新登录。
@@ -1611,6 +1828,7 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
       feedback(syncResultText(res), 'ok', source);
       renderSyncStatus();
       await refreshMe();
+      if (deps && typeof deps.onSyncDone === 'function') deps.onSyncDone(res);
     } catch (err) { handleActionError(err, source); } finally { busy = false; }
   }
 
@@ -1683,6 +1901,7 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
       setMsg(syncResultText(res), 'ok');
       renderSyncStatus();
       await refreshMe();
+      if (deps && typeof deps.onSyncDone === 'function') deps.onSyncDone(res);
     } catch (err) {
       // 上传 / 合并期间云端又被更新：保留弹窗，换成最新的云端记录让用户重新选择
       if (err && err.code === 'conflict' && err.record) {
@@ -1950,7 +2169,10 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
     return {username: me.username || '', role: me.role || 'user'};
   }
 
-  global.QuizCloudUI = { init, refresh, conflictAction, handleRecordAction, accountInfo };
+  // 暴露给宿主「立即备份」按钮：按 source 走同一套同步流程（冲突仍弹三选一）。
+  function syncNow(source) { return runSync(source || 'record'); }
+
+  global.QuizCloudUI = { init, refresh, conflictAction, handleRecordAction, accountInfo, syncNow };
 })(typeof window !== 'undefined' ? window : globalThis);
 
 
@@ -1972,7 +2194,7 @@ const LS_PREFIX = 'xxtquiz::';
 const LEGACY_SHARED_KEY = 'xxtquiz::期末考试 · 期末刷题';
 
 // 从独立模块取公共实现，模板里只保留刷题交互逻辑。
-const {TYPE_DEFS, UI_MODULE_KEYS, normalizeState, hasData, mergeStates} = window.QuizCore;
+const {TYPE_DEFS, UI_MODULE_KEYS, normalizeState, normalizeSync, hasData, mergeStates} = window.QuizCore;
 
 const CATALOG = (Array.isArray(SUBJECTS) ? SUBJECTS : []).filter(s => s && typeof s.key === 'string' && s.key);
 const COLL_NAME = {all:'全部题目', remain:'剩余题', wrong:'错题', wrongRemain:'剩余错题', hot:'高频题'};
@@ -2175,6 +2397,9 @@ let heldId = 0;
 // R5：正在做「存档题号锚定恢复」时记目标全局下标（0=无）。render 见窗口不含该下标且恢复在途时
 // 不进正常渲染（否则会无条件夹到窗口末尾，正是刷新后题号被夹到第 30 题的旧 bug）。
 let anchorRestore = 0;
+// 刷新/切科/导入/云端覆盖后的首次题库加载才按 lastId 恢复题目位置；
+// 改筛选、换顺序、切模式会清掉该标记，避免重载后自动跳回旧题。
+let restoreLastIdPending = false;
 // R3 会话保留集：本次会话（刷新前）在「剩余题」里判定过的题号，跨科目用 `<key>:<id>` 作键防串号。
 // 故意不持久化：答完的剩余题当次仍留在列表可回看，刷新（新会话）后自然消失。
 const sessionKept = new Set();
@@ -2675,7 +2900,10 @@ function ensureRuntime(subject) {
   migrateLocalKeys(subject);
   const lsKey = lsKeyFor(subject);
   const adapter = window.QuizLocal.createLocalAdapter(lsKey, localStorage);
-  const rt = {subject, key: subject.key, lsKey, adapter, st: normalizeState(adapter.load())};
+  // 每个科目独立的本地滚动快照仓库（与云同步/后端无关，离线也能用）。
+  const snaps = window.QuizCore && typeof window.QuizCore.createSnapshotStore === 'function'
+    ? window.QuizCore.createSnapshotStore(localStorage, lsKey) : null;
+  const rt = {subject, key: subject.key, lsKey, adapter, snaps, st: normalizeState(adapter.load())};
   runtimes.set(subject.key, rt);
   return rt;
 }
@@ -2684,6 +2912,14 @@ function saveLocalOnly() {
   active.st = st;
   return active.adapter.save(st);
 }
+// 把当前状态写入本地滚动快照（内容相同自动跳过；配额不足降级 3 份并提示）。
+function snapshotLocal(){
+  if (!active || !active.snaps) return null;
+  let res = null;
+  try { res = active.snaps.write(st); } catch (e) { res = null; }
+  if (res && res.degraded && res.added) showCloudToast('浏览器存储空间不足，本地自动快照已降级为保留最近 3 份', 'warn');
+  return res;
+}
 function setSaveHint(text, cls){
   const el = $('#saveState'); if (!el) return;
   el.textContent = text;
@@ -2691,8 +2927,10 @@ function setSaveHint(text, cls){
 }
 function save(){
   saveLocalOnly();
+  snapshotLocal();
   if (cloudMgr) cloudMgr.markDirty();
   setSaveHint('已保存到本机浏览器', 'ok');
+  refreshSyncInfo();
 }
 
 // ---- 后端适配器与按科目隔离的云同步管理器 ----
@@ -2741,6 +2979,7 @@ function applyCloudStateFor(rt, nextState) {
   cancelExamLoad();
   examQuestions = new Map();
   bank.needReload = true;
+  restoreLastIdPending = true; // 云端覆盖本地后按新状态的 lastId/idx 恢复位置
   render();
 }
 
@@ -2771,8 +3010,101 @@ async function initCloud(){
     getManager: () => cloudMgr,
     getState: () => (active ? st : null),
     notify: showCloudToast,
+    onAuthChange: () => { applyAutoSync(); refreshSyncInfo(); },
+    onSyncDone: () => { refreshSyncInfo(); },
   });
   syncPcCloudEntry();
+  applyAutoSync();
+}
+
+// ---- 自动备份：定时云同步 + 本地滚动快照（st.sync 控制开关与间隔） ----
+let autoSyncTimerOn = false; // 当前科目是否成功挂上定时器（无 setInterval 的环境保持 false）
+let autoSyncOwner = '';      // 定时器所属科目 key，切科后旧回调不会提示到新科目
+
+// 当前是否已登录云同步：cloud-ui 的账号只读信息作为唯一判断源。
+function cloudLoggedIn(){
+  try {
+    const ui = window.QuizCloudUI;
+    return !!(ui && typeof ui.accountInfo === 'function' && ui.accountInfo());
+  } catch (e) { return false; }
+}
+
+// 刷新「最近备份 / 本地快照数量」提示文字。
+function refreshSyncInfo(){
+  const el = $('#syncInfo');
+  if (!el) return;
+  if (!active) { el.textContent = ''; return; }
+  const local = active.snaps ? active.snaps.list().length : 0;
+  if (!cloudMgr || !cloudLoggedIn()) { el.textContent = `仅本地自动快照：${local} 份`; return; }
+  const meta = typeof cloudMgr.readMeta === 'function' ? cloudMgr.readMeta() : null;
+  const at = meta && meta.syncedAt ? new Date(meta.syncedAt).toLocaleString() : '';
+  const dirty = meta && meta.dirty ? ' · 有改动待上传' : '';
+  el.textContent = (at ? `最近云备份：${at}${dirty}` : '尚未备份到云端') + ` · 本地快照 ${local} 份`;
+}
+
+// 停止当前自动同步定时器（切科、退出登录或关闭自动备份时调用）。
+function stopAutoSyncTimer(){
+  if (cloudMgr && typeof cloudMgr.stopAutoSync === 'function') cloudMgr.stopAutoSync();
+  autoSyncTimerOn = false;
+  autoSyncOwner = '';
+}
+
+// 按当前科目设置安排定时自动备份：仅登录且 st.sync.auto 开启时启动；
+// 管理器内部只在 dirty 时真正发请求，冲突自动按题合并。
+function applyAutoSync(){
+  stopAutoSyncTimer();
+  if (!active || !cloudMgr || !st.sync || !st.sync.auto || !cloudLoggedIn()) { refreshSyncInfo(); return; }
+  if (typeof cloudMgr.scheduleAutoSync !== 'function') { refreshSyncInfo(); return; }
+  const key = active.key;
+  const ms = (Number(st.sync.everyMin) || 5) * 60000;
+  autoSyncOwner = key;
+  autoSyncTimerOn = !!cloudMgr.scheduleAutoSync({
+    intervalMs: ms,
+    onResult: (err, res) => handleAutoSyncDone(err, res, key),
+  });
+  refreshSyncInfo();
+}
+
+// 自动备份结果处理：成功只提示当前科目，失败给 warn 提示；401 提示重新登录。
+function handleAutoSyncDone(err, res, key){
+  if (err) {
+    const text = (err && err.status === 401) ? '自动备份失败：登录已过期，请重新登录'
+      : ('自动备份失败：' + (err && err.message ? err.message : '网络不可用'));
+    if (active && active.key === key) showCloudToast(text, 'warn');
+    refreshSyncInfo();
+    return;
+  }
+  if (!res) return;
+  const label = ({
+    uploaded: '已上传云端', downloaded: '已拉取云端更新', merged: '已按题合并并上传',
+    latest: '已是最新', empty: '暂无记录',
+  })[res.status] || '已同步';
+  if (active && active.key === key) showCloudToast('自动备份：' + label, 'ok');
+  refreshSyncInfo();
+}
+
+// 页面切到后台（visibilitychange→hidden）时立即补一次：只处理 dirty 状态，失败给出轻提示。
+function triggerAutoSyncNow(){
+  if (!active || !cloudMgr || !st.sync || !st.sync.auto || !cloudLoggedIn()) return;
+  if (typeof cloudMgr.autoSyncTick !== 'function') return;
+  const key = active.key;
+  cloudMgr.autoSyncTick()
+    .then(res => { if (res) handleAutoSyncDone(null, res, key); })
+    .catch(err => handleAutoSyncDone(err, null, key));
+}
+
+// 「立即备份」按钮：手工触发一次云端同步（走 cloud-ui 的同一套冲突三选一流程）。
+function syncNowAction(){
+  if (!cloudLoggedIn() || !cloudMgr) {
+    showCloudToast('请先在「云同步（可选）」登录账号，再使用云端立即备份', 'warn');
+    return false;
+  }
+  const ui = window.QuizCloudUI;
+  if (ui && typeof ui.syncNow === 'function') {
+    try { ui.syncNow('record'); return true; } catch (e) {}
+  }
+  showCloudToast('云同步暂不可用', 'warn');
+  return false;
 }
 
 // ---- 科目切换与 URL（?subject=<key>） ----
@@ -2835,7 +3167,9 @@ function setSubjectKey(key, opts) {
   resetBankObject();
   examQuestions = new Map();
   examState = freshExamState();
+  stopAutoSyncTimer(); // 切科前先停旧科目定时器，避免旧管理器继续在后台同步/泄漏 interval
   cloudMgr = cloudAvailable ? makeCloudManager(active) : null;
+  restoreLastIdPending = true; // 切回某科目时按上次题目 lastId 恢复位置
   writeSubjectUrl(subject.key, !!opts.history);
   syncControls();
   buildTypes();
@@ -2848,9 +3182,12 @@ function setSubjectKey(key, opts) {
       getManager: () => cloudMgr,
       getState: () => (active ? st : null),
       notify: showCloudToast,
+      onAuthChange: () => { applyAutoSync(); refreshSyncInfo(); },
+      onSyncDone: () => { refreshSyncInfo(); },
     });
   }
   syncPcCloudEntry();
+  applyAutoSync();
   setSaveHint('记录保存在本机浏览器', 'ok');
   render();
   return true;
@@ -2873,6 +3210,8 @@ function freshBankState() {
     // 即「全局下标 g 的题目在窗口内 ⇔ g-baseOffset ∈ [0, items.length)」。loadMore 仍从窗口尾追加（baseOffset 不变）。
     items: [], byId: new Map(), total: 0, nextOffset: 0, hasMore: false,
     baseOffset: 0, bankVersion: 0, windowPromise: null,
+    // 本次筛选口径下的题型题量（后端 typeCounts，忽略 types 参数）；null 表示尚未取到，题型计数回落科目全库。
+    typeCounts: null,
     loadedOnce: false, loading: false, loadingMore: false, error: null, moreError: null,
     querySig: null, queryDesc: null, queryParams: null, needReload: true,
     reqId: 0, controller: null, firstPromise: null, morePromise: null,
@@ -3015,6 +3354,7 @@ function resetBankWindowFields() {
   bank.total = 0;
   bank.nextOffset = 0;
   bank.hasMore = false;
+  bank.typeCounts = null; // 新查询未返回前不沿用上一筛选的题型计数
   bank.error = null;
   bank.moreError = null;
   bank.loadedOnce = false;
@@ -3032,12 +3372,17 @@ function startBankReload() {
   if (!rt) return Promise.resolve();
   const built = buildBankQuery();
   const myReq = bank.reqId;
+  // 本次加载是否属于「刷新/切科/导入/云端覆盖」后的首次加载：是才按 lastId 恢复位置。
+  const wantLastIdRestore = restoreLastIdPending;
+  restoreLastIdPending = false;
   bank.needReload = false;
   bank.queryDesc = built.desc;
   bank.querySig = built.desc.sig;
   bank.queryParams = built.params;
   resetBankWindowFields();
   if (built.desc.empty || !built.params) {
+    // 空集合（如无错题）不请求后端：题型计数清零，避免显示科目全库题量误导。
+    bank.typeCounts = {single: 0, multi: 0, judge: 0, short: 0};
     bank.loadedOnce = true;
     return Promise.resolve();
   }
@@ -3055,12 +3400,13 @@ function startBankReload() {
       if (myReq !== bank.reqId || rt !== active) return;
       applyBankPage(data, true, query);
       // R5：存档题号在窗口外时先锚定加载目标页，再渲染；锚定期间 render 走提示态不夹取。
-      await restoreStoredIdx(rt);
+      await restoreStoredIdx(rt, wantLastIdRestore);
       if (rt !== active) return;
       render();
     }, err => {
       if (myReq !== bank.reqId || rt !== active) return;
       if (err && err.name === 'AbortError') return;
+      if (wantLastIdRestore) restoreLastIdPending = true; // 首屏失败后重试仍要恢复上次位置
       bank.loading = false;
       bank.loadedOnce = true;
       bank.error = {message: friendlyBankError(err)};
@@ -3077,6 +3423,16 @@ function applyBankPage(data, replace, query) {
   // 版本号：/subjects/:key/questions 响应带 subject.version，题库重载后 index 缓存必须失效。
   const ver = Number(data && data.version);
   if (Number.isFinite(ver)) bank.bankVersion = ver;
+  // 后端 typeCounts（同一筛选剔除 types 的题型题量）：只接受四项非负数字，脏响应忽略。
+  const tc = data && data.typeCounts;
+  if (tc && typeof tc === 'object' && !Array.isArray(tc)) {
+    bank.typeCounts = {
+      single: Math.max(0, Number(tc.single) || 0),
+      multi: Math.max(0, Number(tc.multi) || 0),
+      judge: Math.max(0, Number(tc.judge) || 0),
+      short: Math.max(0, Number(tc.short) || 0),
+    };
+  }
   if (replace) {
     // 「替换」= 换窗口：整段丢弃旧 items，窗口起点改成本页的 offset（R4 点号拉附近 / R5 存档定位）。
     bank.baseOffset = Math.max(0, Number(query && query.offset) || 0);
@@ -3173,10 +3529,79 @@ function ensureWindowAt(globalIdx, totalHint) {
   bank.windowPromise = p;
   return p;
 }
-// R5 存档题号恢复：首屏页返回后，若 st.idx 落在窗口外，锚定加载覆盖它的页并换算成窗口内下标；
-// 题库变短（存档号 ≥ total）时锚定末页回落到列表末尾，并给一次轻提示（不再无声夹到第 30 题）。
-// 为什么挂在首屏 then 而不是 render()：render 每次翻题都跑，无条件夹取正是旧 bug 的来源。
-async function restoreStoredIdx(rt) {
+// 分批分页查询题号索引：遍历全部索引直到找到 targetId（keepItems 为真时顺便收集全量条目）。
+// 返回 {found,index,total,items}；切科/请求失败时返回 null（调用方静默回落旧逻辑）。
+async function findIndexEntry(rt, params, targetId, keepItems) {
+  const out = [];
+  let total = 0;
+  for (let offset = 0; ; offset += INDEX_LIMIT) {
+    const data = await fetchQuestionIndexPage(rt.key, Object.assign({}, params, {offset, limit: INDEX_LIMIT}));
+    if (rt !== active) return null;
+    const items = (data && Array.isArray(data.items) ? data.items : [])
+      .map(normalizeIndexItem).filter(it => Number.isInteger(it.id) && it.id > 0);
+    const t = Number(data && data.total);
+    if (Number.isFinite(t)) total = t;
+    if (keepItems) items.forEach(it => out.push(it));
+    const at = items.findIndex(it => it.id === targetId);
+    if (at >= 0) return {found: true, index: offset + at, total: Math.max(total, offset + items.length), items: out};
+    if (!data || !data.hasMore || !items.length) break;
+  }
+  return {found: false, index: -1, total: Math.max(total, out.length), items: out};
+}
+
+// 定位 lastId 到已加载窗口：命中直接换窗口内下标；窗口外锚定加载；返回是否成功。
+async function focusIndexEntry(rt, hit) {
+  if (hit.index >= bank.baseOffset && hit.index < bank.baseOffset + bank.items.length) {
+    st.idx = hit.index - bank.baseOffset;
+    saveLocalOnly();
+    return true;
+  }
+  const loaded = await ensureWindowAt(hit.index, hit.total);
+  if (!loaded || rt !== active) return false;
+  st.idx = Math.max(0, Math.min(hit.index - bank.baseOffset, pool().length - 1));
+  saveLocalOnly();
+  return true;
+}
+
+// 「剩余题」里上次题目已离开集合时的兜底：用去掉 exclude 的原始顺序索引找到它的位置，
+// 再在当前剩余题索引里取它后面第一道仍在集合中的题；找不到时落到剩余题末尾并轻提示。
+async function restoreRemainAfterGone(rt, lastId, params) {
+  const baseParams = Object.assign({}, params);
+  delete baseParams.exclude;
+  delete baseParams.seed;
+  baseParams.order = 'seq';
+  const base = await findIndexEntry(rt, baseParams, lastId, true);
+  if (!base || !base.found || rt !== active) return false;
+  const posOf = new Map(base.items.map((it, i) => [it.id, i]));
+  const lastPos = posOf.get(lastId);
+  const cur = await findIndexEntry(rt, params, -1, true);
+  if (!cur || rt !== active) return false;
+  const targetAt = cur.items.findIndex(it => (posOf.get(it.id) || -1) > lastPos);
+  const target = targetAt >= 0 ? targetAt : Math.max(0, cur.items.length - 1);
+  if (!cur.items.length) return false;
+  const hit = {found: true, index: target, total: cur.total};
+  const ok = await focusIndexEntry(rt, hit);
+  if (ok) showCloudToast('上次题目已离开「剩余题」，已定位到其后一题', 'ok');
+  return ok;
+}
+
+// 按 lastId 恢复上次位置：先按当前查询（同过滤/同排序）查题号索引；
+// 查不到时对「剩余题」用基础顺序求后一题，其它情况交回旧 st.idx 逻辑。
+async function restoreFromLastId(rt, lastId) {
+  const params = Object.assign({}, bank.queryParams);
+  delete params.limit;
+  delete params.offset;
+  try {
+    const hit = await findIndexEntry(rt, params, lastId, false);
+    if (!hit || rt !== active) return false;
+    if (hit.found) return await focusIndexEntry(rt, hit);
+    if (st.collection === 'remain') return await restoreRemainAfterGone(rt, lastId, params);
+  } catch (e) { return false; }
+  return false;
+}
+
+// 旧逻辑兜底（无 lastId 或 lastId 已查不到时）：按存档题号锚定；动态集合不处理。
+async function restoreLegacyIdx(rt) {
   if (rt !== active || bank.error || isDynamicCollection(st.collection) || !bank.queryParams) return;
   const g = st.idx; // 首屏窗口 baseOffset=0，存档 idx 即全局下标
   if (g < bank.items.length) return;
@@ -3198,6 +3623,18 @@ async function restoreStoredIdx(rt) {
     save();
     showCloudToast('存档位置对应的题目暂时取不到，已跳到当前可载入的末尾', 'warn');
   }
+}
+
+// R6 刷新恢复：优先按 lastId 定位到题目真实全局位置（含动态集合与筛选），
+// 找不到再退回旧 st.idx 锚定逻辑；任何失败都静默回落，不阻塞首屏渲染。
+// allowLastId 为 false 时（改筛选/换顺序触发的重载）不按 lastId 搬家，只走旧的 idx 兜底。
+async function restoreStoredIdx(rt, allowLastId){
+  if (rt !== active || bank.error || !bank.queryParams) return;
+  if (allowLastId !== false && st.lastId > 0) {
+    const ok = await restoreFromLastId(rt, st.lastId);
+    if (rt !== active || ok || bank.error || !bank.queryParams) return;
+  }
+  await restoreLegacyIdx(rt);
 }
 
 function inCollection(q, col){
@@ -3378,16 +3815,83 @@ function switchCollection(col){
   render();
   return true;
 }
-// 完成卡片「再刷一轮」：清掉本科目的会话保留集（R3），题号归零并触发一次重拉；
-// 不动 st.attempts / st.right / st.wrong —— 答题历史与错题统计必须保留（它们也是完成卡片的统计来源）。
-function restartRound(){
-  if (active) {
-    const prefix = active.key + ':';
-    Array.from(sessionKept).forEach(k => { if (String(k).startsWith(prefix)) sessionKept.delete(k); });
+// 清空指定科目的会话保留集（键形如 `<key>:<id>`）；切科/重置时按前缀清理，避免跨科串号。
+function clearSessionKeptFor(key){
+  const prefix = String(key || (active && active.key) || '') + ':';
+  if (prefix === ':') return 0;
+  let n = 0;
+  Array.from(sessionKept).forEach(k => { if (String(k).startsWith(prefix)) { sessionKept.delete(k); n++; } });
+  return n;
+}
+// 重新刷题：温和模式（hard=false）只清本轮进度（已做/已显示解析/选择/题号/模考/会话保留），
+// 保留答题统计、已掌握和错题本；彻底模式（hard=true）连统计、已掌握、错题本一起清空，使剩余题恢复满额。
+// 返回 true 表示已重置并落盘；任何模式都会刷新当前页。
+function resetProgress(hard){
+  if (!active) return false;
+  clearSessionKeptFor(active.key);
+  st.done = {};
+  st.revealed = {};
+  st.picks = {};
+  st.idx = 0;
+  st.lastId = 0;
+  st.exam = null;
+  heldId = 0;
+  answerHiddenId = 0;
+  window.__v = null;
+  if (hard) {
+    st.attempts = {};
+    st.right = {};
+    st.wrong = {};
   }
   resetView();
   save();
   render();
+  return true;
+}
+// 打开「重新刷题」确认弹窗：其它弹窗打开时不叠加；每次打开回到默认（温和模式 + 先下载备份）。
+function openResetModal(){
+  const ids = ['#modeModal', '#helpModal', '#recordModal', '#cloudConflictModal', '#statsModal', '#jumpModal', '#uiModal'];
+  for (let i = 0; i < ids.length; i++) {
+    const el = $(ids[i]);
+    if (el && !el.hidden) return false;
+  }
+  const modal = $('#resetModal');
+  if (!modal) return false;
+  closePcSettings();
+  closePcCloud();
+  if ($('#resetHard')) $('#resetHard').checked = false;
+  if ($('#resetBackup')) $('#resetBackup').checked = true;
+  modal.hidden = false;
+  if ($('#resetCancel')) $('#resetCancel').focus();
+  return true;
+}
+function closeResetModal(){
+  if ($('#resetModal')) $('#resetModal').hidden = true;
+}
+// 处理「重新刷题」弹窗：open 打开确认框；cancel/close 关闭；confirm 按勾选执行（彻底模式再确认一次）。
+// 备份勾选时先下载当前记录的 .json 备份，再执行重置。
+function resetAction(action){
+  if (action === 'open') return openResetModal();
+  if (action === 'cancel' || action === 'close') { closeResetModal(); return false; }
+  if (action !== 'confirm') return false;
+  const hard = !!($('#resetHard') && $('#resetHard').checked);
+  const backup = !($('#resetBackup') && !$('#resetBackup').checked);
+  if (hard && !globalConfirm('彻底重置会清空全部答题统计、已掌握和错题本，确定继续？')) return false;
+  if (backup) {
+    try { downloadRecordText(buildRecordText()); } catch (e) {}
+  }
+  closeResetModal();
+  const ok = resetProgress(hard);
+  if (ok) {
+    showCloudToast(hard
+      ? '已彻底重置本机刷题记录（答题统计、已掌握和错题本已清空）'
+      : '已重新开始刷题（答题统计、已掌握和错题本已保留）', 'ok');
+  }
+  return ok;
+}
+// 完成卡片「再刷一轮」：温和重置（清本轮进度与会话保留集），保留答题历史、已掌握和错题本统计。
+function restartRound(){
+  return resetProgress(false);
 }
 
 function render(){
@@ -3401,8 +3905,9 @@ function render(){
   if ($('#sortWrap')) $('#sortWrap').hidden = !isWrong;
   if ($('#wrongBar')) $('#wrongBar').hidden = !isWrong;
   renderFilterSummary();
-  if (m === 'exam') return renderExam();
+  if (m === 'exam') { refreshTypeCounts(); return renderExam(); }
   ensureBankQuery();
+  refreshTypeCounts(); // 空集合/新查询会在 ensureBankQuery 里同步重置或加载 typeCounts，放在其后刷新胶囊
   if (bank.loading && !bank.loadedOnce) return renderBankStatus(m, '正在加载题库…', '加载中…', '', '正在加载题库…');
   if (bank.error && !bank.items.length) {
     return renderBankStatus(m, '加载失败', '加载失败', bank.error.message || '题库加载失败',
@@ -3428,6 +3933,12 @@ function render(){
   if (st.idx >= a.length) st.idx = a.length - 1;
   if (st.idx < 0) st.idx = 0;
   const cur = a[st.idx];
+  // 记住当前展示的题目 id：刷新后按 lastId 查题号索引恢复真实位置（含动态集合/筛选）。
+  // 只在换题时写盘，不触发快照和云标记，避免每次重绘都制造脏状态。
+  if (cur && st.lastId !== cur.id) {
+    st.lastId = cur.id;
+    saveLocalOnly();
+  }
   const total = Math.max(bank.total || 0, a.length);
   // R4 窗口模型：非动态集合的 st.idx 是窗口内偏移，显示题号需加回 baseOffset（锚定跳转后仍显示真实题号）。
   const posNum = currentPosNum();
@@ -3655,9 +4166,9 @@ function card(q, m){
     const canSubmit = q.type === 'multi' && picked.length && !verdictShown && !locked;
     if (!ansVisible) {
       const revealCls = canSubmit ? 'ghost' : 'primary';
-      btnsMain.push(`<button type="button" class="${revealCls}" data-a="reveal" title="显示答案（Space / Ctrl+Enter）">显示答案<span class="kbd-hint">Space</span></button>`);
+      btnsMain.push(`<button type="button" class="${revealCls}" data-a="reveal" title="显示答案（Ctrl+Enter）">显示答案<span class="kbd-hint">Ctrl+Enter</span></button>`);
     } else {
-      btnsMain.push(`<button type="button" class="ghost" data-a="reveal" title="隐藏答案（Space / Ctrl+Enter）">隐藏答案<span class="kbd-hint">Space</span></button>`);
+      btnsMain.push(`<button type="button" class="ghost" data-a="reveal" title="隐藏答案（Ctrl+Enter）">隐藏答案<span class="kbd-hint">Ctrl+Enter</span></button>`);
     }
     if (canSubmit) {
       btnsMain.push('<button type="button" class="primary" data-a="submit" title="提交多选判定（Enter）">提交判定<span class="kbd-hint">Enter</span></button>');
@@ -3858,17 +4369,34 @@ function advanceAfterMore(rt, token, oldIdx) {
   render();
 }
 function next(){
-  const wasHeld = currentIsHeld();
+  // 持有题（刚答对、临时留在动态集合里展示反馈）在下一次翻页时先解除持有再重算池。
+  const heldQ = currentIsHeld() ? pool()[st.idx] : null;
   window.__v = null;
   answerHiddenId = 0;
-  if (wasHeld) {
+  if (heldQ) {
     const oldIdx = st.idx;
     heldId = 0;
     const a = pool();
+    // 持有题仍在池中（如关闭「答对移出错题集」）：按正常顺序前进；到页尾则先加载下一页再前进。
+    if (a.some(x => x.id === heldQ.id)) {
+      if (oldIdx + 1 < a.length) { st.idx = oldIdx + 1; save(); render(); return; }
+      if (bank.hasMore && !bank.error && !bank.moreError) {
+        const rt = active, token = bank.reqId;
+        st.idx = Math.min(oldIdx, a.length - 1);
+        save(); render();
+        const pending = (bank.loading || bank.loadingMore) ? (bank.morePromise || bank.firstPromise) : loadMore();
+        if (pending) Promise.resolve(pending).then(() => advanceAfterMore(rt, token, oldIdx));
+        return;
+      }
+      st.idx = a.length ? a.length - 1 : 0;
+      save(); render();
+      if (!a.length) showEndHint(); else if (oldIdx >= a.length - 1) showEndHint();
+      return;
+    }
+    // 持有题已离开集合（如错题集答对移出）：原位置现在就是下一道剩余题，夹到池尾；不再无条件弹「已刷完」。
     st.idx = a.length ? Math.min(oldIdx, a.length - 1) : 0;
     save(); render();
-    // R7：保留题（held）移出后动态集合可能正好空池 → 完成卡片 + 同款轻提示。
-    showEndHint();
+    if (!a.length || (st.idx >= a.length - 1 && !(bank.hasMore && !bank.error && !bank.moreError))) showEndHint();
     return;
   }
   const a = pool();
@@ -4227,7 +4755,7 @@ function examFooterHtml() {
   const prev = '<button type="button" class="nav-btn ghost" data-e="prev" title="上一题（←）">← 上一题</button>';
   const jump = '<button type="button" class="nav-jump" data-e="jump" title="打开题号跳转网格">题号</button>';
   const next = '<button type="button" class="nav-btn primary" data-e="next" title="下一题（→）">下一题 →</button>';
-  const submit = '<button type="button" class="exam-submit-btn" data-e="submit" title="交卷并批改（Enter）">交卷并批改</button>';
+  const submit = '<button type="button" class="exam-submit-btn" data-e="submit" title="交卷并批改（Space / Enter）">交卷并批改</button>';
   // 桌面端单行：左上一题 · 中交卷（琥珀描边，与主色区分防误触）· 右下一题；题号只在吸底栏与卡片头。
   return `<div class="card-footer exam-actions" data-ui="actions">${prev}<div class="action-main">${submit}</div>${next}</div>`
     + `<div class="q-dock" data-ui="actions" aria-label="底部操作栏">${prev}${jump}${next}</div>`;
@@ -4240,7 +4768,7 @@ function examUnansweredCount() {
   list.forEach(q => { if (!(st.exam.picks[q.id] || []).length) n += 1; });
   return n;
 }
-// R8-④ 交卷二次确认：顶栏交卷入口、卡片内交卷按钮、Enter 键共用；取消则留在模考，不写成绩、不触发批改。
+// R8-④ 交卷二次确认：顶栏交卷入口、卡片内交卷按钮、Enter / Space 键共用；取消则留在模考，不写成绩、不触发批改。
 // 文案区分「有未做题」与「全部已作答」，防止把没答完的卷子当检查完的卷子误交。
 function requestExamSubmit() {
   if (!st.exam || st.exam.submit) return false;
@@ -4284,18 +4812,43 @@ function syncControls(){
   if ($('#kwClear')) $('#kwClear').hidden = !(st.kw || '');
   // R2 回填「答对后自动移出错题集」勾选态（normalizeState 保证 st.opts 一定存在，这里再防一手）。
   if ($('#cfgDropWrong')) $('#cfgDropWrong').checked = dropWrongOnCorrect();
+  // 自动备份设置回填：开关 + 间隔，并刷新「最近备份 / 本地快照数」提示。
+  if ($('#cfgAutoSync')) $('#cfgAutoSync').checked = !(st.sync && st.sync.auto === false);
+  if ($('#cfgSyncEvery')) $('#cfgSyncEvery').value = String((st.sync && st.sync.everyMin) || 5);
+  refreshSyncInfo();
   if ($('#appTitle')) $('#appTitle').textContent = active.subject.name + ' · 期末刷题';
   try { document.title = active.subject.name + ' · 期末刷题'; } catch (e) {}
   renderFilterSummary();
   applyUi();
 }
+// 当前题型计数来源：优先用本次筛选的后端 bank.typeCounts（随关键词/集合/标签/剩余题变化，忽略题型参数），
+// 尚未取到时回落科目注册表全库 counts（首屏/加载失败时的兜底）。
+function currentTypeCounts(){
+  const tc = bank.typeCounts;
+  if (tc && typeof tc === 'object') return {
+    single: Math.max(0, Number(tc.single) || 0), multi: Math.max(0, Number(tc.multi) || 0),
+    judge: Math.max(0, Number(tc.judge) || 0), short: Math.max(0, Number(tc.short) || 0),
+  };
+  return (active && active.subject && active.subject.counts) || {single:0, multi:0, judge:0, short:0};
+}
+// 局部刷新题型胶囊旁的数量（不重建复选框，保住焦点与勾选态）：只改 em[data-type-count] 文本。
+function refreshTypeCounts(){
+  const el = $('#types');
+  if (!el || typeof el.querySelectorAll !== 'function') return;
+  const counts = currentTypeCounts();
+  const ems = el.querySelectorAll('em[data-type-count]');
+  Array.from(ems || []).forEach(em => {
+    const key = em.getAttribute ? em.getAttribute('data-type-count') : '';
+    if (key && Object.prototype.hasOwnProperty.call(counts, key)) em.textContent = String(counts[key] || 0);
+  });
+}
 function buildTypes(){
   if (!active) return;
-  const counts = active.subject.counts || {single:0, multi:0, judge:0, short:0};
+  const counts = currentTypeCounts();
   const el = $('#types');
   if (!el) return;
   el.innerHTML = '<span class="ctl-label">题型（多选，不选=全部）</span>' + TYPE_DEFS.map(([v, t]) =>
-    `<label class="chk"><input type="checkbox" class="type-cb" value="${v}" ${st.types.includes(v) ? 'checked' : ''}><span>${t} <em>${counts[v] || 0}</em></span></label>`
+    `<label class="chk"><input type="checkbox" class="type-cb" value="${v}" ${st.types.includes(v) ? 'checked' : ''}><span>${t} <em data-type-count="${v}">${counts[v] || 0}</em></span></label>`
   ).join('');
   el.querySelectorAll('input[type=checkbox]').forEach(cb => {
     cb.onchange = () => {
@@ -4313,6 +4866,7 @@ function resetView(clearPicks){
   answerHiddenId = 0;
   st.idx = 0;
   st.exam = null;
+  restoreLastIdPending = false; // 用户主动改筛选/顺序/集合：不按旧 lastId 跳题
   if (clearPicks) st.picks = {};
   orderCache = {key: '', list: []};
   cancelExamLoad();
@@ -4346,6 +4900,7 @@ function applyModeSwitch(nextMode){
   st.revealed = {};
   st.done = {};
   st.exam = null;
+  restoreLastIdPending = false; // 切换模式清空本轮进度，不按旧 lastId 定位
   orderCache = {key: '', list: []};
   cancelExamLoad();
   examQuestions = new Map();
@@ -4832,7 +5387,7 @@ function parseRecordText(text){
     return {error: `这份备份属于「${obj.subject}」，当前页面是「${active.subject.name}」`};
   }
   const raw = (obj.state && typeof obj.state === 'object' && !Array.isArray(obj.state)) ? obj.state : obj;
-  const known = ['attempts', 'wrong', 'right', 'done', 'revealed', 'picks', 'types', 'collection', 'mode', 'idx', 'order', 'wrongSort', 'kw', 'chapter', 'points', 'exam', 'ui', 'opts'];
+  const known = ['attempts', 'wrong', 'right', 'done', 'revealed', 'picks', 'types', 'collection', 'mode', 'idx', 'order', 'wrongSort', 'kw', 'chapter', 'points', 'exam', 'ui', 'opts', 'sync', 'lastId'];
   if (!known.some(k => k in raw)) return {error: '文本里没有刷题学习记录字段'};
   return {state: normalizeState(raw)};
 }
@@ -4852,6 +5407,7 @@ function applyImportedState(nextState){
   examState.error = null;
   examState.empty = false;
   bank.needReload = true;
+  restoreLastIdPending = true; // 导入后按导入状态的 lastId/idx 恢复位置
   syncControls();
   buildTypes();
   renderTagControls();
@@ -4864,6 +5420,40 @@ function setRecordMsg(text, cls){
   el.textContent = text || '';
   el.className = 'record-msg' + (cls ? ' ' + cls : '');
 }
+// 渲染记录备份弹窗内的本地滚动快照列表：最新在前，每项带一键恢复。
+function renderRecordSnaps(){
+  const box = $('#recordSnaps');
+  if (!box) return;
+  const items = active && active.snaps && typeof active.snaps.list === 'function' ? active.snaps.list() : [];
+  if (!items.length) {
+    box.innerHTML = '<div class="stat">暂无本地快照（每次保存学习记录时自动生成，最多保留 10 份，内容相同自动去重）</div>';
+    return;
+  }
+  box.innerHTML = items.map(it => {
+    const when = it.at ? new Date(it.at).toLocaleString() : '未知时间';
+    const sm = (it.summary && typeof it.summary === 'object') ? it.summary : {};
+    return `<div class="snap-item" role="listitem"><span>${esc(when)} · 已做 ${Number(sm.done) || 0} / 正确 ${Number(sm.right) || 0} / 错题 ${Number(sm.wrong) || 0} · ${Number(it.bytes) || 0} B</span>`
+      + `<button type="button" class="link-btn" data-snap="${Number(it.slot) || 0}">恢复此快照</button></div>`;
+  }).join('');
+}
+// 用本地滚动快照覆盖当前科目记录：快照正文按状态 JSON 保存；校验归属后二次确认恢复。
+function restoreSnapshot(slot){
+  if (!active || !active.snaps) return false;
+  const text = active.snaps.readText(slot);
+  if (!text) { setRecordMsg('这份快照已不存在或读取失败。', 'warn'); return false; }
+  let raw = null;
+  try { raw = JSON.parse(text); } catch (e) { raw = null; }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { setRecordMsg('快照内容已损坏，无法恢复。', 'warn'); return false; }
+  const parsed = parseRecordText(JSON.stringify({
+    app: RECORD_APP, version: 1, subject: active.subject.name, subjectKey: active.key, state: raw,
+  }));
+  if (parsed.error) { setRecordMsg(parsed.error, 'warn'); return false; }
+  if (!globalConfirm('用这份本地快照覆盖当前学习记录吗？当前进度会被替换。')) return false;
+  applyImportedState(parsed.state);
+  setRecordMsg('已从本地快照恢复并保存到本机浏览器。', 'ok');
+  renderRecordSnaps();
+  return true;
+}
 function openRecordModal(){
   const mm = $('#modeModal'), hm = $('#helpModal'), sm = $('#statsModal'), jm = $('#jumpModal');
   if ((mm && !mm.hidden) || (hm && !hm.hidden) || (sm && !sm.hidden) || (jm && !jm.hidden)) return;
@@ -4874,6 +5464,7 @@ function openRecordModal(){
   const ta = $('#recordText');
   if (ta) ta.value = buildRecordText();
   setRecordMsg('已生成当前记录备份；换手机或清缓存前请先复制/下载保存。');
+  renderRecordSnaps();
   rm.hidden = false;
   if ($('#recordClose')) $('#recordClose').focus();
 }
@@ -5075,8 +5666,17 @@ document.addEventListener('click', e => {
   const recordModal = $('#recordModal');
   if (recordModal && !recordModal.hidden) {
     const rb = e.target.closest('[data-r]');
-    if (rb) { e.preventDefault(); recordAction(rb.dataset.r); }
-    else if (e.target === recordModal) closeRecordModal();
+    if (rb) { e.preventDefault(); recordAction(rb.dataset.r); return; }
+    const snapBtn = e.target.closest('[data-snap]');
+    if (snapBtn) { e.preventDefault(); restoreSnapshot(Number(snapBtn.dataset.snap)); return; }
+    if (e.target === recordModal) closeRecordModal();
+    return;
+  }
+  const resetModal = $('#resetModal');
+  if (resetModal && !resetModal.hidden) {
+    const rsb = e.target.closest('[data-reset]');
+    if (rsb) { e.preventDefault(); resetAction(rsb.dataset.reset); }
+    else if (e.target === resetModal) closeResetModal();
     return;
   }
   const uiModal = $('#uiModal');
@@ -5133,8 +5733,26 @@ document.addEventListener('click', e => {
     if (helpInPanel && helpInPanel.dataset.h === 'open') { e.preventDefault(); closePanel(); openHelp(); return; }
     const wbInPanel = e.target.closest('[data-w]');
     if (wbInPanel) { wrongAction(wbInPanel.dataset.w); return; }
+    // 设置抽屉内的「重新刷题」「立即备份」按钮：与桌面主分支同一套处理函数。
+    const resetInPanel = e.target.closest('[data-reset]');
+    if (resetInPanel) {
+      e.preventDefault();
+      if (resetInPanel.dataset.reset === 'open') closePanel();
+      resetAction(resetInPanel.dataset.reset);
+      return;
+    }
+    const syncInPanel = e.target.closest('[data-sync]');
+    if (syncInPanel) {
+      e.preventDefault();
+      if (syncInPanel.dataset.sync === 'now') syncNowAction();
+      return;
+    }
     return;
   }
+  const syncBtn = e.target.closest('[data-sync]');
+  if (syncBtn) { e.preventDefault(); if (syncBtn.dataset.sync === 'now') syncNowAction(); return; }
+  const resetBtn = e.target.closest('[data-reset]');
+  if (resetBtn) { e.preventDefault(); resetAction(resetBtn.dataset.reset); return; }
   const uiBtn = e.target.closest('[data-u]');
   if (uiBtn) { e.preventDefault(); closePcSettings(); uiAction(uiBtn.dataset.u); return; }
   const recBtn = e.target.closest('[data-rec]');
@@ -5222,6 +5840,11 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Escape') { e.preventDefault(); closeRecordModal(); }
     return;
   }
+  const resetModal = $('#resetModal');
+  if (resetModal && !resetModal.hidden) {
+    if (e.key === 'Escape') { e.preventDefault(); closeResetModal(); }
+    return;
+  }
   const uiModal = $('#uiModal');
   if (uiModal && !uiModal.hidden) {
     if (e.key === 'Escape') { e.preventDefault(); closeUiModal(); }
@@ -5285,7 +5908,7 @@ document.addEventListener('keydown', e => {
     if (KEYMAP.hasOwnProperty(k) && dispOpts[KEYMAP[k]]) { e.preventDefault(); examPick(q, dispOpts[KEYMAP[k]].key); return; }
     if (k === 'arrowright' || k === 'j') { e.preventDefault(); st.exam.no = Math.min(list.length - 1, st.exam.no + 1); save(); render(); }
     else if (k === 'arrowleft' || k === 'k') { e.preventDefault(); st.exam.no = Math.max(0, st.exam.no - 1); save(); render(); }
-    else if (k === 'enter') { e.preventDefault(); requestExamSubmit(); }
+    else if (k === 'enter' || k === ' ') { e.preventDefault(); requestExamSubmit(); }
     return;
   }
   if (m === 'mem') {
@@ -5310,8 +5933,8 @@ document.addEventListener('keydown', e => {
   else if (k === 's') { e.preventDefault(); toggleWrongSet(q); }
   else if (k === 'c') { e.preventDefault(); markByKey(true); }
   else if (k === 'x') { e.preventDefault(); markByKey(false); }
-  else if (k === ' ') { e.preventDefault(); toggleReveal(q); }
-  else if (k === 'enter') {
+  // Space 与 Enter 完全等价：有选择就判定，已判定就下一题，未选答案时显示答案；显隐答案只保留 Ctrl+Enter。
+  else if (k === 'enter' || k === ' ') {
     e.preventDefault();
     const v = window.__v;
     if (v && v.id === q.id) { next(); return; }
@@ -5352,6 +5975,18 @@ function bindControls(){
     bank.needReload = true;
     render();
   };
+  // 自动备份设置：开关与间隔写入 st.sync（带 syncAt 跨设备按新者胜），立即重排定时器。
+  const autoCb = $('#cfgAutoSync'), syncEvery = $('#cfgSyncEvery');
+  if (autoCb) autoCb.onchange = () => {
+    st.sync = normalizeSync(Object.assign({}, st.sync, {auto: !!autoCb.checked, syncAt: Date.now()}));
+    save();
+    applyAutoSync();
+  };
+  if (syncEvery) syncEvery.onchange = () => {
+    st.sync = normalizeSync(Object.assign({}, st.sync, {everyMin: Number(syncEvery.value) || 5, syncAt: Date.now()}));
+    save();
+    applyAutoSync();
+  };
 }
 
 // ---- 初始化 ----
@@ -5367,6 +6002,7 @@ function initSpa(){
   }
   active = ensureRuntime(initialSubject);
   st = active.st;
+  restoreLastIdPending = true; // 首次加载（含刷新）按 lastId 恢复位置
   kw = st.kw || '';
   resetPointSearch();
   heldId = 0;
@@ -5382,6 +6018,13 @@ function initSpa(){
     window.addEventListener('popstate', () => {
       const key = readSubjectFromUrl();
       if (key && findSubject(key)) setSubjectKey(key, {history: false});
+    });
+  }
+  // 页面切到后台时立即补一次自动备份（只处理 dirty；不做 beforeunload 发请求，避免页面卸载打断上传）。
+  if (typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+      const hidden = document.hidden === true || document.visibilityState === 'hidden';
+      if (hidden) triggerAutoSyncNow();
     });
   }
   syncControls();
@@ -5426,7 +6069,7 @@ window.__api = {
   switchSubject: (key) => setSubjectKey(key, {history: true}), setSubjectKey, migrateLocalKeys, lsKeyFor,
   PAGE_SIZE, bank: () => bank.items.slice(), bankState: () => ({
     items: bank.items.slice(), total: bank.total, nextOffset: bank.nextOffset, hasMore: bank.hasMore,
-    baseOffset: bank.baseOffset, bankVersion: bank.bankVersion,
+    baseOffset: bank.baseOffset, bankVersion: bank.bankVersion, typeCounts: bank.typeCounts ? Object.assign({}, bank.typeCounts) : null,
     loadedOnce: bank.loadedOnce, loading: bank.loading, loadingMore: bank.loadingMore,
     error: bank.error, moreError: bank.moreError, query: bank.queryDesc, params: bank.queryParams,
     querySig: bank.querySig,
@@ -5434,7 +6077,7 @@ window.__api = {
   loadMore, retryLoad: () => startBankReload(), maybePrefetch, whenIdle,
   wrongIdsFor, fetchQuestionsByIds, exportBook, formatWrongBookText,
   // 渲染与交互
-  pool, basePool, render, buildTypes, syncControls, chooseKey, judge, markByKey, isJudgeLocked, next, prev, reveal,
+  pool, basePool, render, buildTypes, currentTypeCounts, refreshTypeCounts, syncControls, chooseKey, judge, markByKey, isJudgeLocked, next, prev, reveal,
   toggleReveal, toggleWrongSet,
   // R7 暴露给回归测试：完成态判定、完成卡片与操作按钮的行为函数。
   isQuizMode, roundFinished, endReached, doneCardHtml, showEndHint, switchCollection, restartRound,
@@ -5463,6 +6106,12 @@ window.__api = {
   hasModeProgress, applyModeSwitch, requestModeSwitch, modeModalAction,
   openHelp, closeHelp, buildRecordText, parseRecordText, applyImportedState,
   openRecordModal, closeRecordModal, recordAction, openRecordAction, showCloudToast,
+  renderRecordSnaps, restoreSnapshot,
+  // 自动备份 / 重新刷题 / 上次题号恢复（R10）
+  snapshotLocal, normalizeSync, refreshSyncInfo, applyAutoSync, stopAutoSyncTimer, triggerAutoSyncNow, syncNowAction,
+  resetProgress, openResetModal, closeResetModal, resetAction, clearSessionKeptFor, restoreStoredIdx,
+  autoSyncState: () => ({on: autoSyncTimerOn, owner: autoSyncOwner}),
+  autoSyncTick: () => (cloudMgr && typeof cloudMgr.autoSyncTick === 'function' ? cloudMgr.autoSyncTick() : Promise.resolve(null)),
   pcSettingsOpen, openPcSettings, closePcSettings, togglePcSettings, pcCloudOpen, openPcCloud, closePcCloud,
   positionPcCloud, syncPcCloudEntry, openPanel, closePanel, panelAction, panelIsOpen, initMobilePanel,
   applyUi, effectiveUi, setUiCompact, setUiModule, resetUi, openUiModal, closeUiModal, uiAction,

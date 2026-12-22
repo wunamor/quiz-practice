@@ -31,6 +31,17 @@ DEFAULT_PORT = 8765
 MAX_BODY_BYTES = 8 * 1024 * 1024
 
 
+def _console_print(text):
+    """写一行到控制台；pythonw 没有 stdout 时静默跳过，避免启动即崩。"""
+    stream = sys.stdout
+    if stream is None:
+        return
+    try:
+        print(text, file=stream, flush=True)
+    except OSError:
+        pass
+
+
 def subjects_root(root=None):
     """返回科目根目录：期末考试\题目\。"""
     return os.path.join(root or ROOT, SUBJECTS_DIRNAME)
@@ -247,7 +258,9 @@ def create_server(port=0, root=None):
 def run(port=DEFAULT_PORT, open_browser=True):
     """启动服务；端口已被本服务占用时只打开浏览器，不重复起进程。"""
     if port and open_browser and probe_existing(port):
-        webbrowser.open('http://127.0.0.1:%d/' % port)
+        url = 'http://127.0.0.1:%d/' % port
+        _console_print('本地刷题服务已在运行：%s' % url)
+        webbrowser.open(url)
         return 0
     server = None
     for offset in range(20):
@@ -257,12 +270,12 @@ def run(port=DEFAULT_PORT, open_browser=True):
         except OSError:
             continue
     if server is None:
-        print('端口 %d 附近都被占用，无法启动本地刷题服务。' % port)
+        _console_print('端口 %d 附近都被占用，无法启动本地刷题服务。' % port)
         return 1
     actual_port = server.server_address[1]
     url = 'http://127.0.0.1:%d/' % actual_port
-    print('期末刷题本地服务已启动：%s' % url)
-    print('关闭本进程即可停止服务（Ctrl+C）。')
+    _console_print('期末刷题本地服务已启动：%s' % url)
+    _console_print('关闭本窗口或按 Ctrl+C 可停止服务。')
     if open_browser:
         threading.Timer(0.25, lambda: webbrowser.open(url)).start()
     try:
@@ -283,5 +296,9 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.stdout.reconfigure(encoding='utf-8')
+    # pythonw 下 stdout/stderr 可能为 None，必须先判断再设置编码。
+    if sys.stdout is not None:
+        sys.stdout.reconfigure(encoding='utf-8')
+    if sys.stderr is not None:
+        sys.stderr.reconfigure(encoding='utf-8')
     sys.exit(main())

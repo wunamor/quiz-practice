@@ -1,22 +1,27 @@
 @echo off
 chcp 65001 >nul
 setlocal
-set "SERVER=%~dp0_工具\quiz_server.py"
-set "BUNDLED=C:\Users\Study\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\pythonw.exe"
+title 期末刷题本地服务
+set "SERVER=%~dp0_工具\local_preview_server.mjs"
 
-if exist "%BUNDLED%" (
-  start "" "%BUNDLED%" "%SERVER%" --open
-  exit /b 0
+rem 启动本地预发布预览服务（Node）：显示本工作区未发布的新版 SPA 与本地题库，不连 MySQL。
+where node >nul 2>nul
+if not %errorlevel%==0 (
+  echo 没找到 Node.js，请先安装 Node.js 18 或更高版本。
+  pause
+  exit /b 1
 )
-where pythonw >nul 2>nul
-if %errorlevel%==0 (
-  start "" pythonw "%SERVER%" --open
-  exit /b 0
+
+echo 正在启动期末刷题本地预览（当前工作区未发布版本），请稍候...
+if "%~1"=="" (
+  node "%SERVER%" --open
+) else (
+  node "%SERVER%" %*
 )
-where python >nul 2>nul
-if %errorlevel%==0 (
-  start "" /min python "%SERVER%" --open
-  exit /b 0
+set "RC=%ERRORLEVEL%"
+if not "%RC%"=="0" (
+  echo.
+  echo 本地预览启动失败（退出码 %RC%）。
+  pause
 )
-echo 没找到 Python，请先安装 Python 3.8 或更高版本。
-pause
+exit /b %RC%

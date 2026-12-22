@@ -330,6 +330,12 @@ def parse_text(text, source=''):
                 if sm:
                     scores.append(sm.group('s'))
                 continue
+            # 学习通把「我的答案/正确答案」的长答案值（多选写成 `:选项1; 选项2; ...`）再次输出成正文行：
+            # 这类行以冒号开头或与已记录的答案值重复，混进题干会吞并选项/造成段落重复，直接丢弃。
+            if re.match(r'^\s*[:：]', ln):
+                continue
+            if len(ln) >= 40 and any(v and (ln == v or ln.startswith(v) or v.startswith(ln)) for _, v in answers):
+                continue
             stem += '\n' + ln
 
         # 题干里其实混了选项（一行写完）
@@ -832,6 +838,74 @@ def _resolve_question_explain(raw, qtype, answer, options, override):
     return explain, explain_source
 
 
+# AI 整理解析质量门口径与识别正则：题干子串、单选干扰项/错因、判断错题错因词。
+AI_EXPLAIN_SOURCE = 'AI整理'
+AI_EXPLAIN_CUE_RE = re.compile(
+    r'不是|并非|不包括|不属于|不能|错在|有误|错误|混淆|颠倒|片面|夸大|缩小|绝对|'
+    r'排除|无关|偷换|以偏概全|说反了|不对|不正确|不准确|不选|不属|误')
+AI_EXPLAIN_REASON_RE = re.compile(
+    r'错误|错|反了|有误|不正确|不对|不准确|片面|混淆|误|不是|并非|而非|而不是|不能|只有|'
+    r'颠倒|夸大|缩小|绝对|说成|并未|没有|尚未|不需要|不仅仅|旧表述|沿用的是|不存在|不属于|模糊|未|无需')
+AI_EXPLAIN_PUNC_RE = re.compile(r'[\s"“”\'‘’（）()《》〈〉【】\[\]。，,、？?：:；;！!—\-…·]')
+
+
+def _explain_plain(text):
+    """去掉标点与空白，便于比较解析是否点名了选项正文或复述题干。"""
+    return AI_EXPLAIN_PUNC_RE.sub('', text or '')
+
+
+def _explain_cites_option(option_text, explain):
+    """判断单选解析是否点名某选项：多字选项看去标点正文，单字选项须带引号或“X项”。"""
+    opt = _explain_plain(option_text)
+    if not opt:
+        return False
+    if len(opt) >= 2:
+        return opt in _explain_plain(explain)
+    for left, right in (('“', '”'), ('"', '"'), ("'", "'"), ('‘', '’'), ('「', '」'), ('『', '』')):
+        if left + opt + right in explain:
+            return True
+    return bool(re.search(r'(?:[A-J]\s*)?' + re.escape(opt) + r'\s*项', explain))
+
+
+def _ai_explain_problems(q):
+    """校验单道 AI 整理解析，返回不合格原因列表；无问题时返回空列表。"""
+    explain = (q.get('explain') or '').strip()
+    if not explain:
+        return ['解析为空']
+    problems = []
+    stem = re.sub(r'\s+', '', q.get('stem') or '')
+    if re.sub(r'\s+', '', explain) in stem:
+        problems.append('解析是题干子串')
+    qtype = q.get('type')
+    if qtype == 'single':
+        if not AI_EXPLAIN_CUE_RE.search(explain):
+            problems.append('单选解析未说明错因/排除理由')
+        answer = set(q.get('answerLetters') or '')
+        wrong_options = [o for o in (q.get('options') or []) if o.get('key') not in answer]
+        if not any(_explain_cites_option(o.get('text'), explain) for o in wrong_options):
+            problems.append('单选解析未点名错误选项')
+    elif qtype == 'judge' and q.get('answerLetters') == 'B' and not AI_EXPLAIN_REASON_RE.search(explain):
+        problems.append('判断错题解析缺少错因词')
+    return problems
+
+
+def validate_ai_explains(qs, verbose=True):
+    """执行 AI 整理解析质量门：返回不合格项列表；有错误时由构建入口中止并保留旧产物。"""
+    errors = []
+    for q in qs:
+        if (q.get('explainSource') or '') != AI_EXPLAIN_SOURCE:
+            continue
+        for problem in _ai_explain_problems(q):
+            errors.append(f"题目 {q.get('id')}（{TYPE_CN.get(q.get('type'), q.get('type'))}）：{problem}")
+    if errors and verbose:
+        print(f'  ⚠ AI 整理解析质量门未通过：{len(errors)} 处（不得为题干子串；单选须点名错误选项并说明错因；判断错题须含错因词）')
+        for line in errors[:20]:
+            print('    - ' + line)
+        if len(errors) > 20:
+            print(f'    - …另有 {len(errors) - 20} 处')
+    return errors
+
+
 def build_structured_question(raw, override=None):
     """把一条结构化原始题转成统一题库字段，并应用人工覆盖。"""
     override = override or {}
@@ -972,6 +1046,9 @@ def build(data_dir, out_dir, verbose=True):
             tag = labels['questions'][str(q['id'])]
             q['chapter'] = tag['chapter']
             q['points'] = tag['points']
+    # AI 整理解析质量门：不合格时在写任何生成物前中止，避免坏解析进入题库与线上。
+    if validate_ai_explains(qs, verbose):
+        raise SystemExit(1)
     counts = Counter(q['type'] for q in qs)
     if verbose:
         print('\n题库统计（去重后）：')

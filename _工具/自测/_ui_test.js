@@ -67,7 +67,11 @@ function createEnv(sharedStore, opts) {
     '#shortcutBtn': mkEl({}), '#helpModal': mkEl({ hidden: true }), '#helpClose': mkEl({}),
     '#recordBtn': mkEl({}), '#recordModal': mkEl({ hidden: true }), '#recordText': mkEl({ value: '' }),
     '#recordMsg': mkEl({}), '#recordClose': mkEl({}), '#recordExport': mkEl({}), '#recordCopy': mkEl({}),
-    '#recordDownload': mkEl({}), '#recordImport': mkEl({}),
+    '#recordDownload': mkEl({}), '#recordImport': mkEl({}), '#recordSnaps': mkEl({}),
+    // 本轮新增：重新刷题确认弹窗。
+    '#resetModal': mkEl({ hidden: true }), '#resetHard': mkEl({ checked: false }),
+    '#resetBackup': mkEl({ checked: true }), '#resetCancel': mkEl({}), '#resetConfirm': mkEl({}),
+    '#resetProgressBtn': mkEl({}),
     '#uiBtn': mkEl({}), '#uiModal': mkEl({ hidden: true }), '#uiClose': mkEl({}),
     '#uiCompact': mkEl({ checked: false }), '#uiModules': mkEl({}),
     '#pcSettingsBtn': mkEl({}), '#pcSettingsMenu': mkEl({ hidden: true }),
@@ -190,6 +194,31 @@ const wrongDisp = (q) => api.displayOptions(q).map((o) => o.key).find((k) => !co
   ok(getSt().picks[multiQ.id].join('') === multiQ.answerLetters.split('').sort().join(''), '多选内部仍保存原始答案键');
   await sleep(750);
 
+  // Space 与 Enter 完全等价：未选答案显示答案、已选答案判定、已判定进入下一题。
+  reset();
+  const spSingle = api.BANK.find((q) => q.type === 'single');
+  getSt().idx = api.pool().findIndex((q) => q.id === spSingle.id);
+  api.render();
+  fire('keydown', { key: ' ' });
+  ok(getSt().revealed[spSingle.id] === 1 && els['#box'].innerHTML.includes('答案：'),
+    '未选答案时按 Space 显示答案（与 Enter 相同）');
+  reset();
+  getSt().idx = api.pool().findIndex((q) => q.id === multiQ.id);
+  api.render();
+  correctDisp(multiQ).split('').forEach((k) => fire('keydown', { key: k.toLowerCase() }));
+  fire('keydown', { key: ' ' });
+  ok(getSt().attempts[multiQ.id].total === 1 && getSt().attempts[multiQ.id].wrong === 0,
+    '已选答案时按 Space 直接判定（多选不再只是显示答案）');
+  await sleep(750);
+  reset();
+  const spWrong = api.BANK.find((q) => q.type === 'single');
+  getSt().idx = api.pool().findIndex((q) => q.id === spWrong.id);
+  api.render();
+  fire('keydown', { key: wrongDisp(spWrong).toLowerCase() });
+  const spIdx = getSt().idx;
+  fire('keydown', { key: ' ' });
+  ok(getSt().idx === spIdx + 1, '已判定后按 Space 进入下一题（与 Enter 相同）');
+
   console.log('\n[5] 错题集合排序：错误次数 / 错误率');
   const qs = api.BANK.filter((q) => q.answerLetters).slice(0, 3).map((q) => q.id);
   api.setState({
@@ -237,6 +266,13 @@ const wrongDisp = (q) => api.displayOptions(q).map((o) => o.key).find((k) => !co
   const judgeCount = api.BANK.filter((q) => q.type === 'judge').length;
   ok(exam && exam.ids.length === Math.min(10, judgeCount), `多选勾判断 → 模考只抽判断，实际 ${examQs.length} 题`);
   ok(examQs.every((q) => q.type === 'judge'), '模考题全部来自当前题型筛选');
+  fire('keydown', { key: 'Enter' });
+  ok(getSt().exam.submit === true, '模考按 Enter 交卷（保持原行为）');
+  reset();
+  api.setState({ mode: 'exam', types: ['judge'], collection: 'all', idx: 0 });
+  api.syncControls(); els['#mode'].value = 'exam'; api.render();
+  fire('keydown', { key: ' ' });
+  ok(getSt().exam.submit === true, '模考按 Space 同样交卷（与 Enter 完全一致）');
   ok(els['#context'].innerHTML.includes('全部题目') && els['#context'].innerHTML.includes('全真模考'), '模考标题提示当前集合与模式');
   reset();
   els['#mode'].value = 'quiz'; api.render();
@@ -335,6 +371,7 @@ const wrongDisp = (q) => api.displayOptions(q).map((o) => o.key).find((k) => !co
     && saved.types.slice().sort().join(',') === 'judge,single' && saved.idx === 1,
     '配置与当前题号已写入状态');
   const savedIdx = saved.idx, savedPoolLen = api.pool().length;
+  const savedQid = api.pool()[savedIdx].id;
   const env2 = createEnv(env.store);
   ok(env2.api.st().mode === 'quiz' && env2.els['#mode'].value === 'quiz', '刷新后恢复上次模式');
   ok(env2.api.st().types.slice().sort().join(',') === 'judge,single'
@@ -346,7 +383,11 @@ const wrongDisp = (q) => api.displayOptions(q).map((o) => o.key).find((k) => !co
   ok(env2.els['#kw'].value === 'Python' && env2.els['#kwClear'].hidden === false
     && env2.api.basePool().every((q) => q.stem.toLowerCase().includes('python')),
     '刷新后恢复搜索关键词并应用筛选');
-  ok(env2.api.st().idx === savedIdx && env2.api.pool().length === savedPoolLen, '刷新后回到上次题号（题池长度一致）');
+  // 本轮 #4a：刷新后按 lastId 恢复题目；随机顺序重新洗牌，题号可能变化，但展示的仍是上次那道题。
+  const restoredIdx = env2.api.st().idx;
+  ok(env2.api.pool().length === savedPoolLen && restoredIdx >= 0
+    && env2.api.pool().findIndex((q) => q.id === savedQid) === restoredIdx
+    && env2.api.pool()[restoredIdx].id === savedQid, '刷新后按 lastId 回到上次题目（题池长度一致）');
   ok(env2.api.st().modeTipDismissed === true, '刷新后仍记住“不再提示”');
   env2.els['#mode'].value = 'mem'; env2.els['#mode'].onchange();
   ok(env2.els['#modeModal'].hidden === true && env2.api.st().mode === 'mem' && env2.api.st().idx === 0,
@@ -446,6 +487,8 @@ const wrongDisp = (q) => api.displayOptions(q).map((o) => o.key).find((k) => !co
   api.setState({ mode: 'quiz', types: [], collection: 'all', order: 'seq', kw: '', idx: 1 });
   api.syncControls(); render();
   const helpSnap = JSON.stringify(getSt());
+  ok(html.includes('<dt><kbd>Space</kbd> / <kbd>Enter</kbd></dt><dd>提交已选答案（多选用它判定）；已判题时进入下一题；未选答案时显示答案</dd>'),
+    '快捷键大全：Space 与 Enter 合并为同一行语义');
   fire('keydown', { key: '?' });
   ok(els['#helpModal'].hidden === false, '按 ? 打开快捷键大全');
   fire('keydown', { key: 'ArrowRight' });
@@ -584,8 +627,13 @@ const wrongDisp = (q) => api.displayOptions(q).map((o) => o.key).find((k) => !co
   envS.api.syncControls(); envS.api.render();
   envS.els['#mode'].value = 'quiz';
   envS.api.next();
-  ok(Object.keys(staticStore).length === 1 && stateCalls() === 0
-    && envS.els['#saveState'].textContent.includes('本机浏览器'), '静态模式只写 localStorage，保存后不发起接口请求');
+  // 本轮新增本地滚动快照：除主记录外还会写 ::snap::<slot> 与 ::snapIndex，但都只在本机 localStorage。
+  const staticKeys = Object.keys(staticStore);
+  const staticBase = staticKeys.find((k) => !k.includes('::snap'));
+  ok(staticBase === 'xxtquiz::刷题模板案例 · 期末刷题' && staticKeys.length >= 3
+    && staticKeys.every((k) => k === staticBase || k.startsWith(staticBase + '::snap::') || k === staticBase + '::snapIndex')
+    && stateCalls() === 0 && envS.els['#saveState'].textContent.includes('本机浏览器'),
+    '静态模式只写 localStorage（主记录 + 本地快照），保存后不发起接口请求');
   const envS2 = createEnv(staticStore, staticOpts);
   ok(envS2.api.st().idx === 3 && envS2.api.st().attempts['1'].total === 1 && stateCalls() === 0,
     '静态模式刷新后从 localStorage 恢复学习记录与题号');
@@ -905,6 +953,283 @@ const wrongDisp = (q) => api.displayOptions(q).map((o) => o.key).find((k) => !co
     ok(pExamIds.length === 4 && pTypes.filter(t => t === 'single').length === 2
       && pTypes.filter(t => t === 'multi').length === 1 && pTypes.filter(t => t === 'judge').length === 1,
       'R9 按科目配比组卷：2 单选 + 1 多选 + 1 判断');
+  }
+
+  console.log('\n[21] 单科页本轮：题型计数 / 重新刷题 / held 跳题 / lastId 恢复 / 本地快照');
+  {
+    // ---- #1 题型计数随集合与关键词变化，且不受已选题型影响 ----
+    const envC = createEnv({});
+    const cApi = envC.api;
+    const grp = (q) => (['single', 'multi', 'judge'].includes(q.type) ? q.type : 'short');
+    const tally = (list) => {
+      const out = {single: 0, multi: 0, judge: 0, short: 0};
+      list.forEach((q) => { out[grp(q)] += 1; });
+      return out;
+    };
+    const sameCounts = (a, b) => ['single', 'multi', 'judge', 'short'].every((k) => a[k] === b[k]);
+    cApi.setState({mode: 'quiz', collection: 'all', types: [], kw: '', order: 'seq', idx: 0});
+    ok(sameCounts(cApi.currentTypeCounts(), tally(cApi.BANK)), '#1 全库题型计数与题库一致');
+    cApi.setState({types: ['judge']});
+    ok(sameCounts(cApi.currentTypeCounts(), tally(cApi.BANK)), '#1 已选题型不改变计数（忽略 types）');
+    const kwQ = cApi.BANK.find((q) => q.stem && q.stem.length >= 4);
+    const kwSeg = kwQ.stem.slice(1, 4);
+    cApi.setState({types: [], kw: kwSeg}); cApi.setKw(kwSeg);
+    ok(sameCounts(cApi.currentTypeCounts(),
+      tally(cApi.BANK.filter((q) => (q.stem || '').toLowerCase().includes(kwSeg.toLowerCase())))),
+      '#1 关键词筛选后题型计数按匹配题集重算');
+    const wMini = cApi.BANK.slice(0, 3);
+    cApi.setState({kw: '', collection: 'wrong',
+      wrong: Object.fromEntries(wMini.map((q, i) => [q.id, {pick: '', at: i + 1}]))});
+    cApi.setKw('');
+    ok(sameCounts(cApi.currentTypeCounts(), tally(wMini)), '#1 错题集合只统计错题集内题目');
+    const ems = ['single', 'multi', 'judge', 'short'].map((k) => ({
+      key: k, textContent: '',
+      getAttribute: (n) => (n === 'data-type-count' ? k : null),
+    }));
+    envC.els['#types'].querySelectorAll = (sel) => (sel === 'em[data-type-count]' ? ems : []);
+    cApi.setState({collection: 'all', types: [], kw: '', wrong: {}});
+    cApi.setKw('');
+    cApi.refreshTypeCounts();
+    const allC = tally(cApi.BANK);
+    ok(ems.every((em) => em.textContent === String(allC[em.key])),
+      '#1 refreshTypeCounts 只回写题型胶囊旁数量');
+
+    // ---- #2 重新刷题：温和/彻底、备份下载、二次确认、弹窗互斥 ----
+    const envR = createEnv({});
+    const rApi = envR.api;
+    const rSt = () => rApi.st();
+    const qR = rApi.BANK.slice(0, 3);
+    const seedR = () => ({
+      mode: 'quiz', collection: 'all', types: [], kw: '', order: 'seq', idx: 2,
+      attempts: {[qR[0].id]: {total: 2, wrong: 1, lastWrongAt: 5, lastPick: 'A'}},
+      wrong: {[qR[0].id]: {pick: 'A', at: 5}, [qR[2].id]: {pick: 'B', at: 6}},
+      right: {[qR[1].id]: 1}, done: {[qR[1].id]: 1, [qR[0].id]: 0},
+      revealed: {[qR[1].id]: 1}, picks: {[qR[0].id]: ['A']},
+      opts: {dropWrongOnCorrect: true, optsAt: 1},
+    });
+    rApi.setState(seedR()); rApi.syncControls(); rApi.render();
+    ok(rApi.resetAction('open') === true && envR.els['#resetModal'].hidden === false
+      && envR.els['#resetHard'].checked === false && envR.els['#resetBackup'].checked === true,
+      '#2 打开弹窗默认温和模式并勾选先下载备份');
+    envR.fire('keydown', {key: 'Escape'});
+    ok(envR.els['#resetModal'].hidden === true, '#2 弹窗打开时 Esc 取消关闭');
+    rApi.openRecordModal();
+    ok(rApi.resetAction('open') === false && envR.els['#resetModal'].hidden === true,
+      '#2 其它弹窗打开时不叠加重新刷题弹窗');
+    rApi.closeRecordModal();
+    envR.fire('click', {target: {tagName: 'BUTTON', dataset: {reset: 'open'},
+      closest: (s) => (s === '[data-reset]' ? {dataset: {reset: 'open'}} : null)}, preventDefault() {}});
+    ok(envR.els['#resetModal'].hidden === false, '#2 设置区 [data-reset=open] 点击打开弹窗');
+    const downloads = [];
+    envR.document.createElement = () => {
+      const a = {download: '', click() { downloads.push(a.download); }};
+      return a;
+    };
+    const mild = rApi.resetAction('confirm');
+    ok(mild === true && downloads.length === 1 && /学习记录-\d{4}-\d{2}-\d{2}\.json$/.test(downloads[0])
+      && envR.els['#resetModal'].hidden === true, '#2 温和重置确认前先下载 .json 备份');
+    ok(Object.keys(rSt().done).length === 0 && Object.keys(rSt().revealed).length === 0
+      && Object.keys(rSt().picks).length === 0 && rSt().idx === 0 && rSt().exam === null
+      && rSt().attempts[qR[0].id].total === 2 && !!rSt().wrong[qR[0].id] && rSt().right[qR[1].id] === 1
+      && envR.els['#cloudToast'].textContent.includes('已重新开始刷题'),
+      '#2 温和重置清本轮进度，保留答题统计/已掌握/错题本');
+    rApi.setState(seedR()); rApi.syncControls(); rApi.render();
+    rApi.resetAction('open'); envR.els['#resetBackup'].checked = false;
+    const dlBefore = downloads.length;
+    ok(rApi.resetAction('confirm') === true && downloads.length === dlBefore,
+      '#2 取消勾选备份时重置不下载文件');
+    let hardAsked = 0;
+    const envHNo = createEnv({}, {confirm: (msg) => { hardAsked += 1; return /彻底重置/.test(msg) ? false : true; }});
+    const hNo = envHNo.api;
+    hNo.setState(seedR()); hNo.syncControls(); hNo.render();
+    hNo.resetAction('open'); envHNo.els['#resetHard'].checked = true;
+    const beforeHard = JSON.stringify(hNo.st().attempts);
+    ok(hNo.resetAction('confirm') === false && hardAsked === 1
+      && JSON.stringify(hNo.st().attempts) === beforeHard && Object.keys(hNo.st().done).length > 0
+      && envHNo.els['#resetModal'].hidden === false,
+      '#2 彻底重置二次确认取消时保留全部状态且弹窗不关闭');
+    const envHYes = createEnv({}, {confirm: (msg) => { hardAsked += 1; return /彻底重置/.test(msg); }});
+    const hYes = envHYes.api;
+    const hardDl = [];
+    envHYes.document.createElement = () => {
+      const a = {download: '', click() { hardDl.push(a.download); }};
+      return a;
+    };
+    hYes.setState(seedR()); hYes.syncControls(); hYes.render();
+    hYes.resetAction('open'); envHYes.els['#resetHard'].checked = true;
+    const hardOk = hYes.resetAction('confirm');
+    ok(hardOk === true && hardAsked === 2 && hardDl.length === 1
+      && Object.keys(hYes.st().attempts).length === 0 && Object.keys(hYes.st().right).length === 0
+      && Object.keys(hYes.st().wrong).length === 0 && hYes.st().idx === 0
+      && envHYes.els['#cloudToast'].textContent.includes('彻底重置'),
+      '#2 彻底重置确认后清空答题统计/已掌握/错题本并提示');
+
+    // ---- #3 held 持有题：仍在池中前进/池尾停留；离开集合夹到原位置 ----
+    const envHd = createEnv({});
+    const hApi = envHd.api;
+    const hSt = () => hApi.st();
+    const hPair = hApi.BANK.filter((q) => (q.type === 'single' || q.type === 'judge') && q.answerLetters).slice(0, 3);
+    const mkHeldWrong = () => Object.fromEntries(hPair.map((q, i) => [q.id, {pick: '', at: i + 1}]));
+    const setHeldState = (idx, drop) => {
+      hApi.setState({mode: 'quiz', collection: 'wrong', types: [], kw: '', order: 'seq', idx,
+        wrong: mkHeldWrong(), right: {}, attempts: {}, done: {},
+        opts: {dropWrongOnCorrect: drop, optsAt: 1}});
+      hApi.syncControls(); hApi.render();
+      return hApi.pool();
+    };
+    const ansOf = (q) => (q.answerLetters || '').split('').sort();
+    let hp = setHeldState(0, false);
+    hApi.judge(ansOf(hp[0]));
+    hApi.next();
+    ok(hSt().idx === 1 && hApi.pool()[1].id === hp[1].id,
+      '#3 持有题仍在池中（关闭移出）：next 前进一题');
+    hp = setHeldState(2, false);
+    hApi.judge(ansOf(hp[2]));
+    hApi.next();
+    ok(hSt().idx === 2 && hApi.pool()[2].id === hp[2].id,
+      '#3 池尾持有题仍在池中：next 停在最后一题不越界');
+    hp = setHeldState(1, true);
+    hApi.judge(ansOf(hp[1]));
+    ok(hSt().wrong[hp[1].id] === undefined, '#3 默认设置下答对后错题记录立即移出');
+    hApi.next();
+    const hpNext = hApi.pool();
+    ok(hpNext.length === 2 && hSt().idx === 1 && hpNext[1].id === hp[2].id,
+      '#3 持有题离开集合（中间位置）：next 取 min(原位置, 池尾) 即下一题');
+    hp = setHeldState(2, true);
+    hApi.judge(ansOf(hp[2]));
+    hApi.next();
+    const hpTail = hApi.pool();
+    ok(hpTail.length === 2 && hSt().idx === 1 && hpTail[1].id === hp[1].id,
+      '#3 池尾持有题离开集合：next 夹到新的池尾');
+
+    // ---- #4a lastId 恢复：刷新恢复位置、改筛选不跳回、剩余题离开集合定位后一题 ----
+    const sharedId = {};
+    const envIdA = createEnv(sharedId);
+    const idA = envIdA.api;
+    idA.setState({mode: 'quiz', collection: 'all', types: [], kw: '', order: 'seq', idx: 2});
+    idA.syncControls(); idA.render();
+    const idKey = Object.keys(sharedId).find((k) => k.startsWith('xxtquiz::') && !k.includes('::snap') && !k.endsWith('::cloud'));
+    const savedIdQ = idA.pool()[2];
+    ok(idA.st().lastId === savedIdQ.id && !!idKey && JSON.parse(sharedId[idKey]).lastId === savedIdQ.id,
+      '#4a render 记录当前题 lastId 并随本地存档落盘');
+    const envIdB = createEnv(sharedId);
+    ok(envIdB.api.st().idx === 2 && envIdB.api.pool()[2].id === savedIdQ.id,
+      '#4a 刷新后按 lastId 恢复上次题目位置');
+    envIdB.els['#kw'].value = '不存在的关键词xyz';
+    envIdB.els['#kw'].oninput();
+    envIdB.els['#kwClear'].onclick();
+    ok(envIdB.api.st().idx === 0 && envIdB.api.restoreLastIdPending() === false,
+      '#4a 改关键词并清空后保持第 1 题，不按旧 lastId 跳回');
+    envIdB.api.applyModeSwitch('mem');
+    ok(envIdB.api.restoreLastIdPending() === false, '#4a 切换模式清空 lastId 恢复标记');
+    const sharedGone = {};
+    const envG0 = createEnv(sharedGone);
+    const g0 = envG0.api;
+    g0.setState({mode: 'quiz', collection: 'remain', types: [], kw: '', order: 'seq', idx: 0,
+      right: {}, wrong: {}, attempts: {}, done: {}});
+    g0.syncControls(); g0.render();
+    const gKey = Object.keys(sharedGone).find((k) => k.startsWith('xxtquiz::') && !k.includes('::snap') && !k.endsWith('::cloud'));
+    const goneQ = g0.BANK[Math.min(4, g0.BANK.length - 2)];
+    const rawG = JSON.parse(sharedGone[gKey]);
+    rawG.right = {[String(goneQ.id)]: 1};
+    rawG.lastId = goneQ.id; rawG.idx = 0;
+    sharedGone[gKey] = JSON.stringify(rawG);
+    const envG = createEnv(sharedGone);
+    const gPool = envG.api.pool();
+    const expectGoneNext = g0.BANK.slice(g0.BANK.indexOf(goneQ) + 1).find((q) => !rawG.right[String(q.id)]);
+    const atG = expectGoneNext ? gPool.findIndex((q) => q.id === expectGoneNext.id) : -1;
+    ok(atG >= 0 && envG.api.st().idx === atG && gPool[atG].id === expectGoneNext.id
+      && envG.els['#cloudToast'].hidden === false
+      && envG.els['#cloudToast'].textContent.includes('上次题目已离开「剩余题」'),
+      '#4a 剩余题 lastId 已答对离开集合：定位到其后一题并轻提示');
+    const sharedF = {};
+    const envF0 = createEnv(sharedF);
+    const f0 = envF0.api;
+    f0.setState({mode: 'quiz', collection: 'all', types: [], kw: '', order: 'seq', idx: 3});
+    f0.syncControls(); f0.render();
+    const fKey = Object.keys(sharedF).find((k) => k.startsWith('xxtquiz::') && !k.includes('::snap') && !k.endsWith('::cloud'));
+    const rawF = JSON.parse(sharedF[fKey]);
+    rawF.lastId = 987654; rawF.idx = 3;
+    sharedF[fKey] = JSON.stringify(rawF);
+    const envF = createEnv(sharedF);
+    ok(envF.api.st().idx === 3, '#4a 非剩余题找不到 lastId 时回落存档 idx');
+
+    // ---- #4b 本地滚动快照：去重、10 份轮转、弹窗列表、恢复、损坏保护、配额降级 ----
+    const sharedS = {};
+    const envS = createEnv(sharedS);
+    const sApi = envS.api;
+    ok(!!sApi.snaps() && sApi.snaps().list().length === 0, '#4b 单科页挂载本地快照仓库（初始为空）');
+    sApi.openRecordModal();
+    ok(envS.els['#recordSnaps'].innerHTML.includes('暂无本地快照'), '#4b 无快照时备份弹窗显示空态说明');
+    sApi.closeRecordModal();
+    sApi.resetProgress(false);
+    const list1 = sApi.snaps().list();
+    sApi.resetProgress(false);
+    ok(list1.length === 1 && sApi.snaps().list().length === 1, '#4b 内容相同快照自动去重');
+    for (let i = 0; i < 12; i++) {
+      envS.els['#kw'].value = '轮转' + i;
+      envS.els['#kw'].oninput();
+    }
+    const list2 = sApi.snaps().list();
+    ok(list2.length === 10 && new Set(list2.map((it) => it.slot)).size === 10
+      && list2.every((it) => it.slot >= 0 && it.slot < 10), '#4b 环形保留最近 10 份，slot 不重复');
+    sApi.openRecordModal();
+    const snapsHtml = envS.els['#recordSnaps'].innerHTML;
+    ok((snapsHtml.match(/data-snap="/g) || []).length === 10 && snapsHtml.includes('恢复此快照'),
+      '#4b 备份弹窗列出 10 份快照并带恢复按钮');
+    sApi.closeRecordModal();
+    const sharedRS = {};
+    const envRS = createEnv(sharedRS);
+    const rs = envRS.api;
+    const qJ = rs.BANK.find((q) => (q.type === 'single' || q.type === 'judge') && q.answerLetters);
+    const posJ = rs.BANK.indexOf(qJ);
+    rs.setState({mode: 'quiz', collection: 'all', types: [], kw: '', order: 'seq', idx: posJ,
+      attempts: {}, wrong: {}, right: {}, done: {}, picks: {}, revealed: {}});
+    rs.syncControls(); rs.render();
+    rs.judge((qJ.answerLetters || '').split('').sort());
+    const snapA = rs.snaps().list()[0];
+    ok(!!snapA && snapA.summary.right >= 1 && snapA.summary.done >= 1,
+      '#4b 判题保存生成带已做/正确统计摘要的快照');
+    rs.resetProgress(false);
+    const snapsTwo = rs.snaps().list();
+    ok(snapsTwo.length === 2 && snapsTwo[0].slot !== snapsTwo[1].slot, '#4b 状态变化后新增一份快照');
+    const restored = rs.restoreSnapshot(snapA.slot);
+    ok(restored === true && rs.st().done[qJ.id] === 1
+      && rs.st().idx === rs.pool().findIndex((q) => q.id === qJ.id)
+      && envRS.els['#recordMsg'].textContent.includes('已从本地快照恢复'),
+      '#4b 恢复旧快照：回滚状态并按快照 lastId 定位题目');
+    const envRSNo = createEnv(sharedRS, {confirm: () => false});
+    const stateNo = JSON.stringify(envRSNo.api.st());
+    ok(envRSNo.api.restoreSnapshot(snapA.slot) === false && JSON.stringify(envRSNo.api.st()) === stateNo,
+      '#4b 取消确认时不改动当前状态');
+    const badSlot = envRSNo.api.snaps().list()[0].slot;
+    const badKey = Object.keys(envRSNo.store).find((k) => k.endsWith('::snap::' + badSlot));
+    envRSNo.store[badKey] = '{损坏';
+    ok(envRSNo.api.restoreSnapshot(badSlot) === false
+      && envRSNo.els['#recordMsg'].textContent.includes('损坏'),
+      '#4b 快照正文损坏时拒绝恢复并提示');
+    ok(envRSNo.api.restoreSnapshot(999) === false
+      && envRSNo.els['#recordMsg'].textContent.includes('不存在'),
+      '#4b 快照缺失时拒绝恢复并提示');
+    const qCore = envRSNo.window.QuizCore;
+    const qStore = {};
+    let failNextSnap = false;
+    const qStorage = {
+      getItem: (k) => (k in qStore ? qStore[k] : null),
+      setItem: (k, v) => {
+        if (failNextSnap && /::snap::\d+$/.test(k)) { failNextSnap = false; throw new Error('quota'); }
+        qStore[k] = String(v);
+      },
+      removeItem: (k) => { delete qStore[k]; },
+    };
+    const qSnaps = qCore.createSnapshotStore(qStorage, 'qkey');
+    for (let i = 0; i < 5; i++) qSnaps.write({idx: i, done: {}, right: {}, wrong: {}});
+    failNextSnap = true;
+    const qRes = qSnaps.write({idx: 99, done: {}, right: {}, wrong: {}});
+    ok(qRes.added === true && qRes.degraded === true && qSnaps.list().length === 3
+      && qSnaps.list()[0].summary.idx === 99
+      && String(qSnaps.readText(qSnaps.list()[0].slot)).includes('"idx":99'),
+      '#4b 配额不足时降级为保留最近 3 份快照');
   }
 
   console.log(fails ? `\n${fails} 项失败` : '\n全部通过');
