@@ -34,14 +34,26 @@
     return {compact: !!raw.compact, modules, updatedAt};
   }
 
-  // 刷题行为配置（目前只有「答对后自动移出错题集」开关）：默认开启，保持老版本行为；
-  // 只接受 boolean 的 dropWrongOnCorrect，脏数据/缺省一律回落到默认值。
+  // 刷题行为配置：「答对后自动移出错题集」开关默认开启保持老版本行为；填空判定模式默认宽松。
+  // 只接受已知值，脏数据/缺省一律回落到默认值。
   function normalizeOpts(raw) {
     const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
     return {
       dropWrongOnCorrect: typeof src.dropWrongOnCorrect === 'boolean' ? src.dropWrongOnCorrect : true,
+      answerMode: src.answerMode === 'strict' ? 'strict' : 'lenient',
       optsAt: Number.isFinite(+src.optsAt) ? Math.max(0, +src.optsAt) : 0,
     };
+  }
+
+  // 答题草稿：按题号保存输入框文本，只保留非空字符串，忽略脏键和脏值。
+  function normalizeNotes(raw) {
+    const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+    const out = {};
+    Object.keys(src).forEach(id => {
+      const v = src[id];
+      if (typeof v === 'string' && v.length > 0) out[id] = v;
+    });
+    return out;
   }
 
   // 自动备份设置（本地滚动快照 + 定时云同步）：默认开启、每 5 分钟、保留 10 份快照；
@@ -82,6 +94,8 @@
       // 最近一次展示的题目 id（刷新后按它定位全局题号；0 表示还没有记录）。
       lastId: Number.isFinite(+src.lastId) ? Math.max(0, Math.floor(+src.lastId)) : 0,
       picks: objCopy(src.picks),
+      // 解答/填空输入草稿（按题号保存文本），重绘与刷新后回填，避免输入内容被清空。
+      notes: normalizeNotes(src.notes),
       order: src.order === 'rand' ? 'rand' : 'seq',
       wrongSort: ['wrong', 'rate', 'recent', 'id'].includes(src.wrongSort) ? src.wrongSort : 'wrong',
       exam: src.exam && typeof src.exam === 'object' ? src.exam : null,
@@ -132,7 +146,7 @@
   // 是否已有真实学习数据（作答次数、错题或用户改过的界面配置），用于判断首次同步要不要上传。
   function hasData(s) {
     return !!(s && (Object.keys(s.attempts || {}).length > 0 || Object.keys(s.wrong || {}).length > 0
-      || (s.ui && +s.ui.updatedAt > 0)));
+      || Object.keys(s.notes || {}).length > 0 || (s.ui && +s.ui.updatedAt > 0)));
   }
 
   // 手动计算 UTF-8 字节数，避免依赖 TextEncoder（旧浏览器 / 假 DOM 测试环境没有）。
@@ -181,7 +195,7 @@
   // 深拷贝行为配置，避免合并后两端对象互相引用。
   function copyOpts(o) {
     const n = normalizeOpts(o);
-    return {dropWrongOnCorrect: n.dropWrongOnCorrect, optsAt: n.optsAt};
+    return {dropWrongOnCorrect: n.dropWrongOnCorrect, answerMode: n.answerMode, optsAt: n.optsAt};
   }
 
   // 合并行为配置：optsAt 更新的一边生效；时间相同保留本机（与 pickNewerUi 同策略）。
@@ -238,9 +252,11 @@
     });
     // 4) revealed：取并集
     out.revealed = Object.assign({}, a.revealed, b.revealed);
-    // 5) ui：界面配置取最近修改的一边，避免合并时丢失另一台设备刚改的设置
+    // 5) notes：答题草稿按题号取并集，同一题以本机为准，避免覆盖当前设备正在输入的内容
+    out.notes = Object.assign({}, b.notes, a.notes);
+    // 6) ui：界面配置取最近修改的一边，避免合并时丢失另一台设备刚改的设置
     out.ui = pickNewerUi(a.ui, b.ui);
-    // 6) sync：自动备份设置按 syncAt 取较新的一边（未改过时保留本机默认值）
+    // 7) sync：自动备份设置按 syncAt 取较新的一边（未改过时保留本机默认值）
     out.sync = pickNewerSync(a.sync, b.sync);
     return out;
   }

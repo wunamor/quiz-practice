@@ -86,6 +86,14 @@ const BANKS = {
   english: buildBank('english', '英语', CATALOG[1].counts, CATALOG[1].hotCount),
   'xi-econ': buildBank('xi-econ', '经济思想', CATALOG[2].counts, CATALOG[2].hotCount),
 };
+// 填空题样例：大数据原第 99 题（仍在 short 分组里）改成 blank，参考答案用 / 分隔两种写法。
+const BLANK_ANSWER = 'communication/communicative';
+(function makeOneBlankQuestion() {
+  const q = BANKS.bigdata.find(x => x.id === 99);
+  q.type = 'blank';
+  q.answer = BLANK_ANSWER;
+  q.stem = '大数据分析 第99题 blank 关键词4 （英译中：交流的）____';
+})();
 const TYPE_GROUP = t => (t === 'single' || t === 'multi' || t === 'judge') ? t : 'short';
 
 // ---- 考纲标签 mock：大数据 4 章 6 个知识点（含 0 题章节/知识点与无效题目映射）；英语无标签目录 ----
@@ -403,6 +411,29 @@ function mkEl(o) {
     enumerable: true,
   });
   e.insertAdjacentHTML = (pos, s) => { html += String(s); };
+  // 支持模板里的 `$('#box').querySelector('textarea[data-note]')`：从渲染出的 HTML 解析
+  // data-note / readonly / placeholder，并复用同一个桩节点统计 focus() / blur() 调用。
+  e.querySelector = (sel) => {
+    if (!/^textarea\[data-note\]/.test(String(sel || ''))) return null;
+    const at = html.indexOf('<textarea');
+    if (at < 0) return null;
+    const tag = /<textarea[^>]*>/.exec(html.slice(at));
+    const id = tag && /data-note="(\d+)"/.exec(tag[0]);
+    if (!id) return null;
+    if (!e.noteStub) {
+      e.noteStub = {
+        tagName: 'TEXTAREA', dataset: {}, value: '', placeholder: '', readonly: false,
+        focusCount: 0, blurCount: 0,
+        focus() { this.focusCount++; }, blur() { this.blurCount++; },
+      };
+    }
+    const stub = e.noteStub;
+    stub.dataset.note = id[1];
+    stub.readonly = /\breadonly\b/.test(tag[0]);
+    const ph = /placeholder="([^"]*)"/.exec(tag[0]);
+    stub.placeholder = ph ? ph[1] : '';
+    return stub;
+  };
   return e;
 }
 
@@ -424,6 +455,8 @@ const EL_DEFAULTS = {
   resetModal: {hidden: true}, resetHard: {checked: false}, resetBackup: {checked: true},
   resetCancel: {}, resetConfirm: {}, resetProgressBtn: {},
   cfgAutoSync: {checked: true}, cfgSyncEvery: {value: '5'}, syncNowBtn: {}, syncInfo: {},
+  // 填空题判定模式（宽松/严格）与草稿自动校验相关控件的默认值。
+  cfgAnswerMode: {value: 'lenient'}, cfgDropWrong: {checked: true},
   recordSnaps: {},
 };
 
@@ -4603,6 +4636,573 @@ function lastExamReq(env) {
     ok(nowGetsAfter === nowGetsBefore + 1 && nowEnv.els['#cloudToast'].textContent === '已是最新（云端 v2）'
       && nowEnv.els['#cloudToast'].className.includes('ok'),
       '#4b 已登录「立即备份」走云面板同步并提示「已是最新（云端 v2）」');
+  }
+
+  section('23. 填空题自动判定：宽松/严格模式、草稿持久化、Enter 判题与匹配提示');
+  {
+    // ---- 通用脚手架：定位到大数据第 99 题（blank）/ 第 96 题（short）----
+    const server23 = createServer();
+    const env23 = createSpaEnv({server: server23, search: '?subject=bigdata'});
+    await settle(env23);
+    const api23 = env23.api;
+    const base23 = () => ({
+      mode: 'quiz', collection: 'all', types: ['short'], kw: '', chapter: '', points: [], order: 'seq',
+      right: {}, wrong: {}, attempts: {}, done: {}, revealed: {}, picks: {}, notes: {},
+      // 判定模式属于按科目的设置：翻题脚手架默认原样保留，避免 setState 把它重置回宽松。
+      opts: clone(api23.st().opts || {}),
+    });
+    // 相邻题号来回一次即可解除判题锁（同一 quiz:<idx>:<id> 签名不会自动解锁）。
+    async function goto23(idx, extra) {
+      env23.deferred.clear();
+      api23.setState(Object.assign(base23(), {idx}, extra || {}));
+      api23.syncControls();
+      api23.render();
+      await settle(env23);
+      env23.deferred.clear();
+      return api23.pool()[idx];
+    }
+    async function unlock23(patch) {
+      await goto23(4, patch);
+      return goto23(3, patch);
+    }
+    const noteTarget = (id, value) => ({tagName: 'TEXTAREA', dataset: {note: String(id)}, value});
+    const saved23 = () => JSON.parse(env23.store['xxtquiz::bigdata']);
+
+    // ---- 模板标记：匹配提示在移动端也显示，设置面板有判定模式下拉 ----
+    ok(SPA_TEMPLATE_HTML.includes('.hint.match-hint{display:block}')
+      && SPA_TEMPLATE_HTML.includes('id="cfgAnswerMode"')
+      && SPA_TEMPLATE_HTML.includes('宽松（忽略大小写、标点和空白）')
+      && SPA_TEMPLATE_HTML.includes('严格（仅合并连续空白）'),
+      '模板内置匹配提示样式与宽松/严格判定模式设置项');
+
+    // ---- 纯函数：默认宽松、/ 分隔多写法、严格区分大小写与标点 ----
+    const q99 = await goto23(3);
+    ok(q99.id === 99 && q99.type === 'blank' && q99.answer === BLANK_ANSWER,
+      '测试题库第 99 题已改为填空题（参考答案两种写法）');
+    ok(api23.answerMode() === 'lenient', '未配置时填空判定默认宽松模式');
+    ok(api23.blankAnswerParts(q99).join('|') === 'communication|communicative',
+      '参考答案按 / 拆成多个可接受写法');
+    ok(api23.blankAnswerParts({answer: '   '}).length === 0
+      && api23.answerMatches({answer: ''}, 'anything', 'lenient') === null,
+      '没有参考答案时 answerMatches 返回 null（不自动判分）');
+    ok(api23.normalizeAnswerText('  a\n\tb  ', 'strict') === 'a b'
+      && api23.normalizeAnswerText('A', 'strict') === 'A'
+      && api23.normalizeAnswerText('A', 'lenient') === 'a',
+      '严格模式只合并连续空白并去首尾空白，宽松模式忽略大小写');
+    ok(api23.answerMatches(q99, 'Communicative!', 'lenient') === true
+      && api23.answerMatches(q99, '  communication  ', 'lenient') === true
+      && api23.answerMatches(q99, 'communicat', 'lenient') === false,
+      '宽松模式忽略大小写/标点/空白，并匹配 / 分隔的任一种写法');
+    ok(api23.answerMatches(q99, 'communication', 'strict') === true
+      && api23.answerMatches(q99, 'Communication', 'strict') === false
+      && api23.answerMatches(q99, 'communicative.', 'strict') === false,
+      '严格模式要求大小写与标点完全一致');
+
+    // ---- 空草稿 Enter：只显示答案 + 手动自评，不记作答 ----
+    ok(env23.els['#box'].innerHTML.includes('data-note="99"')
+      && env23.els['#box'].innerHTML.includes('按 Enter 检查')
+      && env23.els['#box'].innerHTML.includes('data-a="check-blank"')
+      && !env23.els['#box'].innerHTML.includes('data-a="self-ok"'),
+      '填空题渲染草稿输入框与「检查答案」按钮（未显示自评按钮）');
+    let prevented23 = false;
+    env23.fire('keydown', Object.assign(keyTarget('Enter'), {
+      target: noteTarget(99, ''), preventDefault: () => { prevented23 = true; },
+    }));
+    ok(prevented23 && api23.st().revealed[99] === 1 && api23.st().attempts[99] === undefined
+      && env23.els['#box'].innerHTML.includes('data-a="self-ok"')
+      && env23.els['#box'].innerHTML.includes('data-a="self-no"'),
+      '空草稿按 Enter 只显示答案并给出自评按钮（不记作答）');
+
+    // ---- 输入即落盘、重绘回填、点击「检查答案」判对并自动跳题 ----
+    env23.fire('input', {target: noteTarget(99, '  communication  ')});
+    ok(api23.st().notes['99'] === '  communication  '
+      && saved23().notes['99'] === '  communication  ',
+      '输入草稿立即写入状态并同步落盘 localStorage');
+    ok(Array.from(env23.deferred.values()).some(t => t.ms === 600),
+      '草稿保存做 600ms 防抖后再走完整 save()');
+    api23.render();
+    ok(env23.els['#box'].innerHTML.includes('data-note="99">  communication  </textarea>'),
+      '重绘后输入框回填已保存草稿（不再被清空）');
+    env23.fire('click', clickOn('[data-a]', {a: 'check-blank'}));
+    ok(api23.st().attempts[99].total === 1 && api23.st().attempts[99].wrong === 0
+      && api23.st().right[99] === 1 && api23.st().done[99] === 1 && api23.st().idx === 3
+      && env23.window.__v && env23.window.__v.ok === true && env23.window.__v.text === true
+      && env23.window.__v.mode === 'lenient'
+      && env23.els['#box'].innerHTML.includes('✔ 正确，自动进入下一题')
+      && env23.els['#box'].innerHTML.includes('你填：  communication  ')
+      && env23.els['#box'].innerHTML.includes('（宽松模式）'),
+      '点击「检查答案」按宽松模式判对：记录已掌握并展示「你填 / 正确」对比');
+    ok(Array.from(env23.deferred.values()).some(t => t.ms === 650), '判对后安排 650ms 自动下一题');
+    env23.runDeferred();
+    await tick();
+    ok(api23.st().idx === 4 && api23.pool()[4].id === 100
+      && api23.st().notes['99'] === '  communication  ',
+      '判对自动进入下一题（id 100），草稿仍保留');
+    ok(saved23().notes['99'] === '  communication  ', '草稿随学习记录一起保存在本机存档');
+
+    // ---- 严格模式答错：停留展示对比、加入错题集、不自动跳题 ----
+    await unlock23();
+    env23.els['#cfgAnswerMode'].value = 'strict';
+    env23.els['#cfgAnswerMode'].onchange();
+    ok(api23.st().opts.answerMode === 'strict' && api23.st().opts.optsAt > 0
+      && saved23().opts.answerMode === 'strict',
+      '设置面板切换为严格模式并写入 st.opts（带 optsAt）落盘');
+    await unlock23();
+    ok(api23.st().opts.answerMode === 'strict' && env23.els['#cfgAnswerMode'].value === 'strict',
+      '翻题后严格模式设置保留并回填下拉框');
+    env23.fire('input', {target: noteTarget(99, 'Communication')});
+    env23.fire('keydown', Object.assign(keyTarget('Enter'), {target: noteTarget(99, 'Communication')}));
+    ok(api23.st().attempts[99].total === 1 && api23.st().attempts[99].wrong === 1
+      && !!api23.st().wrong[99] && api23.st().right[99] === undefined && api23.st().done[99] === 0
+      && env23.window.__v && env23.window.__v.ok === false && env23.window.__v.mode === 'strict'
+      && env23.els['#box'].innerHTML.includes('✘ 答错了')
+      && env23.els['#box'].innerHTML.includes('（严格模式）')
+      && api23.st().idx === 3
+      && !Array.from(env23.deferred.values()).some(t => t.ms === 650),
+      '严格模式大小写不一致判错：记入错题集、停在当前题展示对比、不自动跳题');
+
+    // ---- 宽松模式在已有错题时判对：移出错题集 ----
+    const keep23 = {
+      attempts: clone(api23.st().attempts), wrong: clone(api23.st().wrong), right: clone(api23.st().right),
+    };
+    await unlock23(keep23);
+    env23.els['#cfgAnswerMode'].value = 'lenient';
+    env23.els['#cfgAnswerMode'].onchange();
+    await unlock23(keep23);
+    env23.fire('input', {target: noteTarget(99, '  Communicative!  ')});
+    env23.fire('keydown', Object.assign(keyTarget('Enter'), {target: noteTarget(99, '  Communicative!  ')}));
+    ok(api23.st().attempts[99].total === 2 && api23.st().attempts[99].wrong === 1
+      && api23.st().right[99] === 1 && api23.st().wrong[99] === undefined
+      && env23.window.__v && env23.window.__v.ok === true
+      && env23.els['#box'].innerHTML.includes('（宽松模式）'),
+      '宽松模式忽略标点后判对：累计作答次数并按默认设置移出错题集');
+    env23.runDeferred();
+    await tick();
+    ok(api23.st().idx === 4, '宽松模式判对后自动进入下一题');
+
+    // ---- 已判定后按 Enter 直接下一题；修饰键/输入法/模式守卫 ----
+    await unlock23();
+    env23.fire('input', {target: noteTarget(99, 'communication')});
+    env23.fire('keydown', Object.assign(keyTarget('Enter'), {target: noteTarget(99, 'communication')}));
+    ok(env23.window.__v && env23.window.__v.ok === true && api23.st().idx === 3, 'Enter 判题后停在当前题展示反馈');
+    env23.fire('keydown', Object.assign(keyTarget('Enter'), {target: noteTarget(99, 'communication')}));
+    ok(api23.st().idx === 4 && api23.st().attempts[99].total === 1,
+      '已判定后再次按 Enter 直接下一题（不重复计次）');
+
+    await unlock23();
+    env23.fire('input', {target: noteTarget(99, 'communication')});
+    const guardSnap = JSON.stringify(api23.st());
+    let guardPrevented = false;
+    const guardEv = extra => Object.assign(keyTarget('Enter'), {
+      target: noteTarget(99, 'communication'), preventDefault: () => { guardPrevented = true; },
+    }, extra);
+    ['isComposing', 'shiftKey', 'ctrlKey', 'metaKey', 'altKey'].forEach(k => {
+      env23.fire('keydown', guardEv({[k]: true}));
+    });
+    ok(JSON.stringify(api23.st()) === guardSnap && !guardPrevented,
+      '输入法组合键与 Shift/Ctrl/Meta/Alt + Enter 不判题也不拦截（保留换行与原生行为）');
+    env23.els['#mode'].value = 'mem';
+    env23.fire('keydown', guardEv({}));
+    env23.els['#mode'].value = 'exam';
+    env23.fire('keydown', guardEv({}));
+    env23.els['#mode'].value = 'quiz';
+    ok(JSON.stringify(api23.st()) === guardSnap, '背题/模考模式下填空输入框按 Enter 不判题');
+    env23.fire('input', {target: noteTarget(99, '')});
+    ok(!('99' in api23.st().notes) && saved23().notes && !('99' in saved23().notes),
+      '清空输入框后草稿从状态与本机存档一并移除');
+
+    // ---- 无参考答案：只揭示答案、不记作答 ----
+    const blankRaw = BANKS.bigdata.find(x => x.id === 99);
+    blankRaw.answer = '';
+    await unlock23();
+    env23.fire('input', {target: noteTarget(99, '任意写法')});
+    env23.fire('keydown', Object.assign(keyTarget('Enter'), {target: noteTarget(99, '任意写法')}));
+    ok(env23.window.__v && env23.window.__v.ok === null && api23.st().attempts[99] === undefined
+      && api23.st().revealed[99] === 1 && env23.els['#box'].innerHTML.includes('⚠'),
+      '参考答案为空时只揭示答案并提示，不计作答次数');
+    blankRaw.answer = BLANK_ANSWER;
+
+    // ---- 简答题：Enter 不拦截、只给匹配提示，仍由用户自评 ----
+    await goto23(0);
+    const q96 = api23.pool()[0];
+    ok(q96.id === 96 && q96.type === 'short', '第 96 题仍为简答题');
+    env23.fire('input', {target: noteTarget(96, '  第96题参考答案  ')});
+    let shortPrevented = false;
+    env23.fire('keydown', Object.assign(keyTarget('Enter'), {
+      target: noteTarget(96, '  第96题参考答案  '), preventDefault: () => { shortPrevented = true; },
+    }));
+    ok(!shortPrevented && api23.st().attempts[96] === undefined && api23.st().notes[96] === '  第96题参考答案  ',
+      '简答题输入框按 Enter 保留换行：不判题、只保存草稿');
+    env23.fire('click', clickOn('[data-a]', {a: 'reveal'}));
+    const shortHtml = env23.els['#box'].innerHTML;
+    ok(shortHtml.includes('data-ui="matchHint"') && shortHtml.includes('✔ 与参考答案匹配')
+      && shortHtml.includes('仅供参考，请自行判断') && api23.st().attempts[96] === undefined
+      && api23.st().right[96] === undefined,
+      '简答显示答案后给出匹配提示但不记分，仍由自评按钮判定');
+    env23.fire('click', clickOn('[data-a]', {a: 'self-no'}));
+    ok(api23.st().attempts[96].total === 1 && !!api23.st().wrong[96], '简答自评「我答错了」正常记入错题集');
+    await goto23(0, {revealed: {96: 1}, wrong: {}, attempts: {}, right: {}, notes: {96: '完全不同的答案'}});
+    ok(env23.els['#box'].innerHTML.includes('✘ 与参考答案不匹配')
+      && env23.els['#box'].innerHTML.includes('（宽松模式，仅供参考，请自行判断）'),
+      '简答草稿不匹配时提示不匹配并标注当前模式');
+
+    // ---- 判定模式按科目保存 + 刷新恢复草稿 ----
+    await unlock23();
+    env23.els['#cfgAnswerMode'].value = 'strict';
+    env23.els['#cfgAnswerMode'].onchange();
+    env23.fire('input', {target: noteTarget(99, 'communication 草稿')});
+    api23.render();
+    api23.setState(Object.assign(base23(), {
+      idx: 3, notes: {99: 'communication 草稿'}, opts: {answerMode: 'strict', optsAt: Date.now()},
+    }));
+    const store23 = env23.store;
+    const env24 = createSpaEnv({server: server23, store: store23, search: '?subject=bigdata'});
+    await settle(env24);
+    ok(env24.api.st().notes['99'] === 'communication 草稿'
+      && env24.api.st().opts.answerMode === 'strict'
+      && env24.api.st().types.join(',') === 'short' && env24.api.st().idx === 3
+      && env24.els['#box'].innerHTML.includes('data-note="99">communication 草稿</textarea>')
+      && env24.els['#cfgAnswerMode'].value === 'strict',
+      '刷新后恢复草稿、严格模式设置与题型筛选/题号');
+    await env24.api.switchSubject('english');
+    await settle(env24);
+    ok(env24.api.answerMode() === 'lenient', '切换到其他科目：填空判定模式回落默认宽松');
+    await env24.api.switchSubject('bigdata');
+    await settle(env24);
+    ok(env24.api.answerMode() === 'strict' && env24.api.st().notes['99'] === 'communication 草稿',
+      '切回大数据仍保留严格模式与该题草稿');
+
+    // ---- 记录备份与重新刷题 ----
+    const recText = env24.api.buildRecordText();
+    const recObj = JSON.parse(recText);
+    ok(recObj.state.notes['99'] === 'communication 草稿' && recObj.state.opts.answerMode === 'strict',
+      '备份文本包含草稿与填空判定模式');
+    const back23 = env24.api.parseRecordText(recText);
+    ok(!back23.error && back23.state.notes['99'] === 'communication 草稿'
+      && back23.state.opts.answerMode === 'strict', '备份导入恢复草稿与判定模式');
+    const notesOnly = env24.api.parseRecordText(JSON.stringify({
+      app: 'xxtquiz-record', subjectKey: 'bigdata', state: {notes: {'7': '只有草稿'}},
+    }));
+    ok(!notesOnly.error && notesOnly.state.notes['7'] === '只有草稿', '仅含草稿的备份文本也能解析');
+    env24.api.setState(Object.assign(base23(), {idx: 3, notes: {99: '待清除草稿'}, opts: {answerMode: 'strict'}}));
+    env24.api.render();
+    await settle(env24);
+    ok(env24.api.resetProgress(false) === true && Object.keys(env24.api.st().notes).length === 0
+      && JSON.parse(env24.store['xxtquiz::bigdata']).notes && !JSON.parse(env24.store['xxtquiz::bigdata']).notes['99'],
+      '重新刷题（温和模式）清空草稿并同步本机存档');
+  }
+
+  section('24. 判题锁覆盖填空题 + 桌面端换题自动聚焦草稿框');
+  {
+    const deskEnv = createSpaEnv({
+      server: createServer(), search: '?subject=bigdata',
+      window: {matchMedia: q => ({matches: /\(pointer: fine\)/.test(String(q)), media: q})},
+    });
+    await settle(deskEnv);
+    const dApi = deskEnv.api;
+    const boxEl = deskEnv.els['#box'];
+    // 聚焦次数来自假 DOM 的草稿框桩节点（首次 querySelector 时惰性创建）。
+    const focusCountOf = (env) => {
+      const el = env.els['#box'];
+      return el && el.noteStub ? el.noteStub.focusCount : 0;
+    };
+    const focusCount = () => focusCountOf(deskEnv);
+    const noteTarget = (id, value) => ({tagName: 'TEXTAREA', dataset: {note: String(id)}, value});
+    ok(dApi.hasPhysicalKeyboard() === true, '桌面 env（pointer:fine）判定为有实体键盘');
+    const gotoDesk = async (idx, domMode) => {
+      deskEnv.deferred.clear();
+      dApi.setState({mode: 'quiz', collection: 'all', types: ['short'], kw: '', order: 'seq', idx,
+        right: {}, wrong: {}, attempts: {}, done: {}, picks: {}, revealed: {}, notes: {}});
+      dApi.syncControls();
+      // 模板按 #mode 下拉框的值判定当前模式，所以模式断言要覆盖控件本身。
+      deskEnv.els['#mode'].value = domMode || 'quiz';
+      deskEnv.window.__v = null;
+      dApi.render();
+      await settle(deskEnv);
+      deskEnv.deferred.clear();
+      return dApi.pool()[dApi.st().idx];
+    };
+
+    // ---- 自动聚焦 ----
+    await gotoDesk(4);
+    ok(focusCount() === 0, '换到简答题不自动聚焦（多行草稿不抢光标）');
+    await gotoDesk(3);
+    ok(focusCount() === 1 && boxEl.noteStub.dataset.note === '99',
+      '桌面端换到填空题：自动聚焦草稿输入框一次');
+    dApi.render();
+    dApi.render();
+    ok(focusCount() === 1, '同一题重复重绘不再抢焦点（正在输入的内容不被打断）');
+    deskEnv.document.activeElement = {tagName: 'INPUT'};
+    await gotoDesk(4);
+    await gotoDesk(3);
+    ok(focusCount() === 1, '焦点在搜索框等 INPUT 里时不抢焦点');
+    deskEnv.document.activeElement = null;
+    await gotoDesk(4, 'mem');
+    await gotoDesk(3, 'mem');
+    ok(focusCount() === 1, '背题模式换到填空题也不聚焦');
+    await gotoDesk(4);
+    await gotoDesk(3);
+    ok(focusCount() === 2, '回到刷题模式后换到填空题重新聚焦');
+
+    const touchEnv = createSpaEnv({
+      server: createServer(), search: '?subject=bigdata',
+      window: {matchMedia: q => ({matches: false, media: q})},
+    });
+    await settle(touchEnv);
+    touchEnv.api.setState({mode: 'quiz', collection: 'all', types: ['short'], kw: '', order: 'seq', idx: 3,
+      right: {}, wrong: {}, attempts: {}, done: {}, picks: {}, revealed: {}, notes: {}});
+    touchEnv.api.syncControls();
+    touchEnv.api.render();
+    await settle(touchEnv);
+    ok(touchEnv.api.hasPhysicalKeyboard() === false && focusCountOf(touchEnv) === 0,
+      '触屏/窄屏不自动聚焦（避免软键盘弹起遮住题干）');
+
+    // ---- 判题锁：判定后输入框只读、按钮消失、Enter 只翻题 ----
+    deskEnv.document.activeElement = null;
+    await gotoDesk(3);
+    deskEnv.fire('input', {target: noteTarget(99, 'communication')});
+    const focusBeforeJudge = focusCount();
+    deskEnv.fire('keydown', Object.assign(keyTarget('Enter'), {target: noteTarget(99, 'communication')}));
+    const lockedBox = deskEnv.els['#box'].innerHTML;
+    const lockedStub = boxEl.querySelector('textarea[data-note]');
+    ok(dApi.st().attempts[99].total === 1 && dApi.st().right[99] === 1, '填空题正常判定一次');
+    ok(lockedStub && lockedStub.readonly === true && lockedStub.placeholder === '本题已判定，翻题后可重做'
+      && lockedBox.includes('readonly aria-readonly="true"') && lockedBox.includes('本题已判定，翻题后可重做'),
+      '判定后填空输入框只读并提示「本题已判定，翻题后可重做」（草稿仍可复制）');
+    ok(!lockedBox.includes('data-a="check-blank"') && !lockedBox.includes('data-a="self-ok"')
+      && !lockedBox.includes('data-a="self-no"'),
+      '判定后不再出现「检查答案」与自评按钮');
+    ok(focusCount() === focusBeforeJudge, '判定后不再抢焦点');
+    const deskStat = () => JSON.stringify({
+      attempts: dApi.st().attempts, right: dApi.st().right, wrong: dApi.st().wrong, done: dApi.st().done,
+    });
+    const statBeforeLocked = deskStat();
+    deskEnv.fire('click', clickOn('[data-a]', {a: 'check-blank'}));
+    deskEnv.fire('keydown', Object.assign(keyTarget('Enter'), {target: noteTarget(99, 'communication')}));
+    ok(deskStat() === statBeforeLocked && dApi.st().attempts[99].total === 1,
+      '锁定后再点「检查答案」/按 Enter 不产生第二次判定（Enter 只翻到下一题）');
+    ok(dApi.st().idx === 4 && dApi.pool()[4].id === 100, '锁定状态按 Enter 直接翻到下一题');
+
+    // 翻回来算新的一次访问：锁解除、输入框恢复可写、重新聚焦。
+    await gotoDesk(4);
+    await gotoDesk(3);
+    const backStub = deskEnv.els['#box'].querySelector('textarea[data-note]');
+    ok(backStub && backStub.readonly === false && dApi.isJudgeLocked(dApi.pool()[3]) === false
+      && focusCount() === focusBeforeJudge + 1,
+      '翻题后再翻回来：判题锁解除、输入框可写并重新自动聚焦');
+
+    let deskEscPrevented = false;
+    let deskBlurred = 0;
+    deskEnv.fire('keydown', {
+      key: 'Escape', preventDefault: () => { deskEscPrevented = true; },
+      target: {tagName: 'TEXTAREA', dataset: {note: '99'}, blur: () => { deskBlurred++; }},
+    });
+    ok(deskEscPrevented && deskBlurred === 1, '草稿输入框里按 Esc 退出聚焦（blur），把翻页快捷键交还给页面');
+
+    // ---- 选项判题锁：重复点击不再计次，签名带科目不串科 ----
+    await gotoDesk(0, 'quiz');
+    const firstQ = dApi.pool()[0];
+    ok(firstQ.id === 96 && firstQ.type === 'short', '第 96 题（short）作为对照');
+    dApi.setState({mode: 'quiz', collection: 'all', types: [], kw: '', order: 'seq', idx: 0,
+      right: {}, wrong: {}, attempts: {}, done: {}, picks: {}, revealed: {}, notes: {}});
+    dApi.syncControls();
+    dApi.render();
+    await settle(deskEnv);
+    const optQ = dApi.pool()[0];
+    ok(optQ.id === 1 && optQ.type === 'single', '切回全部题目后第 1 题是单选');
+    deskEnv.fire('click', optionClick(wrongKeyOf(dApi, optQ)));
+    const optTotal = dApi.st().attempts[1].total;
+    deskEnv.fire('click', optionClick(wrongKeyOf(dApi, optQ)));
+    deskEnv.fire('click', optionClick(displayKeyForCanon(dApi, optQ, (optQ.answerLetters || '')[0])));
+    ok(dApi.st().attempts[1].total === optTotal && dApi.st().attempts[1].wrong === optTotal
+      && deskEnv.els['#box'].innerHTML.includes('opt locked'),
+      '同一题重复点选项不再判第二次（选项带 locked）');
+    // 切科不继承锁：bigdata 第 1 题已锁，english 第 1 题仍可作答。
+    await dApi.switchSubject('english');
+    await settle(deskEnv);
+    deskEnv.els['#mode'].value = 'quiz';   // 新科目 runtime 默认是背题模式，先切回刷题
+    const enQ = deskEnv.api.pool()[0];
+    ok(enQ && enQ.type === 'single' && enQ.id === 1, '英语第 1 题是单选题（用于跨科不串锁）');
+    deskEnv.fire('click', optionClick(wrongKeyOf(deskEnv.api, enQ)));
+    ok(deskEnv.api.st().attempts[enQ.id] && deskEnv.api.st().attempts[enQ.id].total === 1,
+      '判题签名包含科目：切科后同题号同下标不会被上一科的锁挡住');
+  }
+
+  section('25. 同名知识点合并胶囊：一次选中整组、半选补齐、计数与搜索');
+  {
+    // 临时给大数据标签目录加一个与 p1-a 同名但属于 p2 的知识点（模拟英语各单元都叫「完形填空」的情况），
+    // 用完还原，避免影响其它科目断言。
+    const dupPoint = {key: 'p2-dup', name: '变量与数据类型', chapter: 'p2'};
+    const dupIds = [2, 5];                       // p2 章节里的两道题改挂到 p2-dup
+    const originalPoints = {};
+    TAG_CATALOGS.bigdata.points.push(dupPoint);
+    dupIds.forEach(id => {
+      const q = BANKS.bigdata.find(x => x.id === id);
+      originalPoints[id] = q.points.slice();
+      q.points = ['p2-dup'];
+      TAG_CATALOGS.bigdata.questions[String(id)] = {chapter: 'p2', points: ['p2-dup']};
+    });
+    try {
+      const env25 = createSpaEnv({server: createServer(), search: '?subject=bigdata'});
+      await settle(env25);
+      installPointPills(env25);
+      const api25 = env25.api;
+      api25.setState({mode: 'quiz', collection: 'all', types: [], kw: '', chapter: '', points: [], order: 'seq'});
+      api25.syncControls();
+      api25.render();
+      await settle(env25);
+      api25.renderTagControls();   // 让胶囊重新渲染，测试桩才能拿到模板绑定的 onclick
+
+      ok(SPA_TEMPLATE_HTML.includes('.point-pill.part{border-style:dashed'), '模板内置合并组「半选」态样式');
+      ok(api25.groupTagPoints([{key: 'a', name: '完形填空', chapter: 'u1'}, {key: 'b', name: ' 完形填空 ', chapter: 'u2'},
+        {key: 'c', name: '翻译', chapter: 'u1'}]).map(g => g.keys.join('+')).join('|') === 'a+b|c',
+      'groupTagPoints 按名称合并（忽略首尾空白）并保持首次出现顺序');
+      ok(pillKeys(env25).join(',') === 'p1-a,p2-dup,p1-b,p2-a,p3-a'
+        && env25.els['#pointPills'].innerHTML.includes('data-point-key="p1-a,p2-dup"')
+        && env25.els['#pointPills'].innerHTML.includes('data-point-count="2"')
+        && (env25.els['#pointPills'].innerHTML.match(/>(变量与数据类型)<\/button>/g) || []).length === 1,
+        '同名知识点合并为一个胶囊（data-point-key 带整组 key，不再各章一个）');
+      ok(env25.els['#pointListCount'].textContent === '共 4 类知识点（5 个）'
+        && env25.els['#pointSelectedCount'].textContent === '已选 0 个',
+        '合并后计数说明「几类 / 几个」，未选中时仍是已选 0 个');
+      ok(env25.els['#pointPills'].innerHTML.includes('title="变量与数据类型 · 掌握Python编程基础 / 组织程序和项目文件（点击选中 2 个知识点）"'),
+        '合并胶囊的 title 列出覆盖的章节与整组数量');
+
+      clickPointPill(env25, 'p1-a,p2-dup');
+      await settle(env25);
+      ok(api25.st().points.join(',') === 'p1-a,p2-dup'
+        && lastQuestionReq(env25).query.points === 'p1-a,p2-dup'
+        && pillSelected(env25).join(',') === 'p1-a,p2-dup'
+        && env25.els['#pointSelectedCount'].textContent === '已选 1 类 / 2 个',
+        '点一次合并胶囊即整组选中，并把两个知识点一起交给后端筛选');
+      const pool25 = api25.pool();
+      ok(pool25.some(q => q.id === 2) && pool25.some(q => (q.points || []).indexOf('p1-a') >= 0),
+        '合并筛选结果同时包含两个章节里同名知识点的题目');
+
+      clickPointPill(env25, 'p1-a,p2-dup');
+      ok(api25.st().points.length === 0, '整组已选时再点一次取消整组');
+
+      // 半选态：只选了组内一个知识点（云端合并或先在某章选过）
+      api25.setState({mode: 'quiz', collection: 'all', types: [], kw: '', chapter: '', order: 'seq',
+        points: ['p1-a']});
+      api25.syncControls();
+      api25.render();
+      await settle(env25);
+      api25.renderTagControls();
+      ok(env25.els['#pointPills'].innerHTML.includes('class="point-pill part"')
+        && env25.els['#pointPills'].innerHTML.includes('data-partial="true"')
+        && env25.els['#pointPills'].innerHTML.includes('data-point-key="p1-a,p2-dup"')
+        && /data-point-key="p1-a,p2-dup" aria-pressed="false"/.test(env25.els['#pointPills'].innerHTML)
+        && env25.els['#pointSelectedCount'].textContent === '已选 1 个'
+        && env25.els['#pointPills'].innerHTML.includes('已选 1/2，点击补齐'),
+        '组内部分选中显示半选胶囊（aria-pressed=false + data-partial + 补齐说明）');
+      clickPointPill(env25, 'p1-a,p2-dup');
+      ok(api25.st().points.join(',') === 'p1-a,p2-dup', '点击半选胶囊补齐整组（而不是取消已选的那个）');
+      api25.setState({mode: 'quiz', collection: 'all', types: [], kw: '', chapter: '', order: 'seq',
+        points: ['p2-dup']});
+      api25.syncControls();
+      api25.render();
+      await settle(env25);
+      api25.renderTagControls();
+      clickPointPill(env25, 'p1-a,p2-dup');
+      ok(api25.st().points.join(',') === 'p2-dup,p1-a', '半选状态下点击补齐，保留原有顺序');
+
+      // 搜索：按章节名也能命中整组
+      env25.els['#pointSearch'].value = '组织程序';
+      env25.els['#pointSearch'].oninput();
+      ok(env25.els['#pointPills'].innerHTML.includes('data-point-key="p1-a,p2-dup"')
+        && env25.els['#pointListCount'].textContent === '匹配 2 / 4 类知识点（5 个）',
+        '按组内任一章节名搜索命中合并胶囊（p2 名下两个知识点组一起命中）');
+      env25.els['#pointSearchClear'].onclick();
+      ok(env25.els['#pointListCount'].textContent === '共 4 类知识点（5 个）', '清空搜索恢复完整列表');
+
+      // 选定章节后回到单知识点胶囊（不合并、文案不变）
+      env25.els['#chapter'].value = 'p1';
+      env25.els['#chapter'].onchange();
+      await settle(env25);
+      ok(pillKeys(env25).join(',') === 'p1-a,p1-b'
+        && env25.els['#pointListCount'].textContent === '共 2 个知识点'
+        && !env25.els['#pointPills'].innerHTML.includes('data-point-count'),
+        '选定章节时胶囊仍是单知识点（同名合并只在全部章节视图出现）');
+
+      // 英语式目录：3 章 × 2 同名知识点 → 只剩 2 个胶囊
+      const originalEnglishTags = TAG_CATALOGS.english;
+      TAG_CATALOGS.english = {
+        tagsVersion: 1,
+        chapters: [{key: 'u1', name: 'Unit 1'}, {key: 'u2', name: 'Unit 2'}, {key: 'u5', name: 'Unit 5'}],
+        points: [
+          {key: 'u1-cloze', name: '完形填空', chapter: 'u1'}, {key: 'u1-trans', name: '翻译', chapter: 'u1'},
+          {key: 'u2-cloze', name: '完形填空', chapter: 'u2'}, {key: 'u2-trans', name: '翻译', chapter: 'u2'},
+          {key: 'u5-cloze', name: '完形填空', chapter: 'u5'}, {key: 'u5-trans', name: '翻译', chapter: 'u5'},
+        ],
+        questions: {},
+      };
+      BANKS.english.forEach((q, i) => {
+        const chapter = ['u1', 'u2', 'u5'][i % 3];
+        const point = chapter + (i % 2 === 0 ? '-cloze' : '-trans');
+        q.chapter = chapter;
+        q.points = [point];
+        TAG_CATALOGS.english.questions[String(q.id)] = {chapter, points: [point]};
+      });
+      const envEn = createSpaEnv({server: createServer(), search: '?subject=english'});
+      await settle(envEn);
+      installPointPills(envEn);
+      const enApi = envEn.api;
+      enApi.setState({mode: 'quiz', collection: 'all', types: [], kw: '', chapter: '', points: [], order: 'seq'});
+      enApi.syncControls();
+      enApi.render();
+      await settle(envEn);
+      enApi.renderTagControls();
+      const enPills = envEn.els['#pointPills'].innerHTML;
+      ok(pillItems(envEn).length === 2
+        && pillKeys(envEn).join('|') === 'u1-cloze,u2-cloze,u5-cloze|u1-trans,u2-trans,u5-trans'
+        && pillItems(envEn).map(b => b.html).join(',') === '完形填空,翻译'
+        && enPills.includes('data-point-count="3"')
+        && envEn.els['#pointListCount'].textContent === '共 2 类知识点（6 个）',
+        '英语式目录：3 个单元的「完形填空」「翻译」各合并为一个胶囊');
+      clickPointPill(envEn, 'u1-cloze,u2-cloze,u5-cloze');
+      await settle(envEn);
+      ok(enApi.st().points.join(',') === 'u1-cloze,u2-cloze,u5-cloze'
+        && lastQuestionReq(envEn).query.points === 'u1-cloze,u2-cloze,u5-cloze'
+        && enApi.bankState().total === BANKS.english.filter(q => (q.points || []).some(p => /-cloze$/.test(p))).length
+        && enApi.bankState().total === 6,
+        '点「完形填空」一次即选中三个单元，筛出全部完形填空题');
+      ok(envEn.els['#pointPills'].innerHTML.includes('title="完形填空 · Unit 1 / Unit 2 / Unit 5（已选，点击取消）"')
+        && envEn.els['#pointSelectedCount'].textContent === '已选 1 类 / 3 个',
+        '合并胶囊选中后 title 与计数说明覆盖范围');
+      clickPointPill(envEn, 'u1-cloze,u2-cloze,u5-cloze');
+      ok(enApi.st().points.length === 0, '再点一次取消整组');
+
+      // 存档与备份仍按原始知识点 key 走（合并只是显示层）
+      enApi.setState({mode: 'quiz', collection: 'all', types: [], kw: '', chapter: '', order: 'seq',
+        points: ['u1-cloze', 'u5-trans']});
+      enApi.syncControls();
+      enApi.render();
+      await settle(envEn);
+      const rec25 = JSON.parse(enApi.buildRecordText());
+      ok(rec25.state.points.join(',') === 'u1-cloze,u5-trans'
+        && enApi.parseRecordText(enApi.buildRecordText()).state.points.join(',') === 'u1-cloze,u5-trans',
+        '知识点选择按原始 key 存档与备份（合并只影响显示）');
+      enApi.renderTagControls();
+      ok((envEn.els['#pointPills'].innerHTML.match(/data-partial="true"/g) || []).length === 2
+        && envEn.els['#pointListCount'].textContent === '共 2 类知识点（6 个）'
+        && envEn.els['#pointSelectedCount'].textContent === '已选 2 个',
+        '跨章各选一个 → 两个合并胶囊都是半选态（没有整组选中，计数只报个数）');
+
+      // 还原标签目录 mock
+      TAG_CATALOGS.english = originalEnglishTags;
+      BANKS.english.forEach(q => { q.chapter = ''; q.points = []; });
+    } finally {
+      TAG_CATALOGS.bigdata.points = TAG_CATALOGS.bigdata.points.filter(p => p.key !== 'p2-dup');
+      dupIds.forEach(id => {
+        const q = BANKS.bigdata.find(x => x.id === id);
+        q.points = originalPoints[id];
+        TAG_CATALOGS.bigdata.questions[String(id)] = {chapter: 'p2', points: originalPoints[id].slice()};
+      });
+      ok(TAG_CATALOGS.bigdata.points.map(p => p.key).join(',') === 'p1-a,p1-b,p1-empty,p2-a,p3-a,p7-a'
+        && BANKS.bigdata.find(x => x.id === 2).points.join(',') === 'p2-a',
+        '测试结束后还原标签目录 mock');
+    }
   }
 
   if (fails) {

@@ -263,6 +263,63 @@ const Core = env.QuizCore;
   ok(mergedTags.chapter === 'p2' && mergedTags.points.join(',') === 'p2-a,p2-b',
     'mergeStates keeps local chapter/points filters');
 
+  // 填空题判定模式（answerMode）+ 解答/填空草稿（notes）：规范化、合并与 hasData 口径。
+  const modeDefault = Core.normalizeOpts({});
+  const modeStrict = Core.normalizeOpts({answerMode: 'strict', optsAt: 7});
+  const modeBad = Core.normalizeOpts({answerMode: 'STRICT'});
+  const modeBad2 = Core.normalizeOpts({answerMode: 'loose'});
+  const modeBad3 = Core.normalizeOpts({answerMode: null});
+  const modeState = Core.normalizeState({opts: {answerMode: 'strict'}}).opts;
+  ok(modeDefault.answerMode === 'lenient' && modeState.answerMode === 'strict'
+    && modeStrict.answerMode === 'strict' && modeStrict.optsAt === 7,
+    'normalizeOpts defaults answerMode to lenient and keeps explicit strict');
+  ok(modeBad.answerMode === 'lenient' && modeBad2.answerMode === 'lenient' && modeBad3.answerMode === 'lenient',
+    'normalizeOpts falls back to lenient for unknown/non-string answerMode values');
+  const modeCloudNewer = Core.mergeStates(
+    {opts: {answerMode: 'strict', optsAt: 100}},
+    {opts: {answerMode: 'lenient', optsAt: 200}},
+  );
+  const modeLocalNewer = Core.mergeStates(
+    {opts: {answerMode: 'strict', optsAt: 300}},
+    {opts: {answerMode: 'lenient', optsAt: 200}},
+  );
+  const modeTie = Core.mergeStates(
+    {opts: {answerMode: 'strict', optsAt: 50}},
+    {opts: {answerMode: 'lenient', optsAt: 50}},
+  );
+  ok(modeCloudNewer.opts.answerMode === 'lenient' && modeCloudNewer.opts.optsAt === 200,
+    'mergeStates takes cloud answerMode when cloud optsAt is newer');
+  ok(modeLocalNewer.opts.answerMode === 'strict' && modeLocalNewer.opts.optsAt === 300,
+    'mergeStates keeps local answerMode when local optsAt is newer');
+  ok(modeTie.opts.answerMode === 'strict',
+    'mergeStates keeps local answerMode on equal optsAt');
+  ok(Core.mergeStates({}, {}).opts.answerMode === 'lenient',
+    'mergeStates always normalizes default answerMode even when both sides lack opts');
+
+  const notesState = Core.normalizeState({
+    notes: {'1': '第一题草稿', '2': '', '3': 123, '4': null, '5': ['x'], '6': '第二题\n多行'},
+  });
+  ok(notesState.notes['1'] === '第一题草稿' && notesState.notes['6'] === '第二题\n多行'
+    && !('2' in notesState.notes) && !('3' in notesState.notes) && !('4' in notesState.notes)
+    && !('5' in notesState.notes),
+    'normalizeState keeps only non-empty string drafts in notes');
+  const notesBadState = Core.normalizeState({notes: ['x', 'y']});
+  ok(Object.keys(notesBadState.notes).length === 0
+    && Object.keys(Core.normalizeState({notes: 'text'}).notes).length === 0
+    && Object.keys(Core.normalizeState({notes: null}).notes).length === 0,
+    'normalizeState drops non-object/array notes payloads');
+  ok(Core.hasData({notes: {'1': '草稿'}}) === true
+    && Core.hasData({notes: {}}) === false
+    && Core.hasData(Core.normalizeState({notes: {'9': 'x'}})) === true,
+    'hasData counts non-empty notes drafts');
+  const notesMerge = Core.mergeStates(
+    {notes: {'1': '本机第一题', '2': '仅本机'}},
+    {notes: {'1': '云端第一题', '3': '仅云端'}},
+  );
+  ok(notesMerge.notes['1'] === '本机第一题' && notesMerge.notes['2'] === '仅本机'
+    && notesMerge.notes['3'] === '仅云端',
+    'mergeStates unions notes by question id and keeps local text on conflicts');
+
   section('2. Local adapter');
   const store = createStorage();
   const localAdapter = env.QuizLocal.createLocalAdapter('ls-key', store);

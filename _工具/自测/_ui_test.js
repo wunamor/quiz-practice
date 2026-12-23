@@ -47,8 +47,7 @@ const mkEl = (o) => {
 // opts 可替换脚本源码（测静态模式）并注入 fetch/location/window.matchMedia 等。
 function createEnv(sharedStore, opts) {
   opts = opts || {};
-  const store = sharedStore || {};
-  const localStorage = {
+  const store = sharedStore || {};  const localStorage = {
     getItem: (k) => (k in store ? store[k] : null),
     setItem: (k, v) => { store[k] = String(v); },
   };
@@ -81,11 +80,34 @@ function createEnv(sharedStore, opts) {
     '#filterFold': mkEl({ open: true }), '#foldSummary': mkEl({}),
     // R2 刷题设置折叠区：假 DOM 需要存在 #cfgDropWrong / #practiceFold 才能绑定与断言。
     '#practiceFold': mkEl({ open: false }), '#cfgDropWrong': mkEl({ checked: true }),
+    '#cfgAnswerMode': mkEl({ value: 'lenient' }),
     '#settingsPanel': mkEl({}), '#panelToggle': mkEl({}), '#panelMask': mkEl({ hidden: true }),
     '#panelClose': mkEl({}),
   };
+  // 假 DOM 不解析 innerHTML：给 #box 补最小 querySelector，只服务填空题的草稿输入框，
+  // 从渲染出的 HTML 读取 data-note / readonly / placeholder，并统计 focus() / blur() 调用，
+  // 用于断言「换到填空题自动聚焦」「判定后输入框只读」。
+  const noteStub = mkEl({tagName: 'TEXTAREA', dataset: {}, value: ''});
+  const noteCalls = {focus: 0, blur: 0};
+  noteStub.focus = () => { noteCalls.focus++; noteStub.__focused = true; };
+  noteStub.blur = () => { noteCalls.blur++; noteStub.__focused = false; };
+  els['#box'].querySelector = (sel) => {
+    if (!/^textarea\[data-note\]/.test(String(sel))) return null;
+    const boxHtml = els['#box'].innerHTML || '';
+    const at = boxHtml.indexOf('<textarea');
+    if (at < 0) return null;
+    const tag = /<textarea[^>]*>/.exec(boxHtml.slice(at));
+    const id = /data-note="(\d+)"/.exec(tag ? tag[0] : '');
+    if (!id) return null;
+    noteStub.dataset.note = id[1];
+    noteStub.readonly = /\breadonly\b/.test(tag[0]);
+    const ph = /placeholder="([^"]*)"/.exec(tag[0]);
+    noteStub.placeholder = ph ? ph[1] : '';
+    return noteStub;
+  };
   const document = {
     body: mkEl({}),
+    activeElement: null,
     addEventListener: (t, f) => { (handlers[t] = handlers[t] || []).push(f); },
     querySelector: (s) => (s in els ? els[s] : null),
     createElement: () => mkEl({ click() {}, setAttribute() {} }),
@@ -99,7 +121,7 @@ function createEnv(sharedStore, opts) {
   const fire = (type, ev) => (handlers[type] || []).forEach((f) => f(Object.assign({
     target: { tagName: 'BODY', closest: () => null }, preventDefault() {}, ctrlKey: false, metaKey: false, altKey: false,
   }, ev)));
-  return { api: win.__api, els, fire, store, window: win, document };
+  return { api: win.__api, els, fire, store, window: win, document, noteStub, noteCalls };
 }
 
 const env = createEnv();
@@ -107,7 +129,7 @@ const { api, els, fire, window: win } = env;
 const getSt = () => api.st();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let fails = 0;
-const ok = (cond, msg) => { console.log((cond ? '  ✔ ' : '  ✘ ') + msg); if (!cond) fails++; };
+const ok = (cond, msg) => { console.log((cond ? '  ✔ ' : '  ✘ FAIL ') + msg); if (!cond) fails++; };
 const reset = () => {
   if (!els['#modeModal'].hidden) api.modeModalAction('cancel');
   api.setKw('');
@@ -178,8 +200,18 @@ const wrongDisp = (q) => api.displayOptions(q).map((o) => o.key).find((k) => !co
   ok(getSt().attempts[single.id].total === 2 && getSt().attempts[single.id].wrong === 1, '答错 → 总次数 2，错误 1');
   ok(getSt().wrong[single.id] && getSt().wrong[single.id].pick === wrongCanon, '错题记录保存原始选项键，不受乱序影响');
   ok(els['#box'].innerHTML.includes(`你选：${wrongKey}`), '答题反馈显示的是当前乱序后的字母');
+  // 判题锁（与统一 /quiz/ 同口径）：同一次访问里重复作答不再累计次数，选项带 locked。
   fire('keydown', { key: correctKey.toLowerCase() });
-  ok(getSt().attempts[single.id].total === 3 && getSt().attempts[single.id].wrong === 1, '再次答对 → 总次数 3，错误仍为 1');
+  ok(getSt().attempts[single.id].total === 2 && getSt().attempts[single.id].wrong === 1
+    && els['#box'].innerHTML.includes('opt locked')
+    && els['#box'].innerHTML.includes('本题已判定，翻题后可重做'),
+    '已判定的题重复按键不再判第二次：次数不涨、选项锁定并提示可翻题重做');
+  // 翻到下一题再翻回来 = 新的一次访问，判题锁自动解除，可以重做。
+  const backTo = api.pool().findIndex((q) => q.id === single.id);
+  getSt().idx = backTo + 1; api.render();
+  getSt().idx = backTo; win.__v = null; api.render();
+  fire('keydown', { key: correctKey.toLowerCase() });
+  ok(getSt().attempts[single.id].total === 3 && getSt().attempts[single.id].wrong === 1, '翻题后再答对 → 总次数 3，错误仍为 1');
   ok(!getSt().wrong[single.id], '答对后从错题集合移出，但历史统计保留');
   await sleep(750);
 
@@ -918,7 +950,7 @@ const wrongDisp = (q) => api.displayOptions(q).map((o) => o.key).find((k) => !co
       && html.indexOf('id="practiceFold"') < html.indexOf('id="wrongBar"'),
       'R2 折叠区「刷题设置」在 #wrongBar 上方且含开关文案');
     ok(html.includes('剩余题 = 没答对过、且不在错题集的题'), 'R1 空态文案说明剩余题新口径');
-    ok(!html.includes('.opt.locked{cursor:default;opacity:.62}'), 'R10 单科页未引入整体压暗的旧判题锁样式');
+    ok(!html.includes('.opt.locked{cursor:default;opacity:.62}'), '判题锁样式不整体压暗（单科页已引入判题锁，但沿用只降饱和的写法）');
   }
 
   {
@@ -1230,6 +1262,301 @@ const wrongDisp = (q) => api.displayOptions(q).map((o) => o.key).find((k) => !co
       && qSnaps.list()[0].summary.idx === 99
       && String(qSnaps.readText(qSnaps.list()[0].slot)).includes('"idx":99'),
       '#4b 配额不足时降级为保留最近 3 份快照');
+  }
+
+  console.log('\n[13] 填空题自动校验：草稿持久化 / 宽松严格模式 / Enter 判题 / 匹配提示');
+  {
+    const envB = createEnv();
+    const bApi = envB.api;
+    const bEls = envB.els;
+    const bWin = envB.window;
+    const bSaveKey = () => Object.keys(envB.store).find(k => k.startsWith('xxtquiz::')
+      && !k.includes('::snap') && !k.endsWith('::cloud'));
+    const bSaved = () => JSON.parse(envB.store[bSaveKey()] || '{}');
+    const blankId = 99001;
+    const blankQ = {
+      id: blankId, type: 'blank', stem: '英译中：交流的 ____', options: [], answerLetters: '',
+      answer: 'communication/communicative', answerSource: '正确答案', count: 1, sources: ['自测-填空'],
+      explain: 'communication / communicative 均可。', explainSource: '人工补充',
+    };
+    // 插在最后一题之前：判对后要有一题可自动跳。
+    bApi.BANK.splice(bApi.BANK.length - 1, 0, blankQ);
+    const posB = bApi.BANK.indexOf(blankQ);
+    const shortQ = bApi.BANK.find(q => q.type === 'short');
+    const posShort = bApi.BANK.indexOf(shortQ);
+    const noteTarget = (id, value) => ({tagName: 'TEXTAREA', dataset: {note: String(id)}, value});
+    const enterOn = (id, value, extra) => Object.assign({key: 'Enter'}, {target: noteTarget(id, value)}, extra || {});
+    // 翻题脚手架：保留学习与设置状态（含草稿、判定模式），只按 patch 改动局部字段。
+    const gotoB = (patch) => {
+      const cur = bApi.st();
+      bApi.setState(Object.assign({
+        mode: 'quiz', collection: 'all', types: [], kw: '', order: 'seq',
+        attempts: cur.attempts, wrong: cur.wrong, right: cur.right, done: cur.done,
+        picks: cur.picks, revealed: cur.revealed, notes: cur.notes, opts: cur.opts,
+      }, patch || {}));
+      bApi.syncControls();
+      bWin.__v = null;
+      bApi.render();
+    };
+    // 判题锁按「模式+题序+题目 id」签名解除，所以脚手架先停在下一题再回到填空题。
+    const gotoBlank = (patch) => {
+      gotoB(Object.assign({idx: posB + 1}, patch || {}));
+      gotoB(Object.assign({idx: posB}, patch || {}));
+    };
+    const typeOf = () => bApi.pool()[bApi.st().idx];
+
+    ok(html.includes('.hint.match-hint{display:block}') && html.includes('id="cfgAnswerMode"')
+      && html.includes('宽松（忽略大小写、标点和空白）') && html.includes('严格（仅合并连续空白）'),
+      '模板内置匹配提示样式与宽松/严格判定模式设置项');
+    ok(bApi.answerMode() === 'lenient' && bEls['#cfgAnswerMode'].value === 'lenient',
+      '单科页未配置时默认宽松模式并回填下拉框');
+    ok(bApi.blankAnswerParts(blankQ).join('|') === 'communication|communicative',
+      '参考答案按 / 拆成多个可接受写法');
+    ok(bApi.normalizeAnswerText('  a\n\tb  ', 'strict') === 'a b'
+      && bApi.normalizeAnswerText('A', 'strict') === 'A' && bApi.normalizeAnswerText('A, b!', 'lenient') === 'ab',
+      '严格模式只合并连续空白，宽松模式忽略大小写/标点/空白');
+    ok(bApi.answerMatches(blankQ, 'Communicative!', 'lenient') === true
+      && bApi.answerMatches(blankQ, '  communication  ', 'lenient') === true
+      && bApi.answerMatches(blankQ, 'Communication', 'strict') === false
+      && bApi.answerMatches(blankQ, ' communication ', 'strict') === true
+      && bApi.answerMatches({answer: ''}, 'x', 'lenient') === null,
+      '宽松匹配任一种写法、严格区分大小写、无参考答案返回 null');
+
+    gotoBlank();
+    ok(typeOf().id === blankId && typeOf().type === 'blank', '定位到新增的填空题');
+    ok(bEls['#box'].innerHTML.includes('data-note="' + blankId + '"')
+      && bEls['#box'].innerHTML.includes('按 Enter 检查')
+      && bEls['#box'].innerHTML.includes('data-a="check-blank"')
+      && !bEls['#box'].innerHTML.includes('data-a="self-ok"'),
+      '填空题渲染草稿输入框与「检查答案」按钮（未显示自评按钮）');
+    let bPrevented = false;
+    envB.fire('keydown', enterOn(blankId, '', {preventDefault: () => { bPrevented = true; }}));
+    ok(bPrevented && bApi.st().revealed[blankId] === 1 && bApi.st().attempts[blankId] === undefined
+      && bEls['#box'].innerHTML.includes('data-a="self-ok"') && bEls['#box'].innerHTML.includes('data-a="self-no"'),
+      '空草稿按 Enter 只显示答案并给出自评按钮（不记作答）');
+
+    gotoBlank({revealed: {}, attempts: {}, wrong: {}, right: {}, done: {}});
+    envB.fire('input', {target: noteTarget(blankId, '  communication  ')});
+    ok(bApi.st().notes[blankId] === '  communication  ' && bSaved().notes[blankId] === '  communication  ',
+      '输入草稿立即写入状态并同步落盘 localStorage');
+    bApi.render();
+    ok(bEls['#box'].innerHTML.includes('data-note="' + blankId + '">  communication  </textarea>'),
+      '重绘后输入框回填已保存草稿（不再被清空）');
+    envB.fire('keydown', enterOn(blankId, '  communication  '));
+    ok(bApi.st().attempts[blankId].total === 1 && bApi.st().attempts[blankId].wrong === 0
+      && bApi.st().right[blankId] === 1 && bApi.st().done[blankId] === 1 && bApi.st().idx === posB
+      && bWin.__v && bWin.__v.ok === true && bWin.__v.text === true && bWin.__v.mode === 'lenient'
+      && bEls['#box'].innerHTML.includes('✔ 正确，自动进入下一题')
+      && bEls['#box'].innerHTML.includes('你填：  communication  ')
+      && bEls['#box'].innerHTML.includes('（宽松模式）'),
+      '宽松模式 Enter 判对：记录已掌握并展示「你填 / 正确」对比');
+    await sleep(750);
+    ok(bApi.st().idx === posB + 1 && bApi.pool()[posB + 1].id !== blankId, '判对 650ms 后自动进入下一题');
+    ok(bSaved().notes[blankId] === '  communication  ', '草稿随学习记录一起保存在本机存档');
+
+    gotoBlank();
+    ok(bEls['#box'].innerHTML.includes('data-note="' + blankId + '">  communication  </textarea>')
+      && bEls['#box'].innerHTML.includes('data-ui="matchHint"')
+      && bEls['#box'].innerHTML.includes('✔ 与参考答案匹配')
+      && bEls['#box'].innerHTML.includes('（宽松模式，仅供参考）')
+      && !bEls['#box'].innerHTML.includes('请自行判断'),
+      '翻回该题：草稿回填并显示匹配提示（填空题不带「请自行判断」）');
+
+    gotoBlank({notes: {}});
+    bEls['#cfgAnswerMode'].value = 'strict';
+    bEls['#cfgAnswerMode'].onchange();
+    ok(bApi.st().opts.answerMode === 'strict' && bApi.st().opts.optsAt > 0
+      && bSaved().opts.answerMode === 'strict',
+      '设置面板切到严格模式：写入 st.opts（带 optsAt）并落盘');
+    envB.fire('input', {target: noteTarget(blankId, 'Communication')});
+    envB.fire('keydown', enterOn(blankId, 'Communication'));
+    ok(bApi.st().attempts[blankId].total === 2 && bApi.st().attempts[blankId].wrong === 1
+      && !!bApi.st().wrong[blankId] && bApi.st().right[blankId] === undefined
+      && bApi.st().done[blankId] === 0 && bWin.__v && bWin.__v.ok === false && bWin.__v.mode === 'strict'
+      && bEls['#box'].innerHTML.includes('✘ 答错了') && bEls['#box'].innerHTML.includes('（严格模式）')
+      && bApi.st().idx === posB,
+      '严格模式大小写不一致判错：记入错题集、停在当前题展示对比');
+    await sleep(750);
+    ok(bApi.st().idx === posB, '答错不会自动跳题');
+
+    gotoBlank();
+    bEls['#cfgAnswerMode'].value = 'lenient';
+    bEls['#cfgAnswerMode'].onchange();
+    envB.fire('input', {target: noteTarget(blankId, '  Communicative!!  ')});
+    envB.fire('click', {target: {tagName: 'BUTTON', dataset: {a: 'check-blank'}, closest: s => (s === '[data-a]' ? {dataset: {a: 'check-blank'}} : null)}});
+    ok(bApi.st().attempts[blankId].total === 3 && bApi.st().attempts[blankId].wrong === 1
+      && bApi.st().right[blankId] === 1 && bApi.st().wrong[blankId] === undefined
+      && bWin.__v && bWin.__v.ok === true,
+      '点击「检查答案」与 Enter 等价：宽松模式判对并按默认设置移出错题集');
+    ok(bApi.st().idx === posB, '判对后停留在当前题等待自动跳题');
+    envB.fire('keydown', enterOn(blankId, '  Communicative!!  '));
+    ok(bApi.st().idx === posB + 1 && bApi.st().attempts[blankId].total === 3,
+      '已判定后再次按 Enter 立即下一题（不重复计次）');
+
+    // ---- 判定后输入框锁住：与单选/多选一致，一道题只答一次 ----
+    await sleep(750);
+    gotoBlank();
+    envB.fire('input', {target: noteTarget(blankId, 'communication')});
+    const lockedTotalBefore = bApi.st().attempts[blankId].total;
+    envB.fire('keydown', enterOn(blankId, 'communication'));
+    const lockedStub = bEls['#box'].querySelector('textarea[data-note]');
+    const lockedHtml = bEls['#box'].innerHTML;
+    ok(bApi.st().attempts[blankId].total === lockedTotalBefore + 1 && bWin.__v && bWin.__v.ok === true,
+      '重新作答该题（新的一次访问）：先正常判定一次');
+    ok(lockedStub && lockedStub.readonly === true && lockedStub.dataset.note === String(blankId)
+      && lockedStub.placeholder === '本题已判定，翻题后可重做'
+      && lockedHtml.includes('readonly aria-readonly="true"')
+      && lockedHtml.includes('本题已判定，翻题后可重做'),
+      '判定后填空输入框变只读并提示「本题已判定，翻题后可重做」（草稿仍可复制）');
+    ok(!lockedHtml.includes('data-a="check-blank"') && !lockedHtml.includes('data-a="self-ok"')
+      && !lockedHtml.includes('data-a="self-no"'),
+      '判定后不再出现「检查答案」与自评按钮（点了也不会二次判定）');
+    const statSnapB = () => JSON.stringify({
+      attempts: bApi.st().attempts, right: bApi.st().right, wrong: bApi.st().wrong, done: bApi.st().done,
+    });
+    const lockedSnapBefore = statSnapB();
+    envB.fire('click', {target: {tagName: 'BUTTON', dataset: {a: 'check-blank'}, closest: s => (s === '[data-a]' ? {dataset: {a: 'check-blank'}} : null)}});
+    envB.fire('keydown', enterOn(blankId, 'communication'));
+    ok(bApi.st().attempts[blankId].total === lockedTotalBefore + 1 && statSnapB() === lockedSnapBefore,
+      '锁定后再点「检查答案」/按 Enter 不产生第二次判定（作答统计不变，Enter 只翻题）');
+    let escPrevented = false;
+    let escBlurred = 0;
+    envB.fire('keydown', {
+      key: 'Escape', preventDefault: () => { escPrevented = true; },
+      target: {tagName: 'TEXTAREA', dataset: {note: String(blankId)}, blur: () => { escBlurred++; }},
+    });
+    ok(escPrevented && escBlurred === 1, '草稿输入框里按 Esc 退出聚焦（blur），把翻页快捷键交还给页面');
+    bApi.next();
+    bApi.prev();
+    ok(bEls['#box'].querySelector('textarea[data-note]').readonly === false, '翻走再翻回来判题锁解除，输入框恢复可写');
+
+    // ---- 桌面端自动聚焦 / 触屏不聚焦 ----
+    const envDesk = createEnv({}, {window: {matchMedia: (q) => ({matches: /\(pointer: fine\)/.test(q), media: q})}});
+    const dApi = envDesk.api;
+    const dBlank = Object.assign({}, blankQ);
+    dApi.BANK.splice(dApi.BANK.length - 1, 0, dBlank);
+    const dPos = dApi.BANK.indexOf(dBlank);
+    const dShort = dApi.BANK.find(q => q.type === 'short');
+    const dShortPos = dApi.BANK.indexOf(dShort);
+    const dGoto = (idx, domMode) => {
+      dApi.setState({mode: 'quiz', collection: 'all', types: [], kw: '', order: 'seq', idx,
+        attempts: {}, wrong: {}, right: {}, done: {}, picks: {}, revealed: {}, notes: {}});
+      dApi.syncControls();
+      // 模板按 $('#mode').value 判定当前模式，所以聚焦断言要覆盖下拉框本身。
+      envDesk.els['#mode'].value = domMode || 'quiz';
+      envDesk.window.__v = null;
+      dApi.render();
+    };
+    ok(envDesk.api.hasPhysicalKeyboard() === true, '桌面 env 判定为有实体键盘');
+    dGoto(dShortPos);
+    ok(envDesk.noteCalls.focus === 0, '换到简答题不自动聚焦（多行草稿不抢光标）');
+    dGoto(dPos);
+    ok(envDesk.noteCalls.focus === 1 && envDesk.noteStub.dataset.note === String(dApi.BANK[dPos].id),
+      '桌面端换到填空题：自动聚焦草稿输入框一次');
+    dApi.render();
+    dApi.render();
+    ok(envDesk.noteCalls.focus === 1, '同一题重复重绘不再抢焦点（正在输入的内容不被打断）');
+    envDesk.document.activeElement = {tagName: 'INPUT'};
+    dGoto(dShortPos);
+    dGoto(dPos);
+    ok(envDesk.noteCalls.focus === 1, '焦点在搜索框等 INPUT 里时不抢焦点');
+    envDesk.document.activeElement = null;
+    dGoto(dShortPos);
+    dGoto(dPos);
+    ok(envDesk.noteCalls.focus === 2, '离开搜索框后换到填空题重新聚焦');
+    const focusBeforeMem = envDesk.noteCalls.focus;
+    dGoto(dShortPos, 'mem');
+    dGoto(dPos, 'mem');
+    ok(envDesk.noteCalls.focus === focusBeforeMem, '背题模式换到填空题也不聚焦（该模式本来没有草稿框）');
+    dGoto(dShortPos);
+    dGoto(dPos);
+    ok(envDesk.noteCalls.focus === focusBeforeMem + 1, '回到刷题模式后换到填空题重新聚焦');
+    envDesk.fire('keydown', {key: 'Enter', target: {tagName: 'TEXTAREA', dataset: {note: String(dApi.BANK[dPos].id)}, value: 'communication'}});
+    ok(envDesk.noteCalls.focus === focusBeforeMem + 1
+      && envDesk.els['#box'].querySelector('textarea[data-note]').readonly === true,
+      '判定后不再抢焦点，且输入框已只读');
+    const envTouch = createEnv({}, {window: {matchMedia: (q) => ({matches: false, media: q})}});
+    const tBlank = Object.assign({}, blankQ);
+    envTouch.api.BANK.splice(envTouch.api.BANK.length - 1, 0, tBlank);
+    const tPos = envTouch.api.BANK.indexOf(tBlank);
+    envTouch.api.setState({mode: 'quiz', collection: 'all', types: [], kw: '', order: 'seq', idx: tPos,
+      attempts: {}, wrong: {}, right: {}, done: {}, picks: {}, revealed: {}, notes: {}});
+    envTouch.api.syncControls(); envTouch.api.render();
+    ok(envTouch.api.hasPhysicalKeyboard() === false && envTouch.noteCalls.focus === 0,
+      '触屏/窄屏不自动聚焦（避免软键盘弹起遮住题干）');
+
+    gotoBlank({revealed: {}, attempts: {}, wrong: {}, right: {}, done: {}, notes: {}});
+    const bGuardSnap = JSON.stringify(bApi.st());
+    let bGuardPrevented = false;
+    ['isComposing', 'shiftKey', 'ctrlKey', 'metaKey', 'altKey'].forEach(k => {
+      envB.fire('keydown', enterOn(blankId, 'communication', {[k]: true, preventDefault: () => { bGuardPrevented = true; }}));
+    });
+    ok(JSON.stringify(bApi.st()) === bGuardSnap && !bGuardPrevented,
+      '输入法组合键与 Shift/Ctrl/Meta/Alt + Enter 不判题也不拦截（保留换行与原生行为）');
+    bEls['#mode'].value = 'mem';
+    envB.fire('keydown', enterOn(blankId, 'communication'));
+    bEls['#mode'].value = 'exam';
+    envB.fire('keydown', enterOn(blankId, 'communication'));
+    bEls['#mode'].value = 'quiz';
+    ok(JSON.stringify(bApi.st()) === bGuardSnap, '背题/模考模式下填空输入框按 Enter 不判题');
+    envB.fire('input', {target: noteTarget(blankId, '临时草稿')});
+    ok(bApi.st().notes[blankId] === '临时草稿', '输入草稿写入状态');
+    envB.fire('input', {target: noteTarget(blankId, '')});
+    ok(!('99001' in bApi.st().notes) && !('99001' in (bSaved().notes || {})),
+      '清空输入框后草稿从状态与本机存档一并移除');
+
+    blankQ.answer = '';
+    bApi.render();
+    envB.fire('input', {target: noteTarget(blankId, '任意写法')});
+    envB.fire('keydown', enterOn(blankId, '任意写法'));
+    ok(bWin.__v && bWin.__v.ok === null && bApi.st().attempts[blankId] === undefined
+      && bApi.st().revealed[blankId] === 1 && bEls['#box'].innerHTML.includes('⚠'),
+      '参考答案为空时只揭示答案并提示，不计作答次数');
+    blankQ.answer = 'communication/communicative';
+
+    gotoB({idx: posShort, revealed: {}, attempts: {}, wrong: {}, right: {}, done: {}, notes: {}});
+    ok(typeOf().id === shortQ.id && typeOf().type === 'short', '定位到简答题');
+    let bShortPrevented = false;
+    envB.fire('input', {target: noteTarget(shortQ.id, shortQ.answer)});
+    envB.fire('keydown', enterOn(shortQ.id, shortQ.answer, {preventDefault: () => { bShortPrevented = true; }}));
+    ok(!bShortPrevented && bApi.st().attempts[shortQ.id] === undefined
+      && bApi.st().notes[shortQ.id] === shortQ.answer,
+      '简答题输入框按 Enter 保留换行：不判题、只保存草稿');
+    envB.fire('click', {target: {tagName: 'BUTTON', dataset: {a: 'reveal'}, closest: s => (s === '[data-a]' ? {dataset: {a: 'reveal'}} : null)}});
+    ok(bEls['#box'].innerHTML.includes('data-ui="matchHint"')
+      && bEls['#box'].innerHTML.includes('✔ 与参考答案匹配')
+      && bEls['#box'].innerHTML.includes('仅供参考，请自行判断')
+      && bApi.st().attempts[shortQ.id] === undefined && bApi.st().right[shortQ.id] === undefined,
+      '简答显示答案后给出匹配提示但不记分，仍由自评按钮判定');
+    envB.fire('click', {target: {tagName: 'BUTTON', dataset: {a: 'self-no'}, closest: s => (s === '[data-a]' ? {dataset: {a: 'self-no'}} : null)}});
+    ok(bApi.st().attempts[shortQ.id].total === 1 && !!bApi.st().wrong[shortQ.id],
+      '简答自评「我答错了」按手动自评计分');
+
+    const recB = JSON.parse(bApi.buildRecordText());
+    ok(recB.state.notes && recB.state.opts && 'answerMode' in recB.state.opts,
+      '备份文本包含草稿与填空判定模式');
+    gotoBlank({notes: {}});
+    bEls['#cfgAnswerMode'].value = 'strict';
+    bEls['#cfgAnswerMode'].onchange();
+    envB.fire('input', {target: noteTarget(blankId, 'communication 草稿')});
+    const backB = bApi.parseRecordText(bApi.buildRecordText());
+    ok(!backB.error && backB.state.notes[blankId] === 'communication 草稿'
+      && backB.state.opts.answerMode === 'strict', '备份导出/解析保留草稿与判定模式');
+    const notesOnlyB = bApi.parseRecordText(JSON.stringify({state: {notes: {'7': '只有草稿'}}}));
+    ok(!notesOnlyB.error && notesOnlyB.state.notes['7'] === '只有草稿', '仅含草稿的备份文本也能解析');
+    const envB2 = createEnv(envB.store);
+    ok(envB2.api.st().notes[blankId] === 'communication 草稿'
+      && envB2.api.st().opts.answerMode === 'strict' && envB2.els['#cfgAnswerMode'].value === 'strict',
+      '刷新后从本机存档恢复草稿与严格模式设置');
+    ok(envB2.api.resetProgress(false) === true && Object.keys(envB2.api.st().notes).length === 0,
+      '重新刷题（温和模式）清空草稿');
+    ok(Object.keys(JSON.parse(envB2.store[bSaveKey()] || '{}').notes || {}).length === 0
+      && envB2.api.st().opts.answerMode === 'strict',
+      '重置后的空草稿与判定模式一起同步到本机存档');
+
+    bApi.BANK.splice(bApi.BANK.indexOf(blankQ), 1);
+    ok(bApi.BANK.indexOf(blankQ) === -1 && !bApi.BANK.some(q => q.id === blankId),
+      '测试用的填空题已从题库移除，不影响其它断言');
   }
 
   console.log(fails ? `\n${fails} 项失败` : '\n全部通过');

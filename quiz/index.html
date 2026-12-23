@@ -112,6 +112,9 @@ button.primary .kbd-hint{border-color:rgba(255,255,255,.32);color:rgba(255,255,2
 .point-pill:hover{border-color:#3b5678;color:var(--fg)}
 .point-pill.on,.point-pill[aria-pressed="true"]{background:#1d3a5e;border-color:var(--ac);color:#d6eaff;font-weight:600}
 .point-pill.on::before,.point-pill[aria-pressed="true"]::before{content:'✓ ';font-size:11px;color:#8fc0ff}
+/* 同名知识点合并后的「组内部分选中」态：虚线胶囊，点一次补齐整组，再点取消整组。 */
+.point-pill.part{border-style:dashed;border-color:#3b5678;background:#16222e;color:#cfe0f2}
+.point-pill.part::before{content:'◐ ';font-size:11px;color:#8fc0ff}
 .point-pills-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--mut)}
 .point-empty{display:block;padding:6px 2px;text-align:center;font-size:12px}
 /* 统计弹窗：总览 + 按章节正确率卡片（标题独占一行，题量/正确率在第二行）。 */
@@ -184,6 +187,8 @@ button.primary .kbd-hint{border-color:rgba(255,255,255,.32);color:rgba(255,255,2
 .prog{height:4px;background:var(--bd);border-radius:4px;overflow:hidden;margin-top:8px}
 .prog>i{display:block;height:100%;background:var(--ac);transition:.2s}
 textarea{width:100%;min-height:110px;background:#111820;color:var(--fg);border:1px solid var(--bd);border-radius:9px;padding:10px;font:13px/1.6 Consolas,"Courier New",monospace;white-space:pre}
+/* 填空题判定后输入框只读：与选项判题锁同口径，文字仍可选中复制，故用 readonly 而非 disabled。 */
+textarea[readonly]{cursor:default;color:#c6d3e2;background:#0e141b;border-style:dashed}
 .empty{color:var(--mut);text-align:center;padding:40px}
 code{background:#0b1016;border:1px solid #263140;padding:1px 5px;border-radius:5px;color:#cfe6ff;font-family:Consolas,"Courier New",monospace}
 .inline-code{font-size:.92em;white-space:pre-wrap}
@@ -199,6 +204,7 @@ kbd{background:#222b36;border:1px solid var(--bd);border-bottom-width:2px;border
 .verdict.no{background:#33161a;color:#ff8f9a;border:1px solid #6a2830}
 .verdict span{font-weight:400;color:var(--mut);font-size:13px}
 .hint{font-size:12px;color:var(--mut);margin-top:6px}
+.hint.match-hint{display:block}
 .modal-mask{position:fixed;inset:0;z-index:50;background:rgba(5,8,12,.72);display:flex;align-items:center;justify-content:center;padding:18px}
 .modal-mask[hidden]{display:none}
 .modal{width:min(440px,100%);background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:18px;box-shadow:0 18px 50px rgba(0,0,0,.45)}
@@ -560,6 +566,13 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
         <div class="filter-practice">
           <label class="chk"><input type="checkbox" id="cfgDropWrong"><span>答对后自动移出错题集</span></label>
           <span class="filter-practice-note">关闭后答对仍计入「已掌握」，题目保留在错题集，可用 <kbd>S</kbd> 手动移出</span>
+          <label class="chk">填空判定
+            <select id="cfgAnswerMode" aria-label="填空自动判定模式">
+              <option value="lenient">宽松（忽略大小写、标点和空白）</option>
+              <option value="strict">严格（仅合并连续空白）</option>
+            </select>
+          </label>
+          <span class="filter-practice-note">仅对填空题生效；答对自动进入下一题，答错加入错题集</span>
           <label class="chk"><input type="checkbox" id="cfgAutoSync" checked><span>自动备份（本地快照 + 云端同步）</span></label>
           <label class="chk">间隔
             <select id="cfgSyncEvery" aria-label="自动云备份间隔">
@@ -855,14 +868,26 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
     return {compact: !!raw.compact, modules, updatedAt};
   }
 
-  // 刷题行为配置（目前只有「答对后自动移出错题集」开关）：默认开启，保持老版本行为；
-  // 只接受 boolean 的 dropWrongOnCorrect，脏数据/缺省一律回落到默认值。
+  // 刷题行为配置：「答对后自动移出错题集」开关默认开启保持老版本行为；填空判定模式默认宽松。
+  // 只接受已知值，脏数据/缺省一律回落到默认值。
   function normalizeOpts(raw) {
     const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
     return {
       dropWrongOnCorrect: typeof src.dropWrongOnCorrect === 'boolean' ? src.dropWrongOnCorrect : true,
+      answerMode: src.answerMode === 'strict' ? 'strict' : 'lenient',
       optsAt: Number.isFinite(+src.optsAt) ? Math.max(0, +src.optsAt) : 0,
     };
+  }
+
+  // 答题草稿：按题号保存输入框文本，只保留非空字符串，忽略脏键和脏值。
+  function normalizeNotes(raw) {
+    const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+    const out = {};
+    Object.keys(src).forEach(id => {
+      const v = src[id];
+      if (typeof v === 'string' && v.length > 0) out[id] = v;
+    });
+    return out;
   }
 
   // 自动备份设置（本地滚动快照 + 定时云同步）：默认开启、每 5 分钟、保留 10 份快照；
@@ -903,6 +928,8 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
       // 最近一次展示的题目 id（刷新后按它定位全局题号；0 表示还没有记录）。
       lastId: Number.isFinite(+src.lastId) ? Math.max(0, Math.floor(+src.lastId)) : 0,
       picks: objCopy(src.picks),
+      // 解答/填空输入草稿（按题号保存文本），重绘与刷新后回填，避免输入内容被清空。
+      notes: normalizeNotes(src.notes),
       order: src.order === 'rand' ? 'rand' : 'seq',
       wrongSort: ['wrong', 'rate', 'recent', 'id'].includes(src.wrongSort) ? src.wrongSort : 'wrong',
       exam: src.exam && typeof src.exam === 'object' ? src.exam : null,
@@ -953,7 +980,7 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
   // 是否已有真实学习数据（作答次数、错题或用户改过的界面配置），用于判断首次同步要不要上传。
   function hasData(s) {
     return !!(s && (Object.keys(s.attempts || {}).length > 0 || Object.keys(s.wrong || {}).length > 0
-      || (s.ui && +s.ui.updatedAt > 0)));
+      || Object.keys(s.notes || {}).length > 0 || (s.ui && +s.ui.updatedAt > 0)));
   }
 
   // 手动计算 UTF-8 字节数，避免依赖 TextEncoder（旧浏览器 / 假 DOM 测试环境没有）。
@@ -1002,7 +1029,7 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
   // 深拷贝行为配置，避免合并后两端对象互相引用。
   function copyOpts(o) {
     const n = normalizeOpts(o);
-    return {dropWrongOnCorrect: n.dropWrongOnCorrect, optsAt: n.optsAt};
+    return {dropWrongOnCorrect: n.dropWrongOnCorrect, answerMode: n.answerMode, optsAt: n.optsAt};
   }
 
   // 合并行为配置：optsAt 更新的一边生效；时间相同保留本机（与 pickNewerUi 同策略）。
@@ -1059,9 +1086,11 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
     });
     // 4) revealed：取并集
     out.revealed = Object.assign({}, a.revealed, b.revealed);
-    // 5) ui：界面配置取最近修改的一边，避免合并时丢失另一台设备刚改的设置
+    // 5) notes：答题草稿按题号取并集，同一题以本机为准，避免覆盖当前设备正在输入的内容
+    out.notes = Object.assign({}, b.notes, a.notes);
+    // 6) ui：界面配置取最近修改的一边，避免合并时丢失另一台设备刚改的设置
     out.ui = pickNewerUi(a.ui, b.ui);
-    // 6) sync：自动备份设置按 syncAt 取较新的一边（未改过时保留本机默认值）
+    // 7) sync：自动备份设置按 syncAt 取较新的一边（未改过时保留本机默认值）
     out.sync = pickNewerSync(a.sync, b.sync);
     return out;
   }
@@ -2178,7 +2207,7 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
 
 // 统一刷题单页应用：科目下拉切换只重绘本页局部内容；题库通过后端分页接口获取，
 // 搜索 / 随机顺序 / 错题集 / 全真模考均按当前科目与筛选条件走后端，剩余题量不足或进度靠后时自动预取下一页。
-const SUBJECTS = [{"key": "bigdata", "name": "大数据分析", "dir": "大数据分析", "order": 10, "questionCount": 337, "counts": {"single": 190, "multi": 25, "judge": 65, "short": 57}, "hotCount": 0, "exam": {"single": 60, "multi": 5, "judge": 10}}, {"key": "xi-econ", "name": "习近平经济思想概论", "dir": "习近平经济思想概论", "order": 90, "questionCount": 620, "counts": {"single": 320, "multi": 150, "judge": 150, "short": 0}, "hotCount": 0, "exam": {"single": 40, "multi": 15, "judge": 15}}];
+const SUBJECTS = [{"key": "bigdata", "name": "大数据分析", "dir": "大数据分析", "order": 10, "questionCount": 337, "counts": {"single": 190, "multi": 25, "judge": 65, "short": 57}, "hotCount": 0, "exam": {"single": 60, "multi": 5, "judge": 10}}, {"key": "english", "name": "英语", "dir": "英语", "order": 80, "questionCount": 39, "counts": {"single": 0, "multi": 0, "judge": 0, "short": 39}, "hotCount": 0}, {"key": "xi-econ", "name": "习近平经济思想概论", "dir": "习近平经济思想概论", "order": 90, "questionCount": 620, "counts": {"single": 320, "multi": 150, "judge": 150, "short": 0}, "hotCount": 0, "exam": {"single": 40, "multi": 15, "judge": 15}}];
 const API_BASE = "https://api.774822.xyz/api/cloud";
 const UI_CONFIG_RAW = {"compact": true, "modules": {"search": true, "saveState": true, "record": true, "cloud": true, "progress": true, "types": true, "collection": true, "mode": true, "order": true, "sort": true, "shuffle": true, "wrongTools": true, "stat": true, "shortcutHint": true, "contextBadges": true, "contextFilter": true, "cardTags": true, "verdict": true, "explain": true, "source": true, "answerNote": true, "actions": true}, "compactModules": {"saveState": false, "stat": false, "shortcutHint": false, "contextBadges": false, "contextFilter": false, "cardTags": false, "source": false, "answerNote": false}};
 const PAGE_SIZE = 30;
@@ -2412,6 +2441,39 @@ function sessionKeptHas(id) {
 // R2 开关：答对后是否自动移出错题集。缺 st.opts 的旧状态一律按默认（开启）处理，行为与老版本一致。
 function dropWrongOnCorrect() {
   return !(st.opts && st.opts.dropWrongOnCorrect === false);
+}
+// 填空自动判定模式：默认宽松（忽略大小写/标点/空白），严格仅合并连续空白。
+function answerMode() {
+  return st.opts && st.opts.answerMode === 'strict' ? 'strict' : 'lenient';
+}
+function answerModeName(mode) {
+  return mode === 'strict' ? '严格模式' : '宽松模式';
+}
+// 宽松模式去标点正则：优先 Unicode 标点类别，旧浏览器回退常用中英文标点表。
+const LENIENT_PUNCT_RE = (() => {
+  try { return new RegExp('[\\s\\p{P}]', 'gu'); }
+  catch (e) { return /[\s.,;:!?'"`~()\[\]{}<>\/\\|@#$%^&*_+=—–…，。；：！？、“”‘’（）【】《》〈〉「」『』〔〕·-]/g; }
+})();
+// 按判定模式规范化答案文本：严格只合并连续空白，宽松忽略大小写、空白和标点。
+function normalizeAnswerText(text, mode) {
+  const s = String(text == null ? '' : text);
+  if (mode === 'strict') return s.replace(/\s+/g, ' ').trim();
+  return s.toLowerCase().replace(LENIENT_PUNCT_RE, '');
+}
+// 参考答案可能用 / 分隔多个可接受写法（如 communication/communicative），任一匹配即正确。
+function blankAnswerParts(q) {
+  const raw = String((q && q.answer) || '');
+  if (!raw.trim()) return [];
+  const parts = raw.split('/').map(s => s.trim()).filter(Boolean);
+  return parts.length ? parts : [raw];
+}
+// 判断输入与参考答案是否匹配：true=匹配、false=不匹配、null=没有参考答案。
+function answerMatches(q, text, mode) {
+  const refs = blankAnswerParts(q);
+  if (!refs.length) return null;
+  const m = mode === 'strict' ? 'strict' : 'lenient';
+  const target = normalizeAnswerText(text, m);
+  return refs.some(r => normalizeAnswerText(r, m) === target);
 }
 // 临时隐藏当前题答案（只影响当前显示，不改 persisted revealed / done）；切题、切科、改筛选时清空。
 let answerHiddenId = 0;
@@ -2655,14 +2717,22 @@ function resetPointSearch() {
   const clear = $('#pointSearchClear');
   if (clear) clear.hidden = true;
 }
-// 点击知识点胶囊：加入/移出已选知识点，刷新胶囊与题库筛选。
-function setPointSelected(key, add) {
+// 一次选中/取消一组知识点：合并胶囊点击走这里，只改一次状态、只重绘一次。
+// 章节过滤与目录校验保持原口径（不在有效目录或不属于当前章节的 key 直接忽略）。
+function setPointsSelected(keys, add){
   const eff = activeEffectiveTags();
-  if (!eff) return false;
-  const point = eff.points.find(p => p.key === key);
-  if (!point || (st.chapter && point.chapter !== st.chapter)) return false;
+  const list = Array.isArray(keys) ? keys : [];
+  if (!eff || !list.length) return false;
+  const byKey = new Map(eff.points.map(p => [p.key, p]));
+  const targets = list.filter(k => {
+    const p = byKey.get(k);
+    return !!p && (!st.chapter || p.chapter === st.chapter);
+  });
+  if (!targets.length) return false;
   const cur = Array.isArray(st.points) ? st.points.slice() : [];
-  const next = add ? (cur.includes(key) ? cur : cur.concat([key])) : cur.filter(k => k !== key);
+  const next = add
+    ? cur.concat(targets.filter(k => cur.indexOf(k) < 0))
+    : cur.filter(k => targets.indexOf(k) < 0);
   if (next.join(',') === cur.join(',')) return false;
   st.points = next;
   renderPointPills();
@@ -2671,12 +2741,41 @@ function setPointSelected(key, add) {
   render();
   return true;
 }
-// 切换单个知识点胶囊的选中状态（点击胶囊 / 测试 API）。
-function togglePointPill(key){
-  const selected = new Set(Array.isArray(st.points) ? st.points : []);
-  return setPointSelected(key, !selected.has(key));
+// 选中/取消单个知识点胶囊（保留原入口，测试与外部调用同语义）。
+function setPointSelected(key, add){
+  return setPointsSelected([key], add);
 }
-// 按当前章节/搜索词过滤知识点胶囊列表：点击胶囊切换选中，搜索不改变已选状态。
+// 切换知识点胶囊：合并组一次切换整组——整组已选则取消，否则补齐整组（点击胶囊 / 测试 API）。
+function togglePointPill(raw){
+  const keys = String(raw == null ? '' : raw).split(',').map(s => s.trim()).filter(Boolean);
+  if (!keys.length) return false;
+  const selected = new Set(Array.isArray(st.points) ? st.points : []);
+  const allOn = keys.every(k => selected.has(k));
+  return setPointsSelected(keys, !allOn);
+}
+// 同名知识点合并：不同章节下的同名知识点（如各单元的「完形填空」「翻译」）在胶囊区合成一个，
+// 点一次即整组选中。只影响显示与点击粒度，st.points 仍保存原始知识点 key，
+// 后端 points 的 OR 语义、存档规范化/合并、记录备份都不变。
+function groupTagPoints(points){
+  const list = Array.isArray(points) ? points : [];
+  const groups = [];
+  const byName = new Map();
+  list.forEach(p => {
+    if (!p || !p.key) return;
+    const name = String(p.name || p.key).trim() || String(p.key);
+    const gk = name.toLowerCase();
+    let g = byName.get(gk);
+    if (!g) {
+      g = {name, keys: [], chapters: []};
+      byName.set(gk, g);
+      groups.push(g);
+    }
+    g.keys.push(p.key);
+    if (p.chapter && g.chapters.indexOf(p.chapter) < 0) g.chapters.push(p.chapter);
+  });
+  return groups;
+}
+// 按当前章节/搜索词过滤知识点胶囊列表：同名合并，点击胶囊切换整组选中，搜索不改变已选状态。
 function renderPointPills() {
   const el = $('#pointPills');
   if (!el) return;
@@ -2686,17 +2785,25 @@ function renderPointPills() {
   const needle = pointSearch.trim().toLowerCase();
   const selected = new Set(Array.isArray(st.points) ? st.points : []);
   const candidates = eff.points.filter(p => !st.chapter || p.chapter === st.chapter);
-  const matched = candidates.filter(p => {
-    if (!needle) return true;
-    const name = String(p.name || p.key).toLowerCase();
-    const chName = String(chByKey.get(p.chapter) || p.chapter || '').toLowerCase();
-    return name.includes(needle) || chName.includes(needle);
-  });
-  el.innerHTML = matched.length ? matched.map(p => {
-    const on = selected.has(p.key);
-    const ch = chByKey.get(p.chapter) || p.chapter || '';
-    const label = (p.name || p.key) + (ch ? ' · ' + ch : '') + (on ? '（已选，点击取消）' : '（点击选中）');
-    return `<button type="button" class="point-pill${on ? ' on' : ''}" data-point-key="${esc(p.key)}" aria-pressed="${on ? 'true' : 'false'}" title="${esc(label)}">${esc(p.name || p.key)}</button>`;
+  const allGroups = groupTagPoints(candidates);
+  const merged = allGroups.some(g => g.keys.length > 1);
+  const groups = needle ? allGroups.filter(g => {
+    if (g.name.toLowerCase().includes(needle)) return true;
+    return g.chapters.some(ch => String(chByKey.get(ch) || ch || '').toLowerCase().includes(needle));
+  }) : allGroups;
+  el.innerHTML = groups.length ? groups.map(g => {
+    const picked = g.keys.filter(k => selected.has(k)).length;
+    const on = picked === g.keys.length;
+    const part = !on && picked > 0;
+    const chs = g.chapters.map(ch => chByKey.get(ch) || ch).filter(Boolean).join(' / ');
+    const state = on ? '（已选，点击取消）'
+      : part ? `（已选 ${picked}/${g.keys.length}，点击补齐）`
+      : g.keys.length > 1 ? `（点击选中 ${g.keys.length} 个知识点）` : '（点击选中）';
+    const label = g.name + (chs ? ' · ' + chs : '') + state;
+    let attrs = '';
+    if (g.keys.length > 1) attrs += ` data-point-count="${g.keys.length}"`;
+    if (part) attrs += ' data-partial="true"';
+    return `<button type="button" class="point-pill${on ? ' on' : (part ? ' part' : '')}" data-point-key="${esc(g.keys.join(','))}" aria-pressed="${on ? 'true' : 'false'}"${attrs} title="${esc(label)}">${esc(g.name)}</button>`;
   }).join('') : `<span class="stat point-empty">${needle ? '没有匹配的知识点' : '当前章节暂无知识点'}</span>`;
   if (el.querySelectorAll) {
     Array.from(el.querySelectorAll('button[data-point-key]')).forEach(btn => {
@@ -2704,10 +2811,17 @@ function renderPointPills() {
     });
   }
   const totalSelected = candidates.filter(p => selected.has(p.key)).length;
-  if ($('#pointListCount')) $('#pointListCount').textContent = needle
-    ? `匹配 ${matched.length} / ${candidates.length} 个知识点`
-    : `共 ${candidates.length} 个知识点`;
-  if ($('#pointSelectedCount')) $('#pointSelectedCount').textContent = `已选 ${totalSelected} 个`;
+  const selectedGroups = groups.filter(g => g.keys.every(k => selected.has(k))).length;
+  if ($('#pointListCount')) $('#pointListCount').textContent = merged
+    ? (needle
+      ? `匹配 ${groups.length} / ${allGroups.length} 类知识点（${candidates.length} 个）`
+      : `共 ${allGroups.length} 类知识点（${candidates.length} 个）`)
+    : (needle
+      ? `匹配 ${groups.length} / ${candidates.length} 个知识点`
+      : `共 ${candidates.length} 个知识点`);
+  if ($('#pointSelectedCount')) $('#pointSelectedCount').textContent = merged && selectedGroups
+    ? `已选 ${selectedGroups} 类 / ${totalSelected} 个`
+    : `已选 ${totalSelected} 个`;
 }
 // 渲染考纲标签筛选控件：无有效考纲题目时隐藏；章节单选 + 搜索 + 知识点胶囊多选。
 function renderTagControls(){
@@ -2931,6 +3045,53 @@ function save(){
   if (cloudMgr) cloudMgr.markDirty();
   setSaveHint('已保存到本机浏览器', 'ok');
   refreshSyncInfo();
+}
+
+// 输入草稿：每次输入立即写本地避免刷新丢失；快照与云同步标记做 600ms 防抖，避免逐字写快照。
+let noteSaveTimer = null;
+function saveNoteDraft(id, value) {
+  if (!id) return;
+  const text = String(value == null ? '' : value);
+  if (text) st.notes[id] = text; else delete st.notes[id];
+  saveLocalOnly();
+  if (noteSaveTimer) clearTimeout(noteSaveTimer);
+  noteSaveTimer = setTimeout(() => {
+    noteSaveTimer = null;
+    save();
+  }, 600);
+}
+// 从输入框同步草稿到状态（输入事件与 Enter 判题前都先调用，确保状态与 DOM 一致）。
+function syncNoteInput(t) {
+  if (!t || t.tagName !== 'TEXTAREA' || !t.dataset || !t.dataset.note) return null;
+  const id = Number(t.dataset.note);
+  if (!Number.isFinite(id) || id <= 0) return null;
+  saveNoteDraft(id, t.value);
+  return id;
+}
+
+// 自动聚焦：桌面端（有实体键盘）换到填空题时聚焦草稿输入框，直接接着打字。
+// 触屏/窄屏不抢焦点（避免软键盘弹起遮住题干）；判题锁生效或焦点已在搜索框时同样跳过。
+function hasPhysicalKeyboard(){
+  return typeof window.matchMedia === 'function' && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+}
+// 找到当前渲染的草稿输入框，并确认它属于这道题（分页/锚定换窗后可能渲染的是别的节点）。
+function noteInputFor(q){
+  const box = $('#box');
+  const el = box && typeof box.querySelector === 'function' ? box.querySelector('textarea[data-note]') : null;
+  if (!el || !el.dataset || String(el.dataset.note) !== String(q.id)) return null;
+  return el;
+}
+function focusNoteInput(q){
+  if (!q || q.type !== 'blank' || !hasPhysicalKeyboard()) return false;
+  const m = ($('#mode') && $('#mode').value) || st.mode;
+  if (m === 'mem' || m === 'exam') return false;
+  if (isJudgeLocked(q)) return false; // 已判定的题输入框只读，不再抢焦点
+  const ae = document.activeElement;
+  if (ae && ae.tagName === 'INPUT') return false; // 正在搜索框里打字
+  const el = noteInputFor(q);
+  if (!el || typeof el.focus !== 'function') return false;
+  el.focus();
+  return true;
 }
 
 // ---- 后端适配器与按科目隔离的云同步管理器 ----
@@ -3832,12 +3993,14 @@ function resetProgress(hard){
   st.done = {};
   st.revealed = {};
   st.picks = {};
+  st.notes = {};
   st.idx = 0;
   st.lastId = 0;
   st.exam = null;
   heldId = 0;
   answerHiddenId = 0;
   window.__v = null;
+  judgedLock = {sig: '', id: 0}; // 重新刷题后同一题可以立刻重新判定
   if (hard) {
     st.attempts = {};
     st.right = {};
@@ -3935,8 +4098,10 @@ function render(){
   const cur = a[st.idx];
   // 记住当前展示的题目 id：刷新后按 lastId 查题号索引恢复真实位置（含动态集合/筛选）。
   // 只在换题时写盘，不触发快照和云标记，避免每次重绘都制造脏状态。
-  if (cur && st.lastId !== cur.id) {
-    st.lastId = cur.id;
+  // 同一段判定也用于「换到填空题时自动聚焦」——同一题重绘不能抢光标。
+  const changedQ = cur && st.lastId !== cur.id ? cur : null;
+  if (changedQ) {
+    st.lastId = changedQ.id;
     saveLocalOnly();
   }
   const total = Math.max(bank.total || 0, a.length);
@@ -3956,6 +4121,7 @@ function render(){
     html += `<div class="card pager-note">下一页加载失败：${esc(bank.moreError.message || '请重试')}<button type="button" data-a="retry-more">重试加载下一页</button></div>`;
   }
   if ($('#box')) $('#box').innerHTML = html;
+  if (changedQ) focusNoteInput(changedQ);
   maybePrefetch();
 }
 
@@ -4148,14 +4314,37 @@ function card(q, m){
       h += `<div class="${cls}" data-k="${o.key}"><span class="k">${o.key}</span><span class="opt-text rich-text">${renderInlineText(o.text)}</span></div>`;
     });
   } else if (isShort(q) && !mem) {
-    h += `<textarea placeholder="自己写下答案 / 程序运行结果，写完按 显示答案 对照" data-note="${q.id}"></textarea>`;
+    // 回填已保存草稿：重绘/翻题/刷新后输入内容不再被清空。
+    const draft = st.notes[q.id] || '';
+    // 填空题判定后输入框只读：与单选/多选同口径，一道题只答一次（翻题后可重做）。
+    const noteRo = q.type === 'blank' && locked;
+    const notePh = noteRo ? '本题已判定，翻题后可重做'
+      : q.type === 'blank' ? '填写答案，按 Enter 检查；Shift+Enter 换行'
+      : '自己写下答案 / 程序运行结果，写完按 显示答案 对照';
+    h += `<textarea${noteRo ? ' readonly aria-readonly="true"' : ''} placeholder="${notePh}" aria-label="作答草稿" data-note="${q.id}">${esc(draft)}</textarea>`;
   }
   if (v && v.id === q.id && !mem) {
-    const pickedText = q.type === 'judge' ? (v.picked || '') : canonicalToDisplay(q, v.picked);
-    const ansDisp = q.type === 'judge' ? (v.ans || '—') : (canonicalToDisplay(q, q.answerLetters) || v.ans || '—');
+    // 无选项文本题（填空/简答）的反馈直接展示输入文本，不经过选项字母映射。
+    const textQ = !(q.options && q.options.length);
+    const pickedText = q.type === 'judge' ? (v.picked || '') : (textQ ? (v.picked || '') : canonicalToDisplay(q, v.picked));
+    const ansDisp = q.type === 'judge' ? (v.ans || '—') : (textQ ? (v.ans || '—') : (canonicalToDisplay(q, q.answerLetters) || v.ans || '—'));
     const nullTip = q.answerSource === '原页无答案' ? '原页未提供答案，请结合课本核对' : '这道题老师没标注答案，按作业答案对照';
-    h += `<div class="verdict ${v.ok ? 'ok' : (v.ok === null ? '' : 'no')}" data-ui="verdict">${v.ok === true ? '✔ 正确，自动进入下一题' : v.ok === false ? '✘ 答错了 —— 已加入错题集，看完解析再下一题' : '⚠ ' + nullTip}`
-      + `<span>你选：${esc(pickedText || '（未选）')}　正确：${esc(ansDisp)}</span></div>`;
+    const modeTip = q.type === 'blank' && v.ok !== null && q.answer ? `（${answerModeName(v.mode || answerMode())}）` : '';
+    const pickedLabel = textQ ? '你填' : '你选';
+    h += `<div class="verdict ${v.ok ? 'ok' : (v.ok === null ? '' : 'no')}" data-ui="verdict">${v.ok === true ? '✔ 正确，自动进入下一题' : v.ok === false ? '✘ 答错了 —— 已加入错题集，看完解析再下一题' : '⚠ ' + nullTip}${modeTip}`
+      + `<span>${pickedLabel}：${esc(pickedText || (textQ ? '（未填）' : '（未选）'))}　正确：${esc(ansDisp)}</span></div>`;
+  }
+  // 文本题在答案可见且已有非空草稿时给出匹配提示：仅作参考，不自动记分（简答仍由用户自评）。
+  {
+    const draft = st.notes[q.id] || '';
+    const verdictShown = !!(v && v.id === q.id);
+    if (!mem && isShort(q) && ansVisible && !verdictShown && draft.trim() && q.answer) {
+      const matched = answerMatches(q, draft, answerMode());
+      if (matched !== null) {
+        const extra = q.type === 'short' ? '，请自行判断' : '';
+        h += `<div class="hint match-hint" data-ui="matchHint">${matched ? '✔ 与参考答案匹配' : '✘ 与参考答案不匹配'}（${answerModeName(answerMode())}，仅供参考${extra}）</div>`;
+      }
+    }
   }
   // R10 提示：判题锁生效后给一行轻提示说明为何选项不可再点（复用 .stat 文案样式，不弹窗）。
   if (locked) h += `<div class="bar"><span class="stat">本题已判定，翻题后可重做</span></div>`;
@@ -4165,15 +4354,20 @@ function card(q, m){
   if (!mem) {
     const canSubmit = q.type === 'multi' && picked.length && !verdictShown && !locked;
     if (!ansVisible) {
-      const revealCls = canSubmit ? 'ghost' : 'primary';
-      btnsMain.push(`<button type="button" class="${revealCls}" data-a="reveal" title="显示答案（Ctrl+Enter）">显示答案<span class="kbd-hint">Ctrl+Enter</span></button>`);
+      // 填空题固定给「检查答案」主按钮（输入草稿不会触发重绘，不能依赖有值才出现）；空草稿点击等价于显示答案。
+      if (q.type === 'blank' && !locked) {
+        btnsMain.push('<button type="button" class="primary" data-a="check-blank" title="检查填空答案（Enter）">检查答案<span class="kbd-hint">Enter</span></button>');
+      } else {
+        const revealCls = canSubmit ? 'ghost' : 'primary';
+        btnsMain.push(`<button type="button" class="${revealCls}" data-a="reveal" title="显示答案（Ctrl+Enter）">显示答案<span class="kbd-hint">Ctrl+Enter</span></button>`);
+      }
     } else {
       btnsMain.push(`<button type="button" class="ghost" data-a="reveal" title="隐藏答案（Ctrl+Enter）">隐藏答案<span class="kbd-hint">Ctrl+Enter</span></button>`);
     }
     if (canSubmit) {
       btnsMain.push('<button type="button" class="primary" data-a="submit" title="提交多选判定（Enter）">提交判定<span class="kbd-hint">Enter</span></button>');
     }
-    if (isShort(q) && ansVisible && !verdictShown) {
+    if (isShort(q) && ansVisible && !verdictShown && !locked) {
       btnsMain.push('<button type="button" data-a="self-ok">✔ 我答对了</button>');
       btnsMain.push('<button type="button" data-a="self-no">✘ 我答错了</button>');
     }
@@ -4214,16 +4408,18 @@ function recordAttempt(q, ok, pickStr){
 // 只存在内存里、不写 st，所以翻回同一题仍算新的一次访问，可以重新练习。
 let judgedLock = {sig: '', id: 0};
 
-// 判题签名由「模式 + 当前题序 + 题目 id」组成；任一项变化即视为新的一次访问。
+// 判题签名由「科目 + 模式 + 当前题序 + 题目 id」组成；任一项变化即视为新的一次访问。
+// 科目必须进签名：不同科目的题号都是各自从 1 开始，否则切科后同题号同下标会继承上一科的锁。
 function judgeSig(){
   const m = ($('#mode') && $('#mode').value) || st.mode;
+  const key = active ? active.key : '';
   if (m === 'exam') {
     const list = examList();
     const q = st.exam ? list[st.exam.no] : null;
-    return `exam:${st.exam ? st.exam.no : -1}:${q ? q.id : 0}`;
+    return `exam:${key}:${st.exam ? st.exam.no : -1}:${q ? q.id : 0}`;
   }
   const q = pool()[st.idx];
-  return `quiz:${st.idx}:${q ? q.id : 0}`;
+  return `quiz:${key}:${st.idx}:${q ? q.id : 0}`;
 }
 
 // 当前题是否已在这次访问里判定过。
@@ -4275,6 +4471,35 @@ function judge(p){
   if (st.collection === 'remain') sessionKeptAdd(q.id);
   else if (isDynamicCollection(st.collection)) heldId = ok ? q.id : 0;
   window.__v = {id: q.id, ok, picked: p.join(''), ans: q.answerLetters || q.answer || ''};
+  save(); render();
+  if (ok) setTimeout(() => {
+    if (rt !== active) return;
+    if (window.__v && window.__v.id === q.id) next();
+  }, 650);
+}
+// 填空题自动判定：空答案走「显示答案 + 手动自评」，有参考答案即按当前宽松/严格模式比对并记录作答。
+function judgeBlank(q, text){
+  if (!q) return;
+  const rt = active;
+  const input = String(text == null ? '' : text);
+  if (!input.trim()) { reveal(q); return; }
+  if (isJudgeLocked(q)) return;
+  const mode = answerMode();
+  const matched = answerMatches(q, input, mode);
+  // 没有参考答案时只揭示答案与提示，不记录对错，也**不加判题锁**：这道题还没真正作答，输入框保持可写。
+  if (matched === null) {
+    window.__v = {id: q.id, ok: null, picked: input, ans: q.answer || noAnswerText(q), text: true, mode};
+    st.revealed[q.id] = 1;
+    save(); render(); return;
+  }
+  const ok = matched === true;
+  recordAttempt(q, ok, input);
+  lockJudge(q);
+  st.revealed[q.id] = 1;
+  // 与 judge() 同口径：剩余题用会话保留回看，动态集合用 heldId 承接答错/答对后的翻题。
+  if (st.collection === 'remain') sessionKeptAdd(q.id);
+  else if (isDynamicCollection(st.collection)) heldId = ok ? q.id : 0;
+  window.__v = {id: q.id, ok, picked: input, ans: q.answer || '', text: true, mode};
   save(); render();
   if (ok) setTimeout(() => {
     if (rt !== active) return;
@@ -4812,6 +5037,7 @@ function syncControls(){
   if ($('#kwClear')) $('#kwClear').hidden = !(st.kw || '');
   // R2 回填「答对后自动移出错题集」勾选态（normalizeState 保证 st.opts 一定存在，这里再防一手）。
   if ($('#cfgDropWrong')) $('#cfgDropWrong').checked = dropWrongOnCorrect();
+  if ($('#cfgAnswerMode')) $('#cfgAnswerMode').value = answerMode();
   // 自动备份设置回填：开关 + 间隔，并刷新「最近备份 / 本地快照数」提示。
   if ($('#cfgAutoSync')) $('#cfgAutoSync').checked = !(st.sync && st.sync.auto === false);
   if ($('#cfgSyncEvery')) $('#cfgSyncEvery').value = String((st.sync && st.sync.everyMin) || 5);
@@ -4893,6 +5119,7 @@ function closeModeModal(){
 function applyModeSwitch(nextMode){
   if (!['mem', 'quiz', 'exam'].includes(nextMode)) return;
   window.__v = null;
+  judgedLock = {sig: '', id: 0}; // 换模式算新的一次访问：清空判题锁，避免切回刷题时仍锁着
   heldId = 0;
   answerHiddenId = 0;
   st.idx = 0;
@@ -5387,7 +5614,7 @@ function parseRecordText(text){
     return {error: `这份备份属于「${obj.subject}」，当前页面是「${active.subject.name}」`};
   }
   const raw = (obj.state && typeof obj.state === 'object' && !Array.isArray(obj.state)) ? obj.state : obj;
-  const known = ['attempts', 'wrong', 'right', 'done', 'revealed', 'picks', 'types', 'collection', 'mode', 'idx', 'order', 'wrongSort', 'kw', 'chapter', 'points', 'exam', 'ui', 'opts', 'sync', 'lastId'];
+  const known = ['attempts', 'wrong', 'right', 'done', 'revealed', 'picks', 'notes', 'types', 'collection', 'mode', 'idx', 'order', 'wrongSort', 'kw', 'chapter', 'points', 'exam', 'ui', 'opts', 'sync', 'lastId'];
   if (!known.some(k => k in raw)) return {error: '文本里没有刷题学习记录字段'};
   return {state: normalizeState(raw)};
 }
@@ -5814,6 +6041,7 @@ document.addEventListener('click', e => {
   if (a === 'next') { next(); return; }
   const q = pool()[st.idx]; if (!q) return;
   if (a === 'reveal') toggleReveal(q);
+  else if (a === 'check-blank') judgeBlank(q, st.notes[q.id] || '');
   else if (a === 'submit') { if (q.type === 'multi') judge(st.picks[q.id] || []); }
   else if (a === 'self-ok') markByKey(true);
   else if (a === 'self-no') markByKey(false);
@@ -5881,6 +6109,35 @@ document.addEventListener('keydown', e => {
   }
   // 筛选面板展开时 Esc 收起（不依赖焦点）。
   if (e.key === 'Escape' && filterOpen) { e.preventDefault(); setFilterOpen(false); return; }
+  // 填空/简答输入框 Enter 处理：仅填空题按 Enter 判题，简答仍保留换行。
+  // 输入法组合键、Shift+Enter（换行）与 Ctrl/Meta/Alt 组合不拦截。
+  const nt = e.target;
+  // 草稿输入框里按 Esc 退出聚焦：填空题自动聚焦后，用 Esc 把键盘交还给翻页/自评快捷键。
+  if (nt && e.key === 'Escape' && nt.tagName === 'TEXTAREA' && nt.dataset && nt.dataset.note) {
+    e.preventDefault();
+    if (typeof nt.blur === 'function') nt.blur();
+    return;
+  }
+  if (nt && nt.tagName === 'TEXTAREA' && nt.dataset && nt.dataset.note
+      && (e.key === 'Enter' || e.keyCode === 13) && !e.isComposing && !e.shiftKey
+      && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const mNow = ($('#mode') && $('#mode').value) || st.mode;
+    if (mNow !== 'mem' && mNow !== 'exam') {
+      const nq = pool()[st.idx];
+      if (nq && String(nq.id) === String(nt.dataset.note) && nq.type === 'blank') {
+        e.preventDefault();
+        syncNoteInput(nt);
+        const cur = pool()[st.idx];
+        if (!cur) return;
+        const vv = window.__v;
+        // 本题已判定（判题锁生效）：Enter 不再判第二次，直接翻到下一题，与选项锁定同口径。
+        if ((vv && vv.id === cur.id) || isJudgeLocked(cur)) { next(); return; }
+        if ((st.notes[cur.id] || '').trim()) judgeBlank(cur, st.notes[cur.id] || '');
+        else reveal(cur);
+        return;
+      }
+    }
+  }
   const t = e.target;
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT'
     || t.id === 'shortcutBtn' || t.id === 'recordBtn' || t.id === 'pcSettingsBtn'
@@ -5945,6 +6202,12 @@ document.addEventListener('keydown', e => {
   }
 });
 
+// 输入框草稿实时写入状态：每次输入都立即落 localStorage，避免重绘/刷新丢失内容。
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t && t.tagName === 'TEXTAREA' && t.dataset && t.dataset.note) syncNoteInput(t);
+});
+
 function bindControls(){
   const mode = $('#mode'), col = $('#collection'), ord = $('#order'), sort = $('#sort'), shuffle = $('#shuffle');
   if (mode) mode.onchange = () => { requestModeSwitch(mode.value); };
@@ -5970,9 +6233,19 @@ function bindControls(){
   // SPA 剩余题的 exclude 口径交给后端，开关变化会改变集合成员，须 bank.needReload 重拉。
   const dropCb = $('#cfgDropWrong');
   if (dropCb) dropCb.onchange = () => {
-    st.opts = {dropWrongOnCorrect: !!dropCb.checked, optsAt: Date.now()};
+    st.opts = Object.assign({}, st.opts, {dropWrongOnCorrect: !!dropCb.checked, optsAt: Date.now()});
     save();
     bank.needReload = true;
+    render();
+  };
+  // 填空判定模式（宽松/严格）：按科目保存在 st.opts，随存档同步与备份恢复；只影响后续判定与匹配提示。
+  const ansMode = $('#cfgAnswerMode');
+  if (ansMode) ansMode.onchange = () => {
+    st.opts = Object.assign({}, st.opts, {
+      answerMode: ansMode.value === 'strict' ? 'strict' : 'lenient',
+      optsAt: Date.now(),
+    });
+    save();
     render();
   };
   // 自动备份设置：开关与间隔写入 st.sync（带 syncAt 跨设备按新者胜），立即重排定时器。
@@ -6077,14 +6350,17 @@ window.__api = {
   loadMore, retryLoad: () => startBankReload(), maybePrefetch, whenIdle,
   wrongIdsFor, fetchQuestionsByIds, exportBook, formatWrongBookText,
   // 渲染与交互
-  pool, basePool, render, buildTypes, currentTypeCounts, refreshTypeCounts, syncControls, chooseKey, judge, markByKey, isJudgeLocked, next, prev, reveal,
+  pool, basePool, render, buildTypes, currentTypeCounts, refreshTypeCounts, syncControls, chooseKey, judge, judgeBlank, markByKey, isJudgeLocked, next, prev, reveal,
+  answerMode, answerMatches, normalizeAnswerText, blankAnswerParts, saveNoteDraft, syncNoteInput,
+  focusNoteInput, hasPhysicalKeyboard, noteInputFor, judgedLock: () => judgedLock,
   toggleReveal, toggleWrongSet,
   // R7 暴露给回归测试：完成态判定、完成卡片与操作按钮的行为函数。
   isQuizMode, roundFinished, endReached, doneCardHtml, showEndHint, switchCollection, restartRound,
   recordAttempt, markMastered, markStar, wrongAction, card, card0, examPick, renderExam, examList,
   renderTagControls, renderStatsModal, openStatsModal, closeStatsModal, statsAction, statsModalOpen,
   chapterStats: computeChapterStats, activeTagData, effectiveTags: activeEffectiveTags,
-  setPointSelected, togglePointPill, renderPointPills, pointSearch: () => pointSearch, resetPointSearch,
+  setPointSelected, setPointsSelected, togglePointPill, renderPointPills, groupTagPoints,
+  pointSearch: () => pointSearch, resetPointSearch,
   renderRichText, renderInlineText, highlightCode, questionTypeLabel,
   filterSummary: filterSummaryText, renderFilterSummary, filterBarAction, loadFilterOpen, setFilterOpen,
   filterOpen: () => filterOpen,

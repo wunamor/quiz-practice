@@ -50,6 +50,7 @@ RAW_TYPE_BY_TYPE = {
     'short': '简答题', 'code': '阅读程序题', 'compound': '综合题', 'match': '连线题',
 }
 MANUAL_FILE = '_人工校对.json'
+AUTHORED_FILE = '_自编题.json'
 REGISTRY_FILE = '_科目索引.json'
 ANSWER_PRIORITY = {'原页无答案': 0, '我的答案': 1, '人工校对': 2, '正确答案': 3}
 API_BASE_URL = 'https://api.774822.xyz/api/cloud'
@@ -438,6 +439,47 @@ def load_pages(data_dir):
     return pages
 
 
+def _authored_raw_item(item, index):
+    """把 _自编题.json 的单题转成结构化原始字段；缺少关键字段或题型未知时抛 ValueError。"""
+    if not isinstance(item, dict):
+        raise ValueError(f'{AUTHORED_FILE} 第 {index + 1} 项需为对象')
+    fields = {k: str(item.get(k) or '').strip() for k in ('source', 'type', 'stem', 'answer')}
+    missing = [k for k in ('source', 'type', 'stem', 'answer') if not fields[k]]
+    if missing:
+        raise ValueError(f'{AUTHORED_FILE} 第 {index + 1} 项缺少字段：{", ".join(missing)}')
+    raw_type = RAW_TYPE_BY_TYPE.get(fields['type'], fields['type'])
+    if not TYPE_CANON.get(raw_type):
+        raise ValueError(f'{AUTHORED_FILE} 第 {index + 1} 项题型不支持：{fields["type"]!r}')
+    # 自编题不依赖学习通原始 ID，未给 id 时用题号兜底，保证 raw_key 稳定。
+    raw_id = str(item.get('id') or item.get('number') or index + 1)
+    number = item.get('number') if isinstance(item.get('number'), int) else index + 1
+    return {
+        'raw_id': raw_id, 'number': number, 'raw_type': raw_type,
+        'stem': fields['stem'], 'options': [], 'my_answer': '',
+        'correct_answer': fields['answer'],
+        'answer_source': str(item.get('answerSource') or '').strip(),
+        'explain': str(item.get('explain') or '').strip(),
+        'explain_source': str(item.get('explainSource') or '').strip(),
+        'score': '', 'source': fields['source'],
+    }
+
+
+def load_authored_questions(data_dir):
+    """读取可选的 数据/_自编题.json（老师 PPT / 自编题），返回原始题列表；文件不存在返回 []。
+
+    参数：data_dir 为科目数据目录；返回与 parse_pages 同口径的 raw 字典列表；
+    副作用：只读文件；格式非法时抛 ValueError（含文件名与位置），不写任何生成物。"""
+    path = os.path.join(data_dir, AUTHORED_FILE)
+    if not os.path.isfile(path):
+        return []
+    with open(path, encoding='utf-8-sig') as f:
+        obj = json.load(f)
+    items = obj.get('questions') if isinstance(obj, dict) else None
+    if not isinstance(items, list):
+        raise ValueError(f'{AUTHORED_FILE} 顶层需为含 questions 数组的对象')
+    return [_authored_raw_item(item, i) for i, item in enumerate(items)]
+
+
 def load_manual_rules(data_dir):
     """读取人工校对/剔除规则；文件不存在时返回空规则。"""
     path = os.path.join(data_dir, MANUAL_FILE)
@@ -806,6 +848,9 @@ def _resolve_question_answer(raw, qtype, override):
         source = override.get('answerSource') or '人工校对'
     elif override.get('answerSource'):
         source = override['answerSource']
+    elif raw.get('answer_source'):
+        # 自编题可声明答案来源（如“PPT答案”），不再笼统标成学习通“正确答案”。
+        source = str(raw['answer_source']).strip()
     if qtype in ('single', 'multi', 'judge'):
         letters, answer = _objective_value(chosen, qtype)
         _, my_text = _objective_value(my_raw, qtype)
@@ -828,7 +873,7 @@ def _resolve_question_explain(raw, qtype, answer, options, override):
     """解析原页/人工解析；缺少解析的客观题补一句简洁的正确答案说明。"""
     override = override or {}
     explain = _clean_explain(raw.get('explain'))
-    explain_source = '原页解析' if explain else ''
+    explain_source = str(raw.get('explain_source') or '').strip() or ('原页解析' if explain else '')
     if override.get('explain'):
         explain = _clean_explain(override['explain'])
         explain_source = override.get('explainSource') or '人工补充'
@@ -1028,13 +1073,17 @@ def _assign_question_ids(qs, data_dir, rules):
 
 def build(data_dir, out_dir, verbose=True):
     pages = load_pages(data_dir)
-    if not pages:
-        print(f'未在 {data_dir} 找到 JSON。先用 提取学习通作业.js 导出，放到该目录。')
+    authored = load_authored_questions(data_dir)
+    if not pages and not authored:
+        print(f'未在 {data_dir} 找到 JSON。先用 提取学习通作业.js 导出，放到该目录，或提供 {AUTHORED_FILE}。')
         return None
     if verbose:
-        print(f'读入 {len(pages)} 个页面：')
+        if pages:
+            print(f'读入 {len(pages)} 个页面：')
+        if authored:
+            print(f'读入 {AUTHORED_FILE}：{len(authored)} 题')
     rules = load_manual_rules(data_dir)
-    raw = parse_pages(pages, verbose)
+    raw = parse_pages(pages, verbose) + authored
     qs = _merge_raw_questions(raw, rules, verbose)
     qs = _assign_question_ids(qs, data_dir, rules)
     meta = resolve_subject_meta(out_dir)
@@ -1066,8 +1115,9 @@ def build(data_dir, out_dir, verbose=True):
         if noans:
             print(f'  ⚠ 其中 {noans} 道客观题仍无有效答案')
     os.makedirs(out_dir, exist_ok=True)
+    generated_from = [p['label'] for p in pages] + list(dict.fromkeys(q['source'] for q in authored))
     with open(os.path.join(data_dir, 'questions.json'), 'w', encoding='utf-8') as f:
-        json.dump({'generatedFrom': [p['label'] for p in pages], 'counts': dict(counts),
+        json.dump({'generatedFrom': generated_from, 'counts': dict(counts),
                    'subjectKey': meta['key'], 'subjectName': meta['name'],
                    'questions': qs}, f, ensure_ascii=False, indent=1)
     write_md(out_dir, qs)
@@ -1133,6 +1183,13 @@ def _append_md_answer(lines, q):
     lines.append('')
 
 
+def _md_source_note(out_dir):
+    """返回题库 Markdown 的来源说明行；存在 _自编题.json 时注明 PPT/自编题，否则沿用学习通口径。"""
+    if os.path.isfile(os.path.join(out_dir, '数据', AUTHORED_FILE)):
+        return '> 来源：老师课堂 PPT / 自编题（原始题源见 `数据\\_自编题.json`）。'
+    return '> 来源：超星学习通「日常作业」已交作业复习页。'
+
+
 def write_md(out_dir, qs):
     groups = defaultdict(list)
     for q in qs:
@@ -1150,11 +1207,15 @@ def write_md(out_dir, qs):
     for t, (fn, cn) in files.items():
         lst = groups.get(t, [])
         L = [f'# {cn}题库（{len(lst)} 题）', '',
-             '> 来源：超星学习通「日常作业」已交作业复习页。',
+             _md_source_note(out_dir),
              '> `出现×N` = 该题在作业里重复出现的次数，次数越高越可能是期末重点。',
              '> 需要交互式刷题请双击同目录下的 `刷题.html`。', '']
         if not lst:
-            L += ['**（本轮没有解析到该题型，可能需要用 __XXT.grabHere 手动补抓复习页）**', '']
+            # 自编题科目本来就没有该题型，不再显示学习通抓取提示。
+            if os.path.isfile(os.path.join(out_dir, '数据', AUTHORED_FILE)):
+                L += ['**（本科目题库暂无此题型题目）**', '']
+            else:
+                L += ['**（本轮没有解析到该题型，可能需要用 __XXT.grabHere 手动补抓复习页）**', '']
         for q in lst:
             _append_md_stem(L, q)
             for o in q['options']:
@@ -1168,8 +1229,9 @@ def write_md(out_dir, qs):
             L.append('')
         open(os.path.join(out_dir, fn), 'w', encoding='utf-8').write('\n'.join(L))
 
-    L = ['# 其他题型（填空 / 简答 / 阅读程序）', '',
-         f'共 {len(other)} 条。期末的 5 道简答（阅读程序写结果）在 `00-考试要求与复习指南.md` 里有逐套的知识点清单。', '']
+    hint = ('期末的 5 道简答（阅读程序写结果）在 `00-考试要求与复习指南.md` 里有逐套的知识点清单。'
+            if os.path.basename(os.path.normpath(out_dir)) == '大数据分析' else '')
+    L = ['# 其他题型（填空 / 简答 / 阅读程序）', '', f'共 {len(other)} 条。{hint}', '']
     for q in other:
         _append_md_stem(L, q, prefix=f"[{TYPE_CN[q['type']]}] ")
         if q['options']:

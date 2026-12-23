@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """HTML 清洗回归测试：验证 iframe 附件、富文本代码、脚本/样式与比较符保护。"""
+import json
 import os
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -128,6 +130,39 @@ eq(blank['answer'], 'sort_index()', '单个填空去掉 (1) 编号前缀')
 multi_blank = bq.build_structured_question(dict(base, raw_type='填空题', options=[], my_answer='',
                                                correct_answer='(1) a\n(2) b'))
 eq(multi_blank['answer'], '(1) a\n(2) b', '多个填空保留编号与换行')
+
+# 11. _自编题.json：无学习通页面也能构建，保留声明的答案/解析来源并生成完整产物。
+with tempfile.TemporaryDirectory() as tmp:
+    subject_dir = os.path.join(tmp, '自测科目')
+    data_dir = os.path.join(subject_dir, '数据')
+    out_dir = subject_dir
+    os.makedirs(data_dir)
+    authored = {'questions': [
+        {'id': 'a-cloze-1', 'number': 1, 'type': 'blank', 'source': 'PPT完形填空',
+         'stem': 'He is ________ about the result. (confidence)', 'answer': 'confident',
+         'answerSource': 'PPT答案', 'explain': 'be 动词后需形容词。', 'explainSource': 'AI整理'},
+        {'id': 'a-trans-1', 'number': 2, 'type': 'short', 'source': 'PPT翻译',
+         'stem': '翻译句子。(basis)', 'answer': 'Reference translation on an annual basis.',
+         'answerSource': 'PPT答案', 'explain': 'on an annual basis 表示每年。', 'explainSource': 'AI整理'},
+    ]}
+    with open(os.path.join(data_dir, bq.AUTHORED_FILE), 'w', encoding='utf-8') as f:
+        json.dump(authored, f, ensure_ascii=False)
+    authored_qs = bq.build(data_dir, out_dir, verbose=False)
+    eq(len(authored_qs), 2, '_自编题.json 可在没有学习通页面时独立构建')
+    eq([(q['type'], q['answerSource'], q['explainSource']) for q in authored_qs],
+       [('blank', 'PPT答案', 'AI整理'), ('short', 'PPT答案', 'AI整理')],
+       '自编题保留 answerSource / explainSource')
+    ok(os.path.isfile(os.path.join(out_dir, '刷题.html'))
+       and os.path.isfile(os.path.join(data_dir, 'questions.json')),
+       '自编题构建生成刷题.html 与 questions.json')
+    single_md = open(os.path.join(out_dir, '01-单选题题库.md'), encoding='utf-8').read()
+    ok('本科目题库暂无此题型题目' in single_md and '__XXT.grabHere' not in single_md,
+       '自编题空题型 Markdown 使用中性提示')
+    try:
+        bq._authored_raw_item({'type': 'blank', 'stem': 'x'}, 0)
+        ok(False, '自编题缺字段应抛 ValueError')
+    except ValueError as exc:
+        ok('缺少字段' in str(exc), '自编题缺字段时抛带原因的 ValueError')
 
 if fails:
     print(f'\n{fails} 项失败')
