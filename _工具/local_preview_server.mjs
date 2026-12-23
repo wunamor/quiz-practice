@@ -15,7 +15,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const COURSE_ROOT = path.resolve(HERE, '..');
 const QUESTIONS_ROOT = path.join(COURSE_ROOT, '题目');
 const REGISTRY_PATH = path.join(QUESTIONS_ROOT, '_科目索引.json');
-const SPA_FILE = path.join(COURSE_ROOT, '_部署', 'quiz', 'index.html');
+// Vue 构建产物目录（_部署\quiz）：index.html + assets/* + config.js 都由 build_quiz.py --static 生成。
+const QUIZ_DIR = path.join(COURSE_ROOT, '_部署', 'quiz');
 const DEFAULT_PORT = 8765;
 
 // 解析命令行参数：--port 指定起始端口（0 为随机端口），--open 启动后打开默认浏览器。
@@ -87,15 +88,70 @@ function sendJson(res, status, payload) {
   res.end(body);
 }
 
-// 把本地构建的统一 SPA 中的线上 API 基址改为同源 /api/cloud；页面仍完全来自 _部署\quiz\index.html。
+// 页面本体来自 _部署\quiz\index.html；运行时配置改写成同源 /api/cloud，
+// 这样本地预览既用当前工作区构建的前端，也不会打到线上账号系统。
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.map': 'application/json; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+function localApiConfig(raw) {
+  // 只改 apiBase，其余科目清单 / 界面配置保持构建产物原样；格式由 build_quiz.py 生成，改不动就报错。
+  if (/"apiBase"\s*:\s*"[^"]*"/.test(raw)) return raw.replace(/"apiBase"\s*:\s*"[^"]*"/, '"apiBase": "/api/cloud"');
+  throw new Error('_部署\\quiz\\config.js 里找不到 apiBase，请重新运行 build_quiz.py --static');
+}
+
+function readQuizFile(rel) {
+  const target = path.resolve(QUIZ_DIR, rel);
+  // 防路径穿越：只允许读 _部署\quiz 目录内的文件。
+  if (target !== QUIZ_DIR && !target.startsWith(QUIZ_DIR + path.sep)) return null;
+  if (!fs.existsSync(target) || !fs.statSync(target).isFile()) return null;
+  return {target, ext: path.extname(target).toLowerCase()};
+}
+
 function loadLocalSpaHtml() {
-  if (!fs.existsSync(SPA_FILE)) {
-    throw new Error('缺少新版页面：_部署\\quiz\\index.html，请先运行 build_quiz.py --static');
+  const found = readQuizFile('index.html');
+  if (!found) throw new Error('缺少新版页面：_部署\\quiz\\index.html，请先运行 build_quiz.py --static');
+  return fs.readFileSync(found.target, 'utf8');
+}
+
+// 发送一个 /quiz/ 下的静态资源（index.html / config.js 之外都是原样输出）。
+function sendQuizAsset(res, rel) {
+  const found = readQuizFile(rel);
+  if (!found) {
+    res.writeHead(404, {'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store'});
+    res.end('未找到：/quiz/' + rel);
+    return true;
   }
-  const raw = fs.readFileSync(SPA_FILE, 'utf8');
-  const pattern = /const API_BASE = (["'])[^"']*\1;/;
-  if (!pattern.test(raw)) throw new Error('页面中未找到 API_BASE 配置，无法切换为本地接口');
-  return raw.replace(pattern, 'const API_BASE = "/api/cloud";');
+  let body = fs.readFileSync(found.target);
+  try {
+    // 只有运行时配置文件需要改写接口地址；打包产物按原样吐出。
+    if (rel === 'config.js') body = Buffer.from(localApiConfig(body.toString('utf8')), 'utf8');
+  } catch (err) {
+    res.writeHead(500, {'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store'});
+    res.end('本地预览配置改写失败：' + (err && err.message ? err.message : err));
+    return true;
+  }
+  res.writeHead(200, {
+    'Content-Type': MIME_TYPES[found.ext] || 'application/octet-stream',
+    'Cache-Control': 'no-store',
+    'X-Quiz-Mode': 'local-preview',
+  });
+  res.end(body);
+  return true;
 }
 
 // 打开系统默认浏览器（Windows 用 start，macOS 用 open，其它用 xdg-open）。
@@ -162,6 +218,11 @@ function createRequestHandler(app) {
         res.writeHead(500, {'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store'});
         res.end('本地预览页加载失败：' + (err && err.message ? err.message : err));
       }
+      return;
+    }
+    // Vue 构建产物是多文件（assets/*、config.js），逐个按静态资源吐出。
+    if (req.method === 'GET' && pathname.startsWith('/quiz/')) {
+      sendQuizAsset(res, pathname.slice('/quiz/'.length));
       return;
     }
     if (req.method === 'GET' && pathname === '/favicon.ico') {

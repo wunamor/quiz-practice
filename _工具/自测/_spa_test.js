@@ -1,15 +1,10 @@
-// 统一单页应用（_部署/quiz/ 模板）假 DOM 回归测试：不启动浏览器、不连 MySQL/线上。
-// 做法：把 quiz_spa_template.html 里的模块占位符替换成 _工具\前端\*.js 源码，
-// 注入测试科目注册表与 mock fetch，验证：
-// 科目切换局部刷新 / URL ?subject= / 本地键迁移与隔离 / 分页预取与取消过期请求 /
-// 搜索、题型、高频、错题、剩余题全部走后端参数 / 随机顺序稳定 / 模考组卷与刷新恢复 /
-// 云同步按科目隔离与异步回写不污染当前页 / 错题集导出 / 记录备份 / 错误重试 /
-// 全量题号索引与窗口锚定加载（R4）/ 刷新后存档题号锚点恢复（R5）/
-// 进度只显示一处（R6）与完成态卡片、继续点击轻提示（R7）。
+// 统一单页应用（旧版 _部署/quiz/ 模板）假 DOM 回归测试：不启动浏览器、不连 MySQL/线上。
+// 现在 /quiz/ 的新版实现是 _工具\前端 的 Vue 工程（回归用例见 前端\tests\*.spec.js，跑 npm test）；
+// 本文件继续守住 build_quiz.py --static-legacy 用的旧单文件模板与 前端\legacy\ 模块，防止回滚路径失守。
 const fs = require('fs');
 const path = require('path');
 
-const FE = path.resolve(__dirname, '..', '前端');
+const FE = path.resolve(__dirname, '..', '前端', 'legacy');
 const TEMPLATE = path.resolve(__dirname, '..', 'quiz_spa_template.html');
 const SPA_TEMPLATE_HTML = fs.readFileSync(TEMPLATE, 'utf8');
 const API_BASE = 'https://api.774822.xyz/api/cloud';

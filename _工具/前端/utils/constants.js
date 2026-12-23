@@ -1,0 +1,40 @@
+// 统一刷题 SPA 的常量与文案映射：与旧模板保持同一口径，改这里即可影响全站。
+import { QuizCore } from './storage/core.js';
+
+export const PAGE_SIZE = 30;
+export const PREFETCH_RATIO = 0.65;
+export const PREFETCH_REMAIN = 8;
+export const MAX_FILTER_IDS = 1000;
+export const INDEX_LIMIT = 1000;
+export const JUMP_PAGE_SIZE = 100;
+export const ANCHOR_LEAD = 15;
+export const NOTE_SAVE_DEBOUNCE = 600;
+export const LS_PREFIX = 'xxtquiz::';
+export const LEGACY_SHARED_KEY = 'xxtquiz::期末考试 · 期末刷题';
+export const RECORD_APP = 'xxtquiz-record';
+
+export const TYPE_DEFS = QuizCore.TYPE_DEFS;
+export const UI_MODULE_KEYS = QuizCore.UI_MODULE_KEYS;
+
+export const COLL_NAME = {all: '全部题目', remain: '剩余题', wrong: '错题', wrongRemain: '剩余错题', hot: '高频题'};
+export const MODE_NAME = {mem: '背题模式', quiz: '刷题模式', exam: '全真模考'};
+export const SORT_NAME = {wrong: '按错误次数', rate: '按错误率', recent: '按最近做错', id: '按题号顺序'};
+
+export const TYPE_SCORE = {single: 1, multi: 2, judge: 1};
+export const DEFAULT_EXAM_RATIO = {single: 60, multi: 5, judge: 10};
+
+// 快捷键映射：A~F 与 1~6 都映射到当前显示顺序的选项下标。
+export const KEYMAP = {a: 0, b: 1, c: 2, d: 3, e: 4, f: 5, '1': 0, '2': 1, '3': 2, '4': 3, '5': 4, '6': 5};
+
+// 题型筛选只列客观题四组；各科注册表 counts 也按这四组统计。
+export const TYPE_GROUPS = ['single', 'multi', 'judge', 'short'];
+
+export const ROUTE_PRESETS = {
+  practice: {mode: 'quiz', collection: 'all'},
+  memory: {mode: 'mem', collection: 'all'},
+  exam: {mode: 'exam', collection: 'all'},
+  wrong: {mode: 'quiz', collection: 'wrong'},
+  'wrong-book': {mode: 'mem', collection: 'wrong'},
+  hot: {mode: 'quiz', collection: 'hot'},
+  search: {mode: 'quiz', collection: 'all', focusSearch: true},
+};

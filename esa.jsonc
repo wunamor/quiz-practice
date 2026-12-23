@@ -1,0 +1,11 @@
+{
+  // ESA Pages 构建配置：依赖安装与编译都在部署仓库根目录执行。
+  "name": "quiz-practice",
+  "installCommand": "npm ci --prefix _工具/前端",
+  "buildCommand": "npm run build",
+  "assets": {
+    // 仓库根就是站点根：index.html 负责跳转，quiz/ 下是统一刷题应用。
+    "directory": "./",
+    "notFoundStrategy": "singlePageApplication"
+  }
+}

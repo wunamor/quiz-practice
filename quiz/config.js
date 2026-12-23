@@ -1,0 +1,95 @@
+// 由 build_quiz.py --static 生成，请勿手改；改动请编辑 _工具\ui_config.json 或科目注册表后重新构建。
+window.__QUIZ_CONFIG__ = {
+  "subjects": [
+    {
+      "key": "bigdata",
+      "name": "大数据分析",
+      "dir": "大数据分析",
+      "order": 10,
+      "questionCount": 337,
+      "counts": {
+        "single": 190,
+        "multi": 25,
+        "judge": 65,
+        "short": 57
+      },
+      "hotCount": 0,
+      "exam": {
+        "single": 60,
+        "multi": 5,
+        "judge": 10
+      }
+    },
+    {
+      "key": "english",
+      "name": "英语",
+      "dir": "英语",
+      "order": 80,
+      "questionCount": 39,
+      "counts": {
+        "single": 0,
+        "multi": 0,
+        "judge": 0,
+        "short": 39
+      },
+      "hotCount": 0
+    },
+    {
+      "key": "xi-econ",
+      "name": "习近平经济思想概论",
+      "dir": "习近平经济思想概论",
+      "order": 90,
+      "questionCount": 620,
+      "counts": {
+        "single": 320,
+        "multi": 150,
+        "judge": 150,
+        "short": 0
+      },
+      "hotCount": 0,
+      "exam": {
+        "single": 40,
+        "multi": 15,
+        "judge": 15
+      }
+    }
+  ],
+  "apiBase": "https://api.774822.xyz/api/cloud",
+  "uiConfig": {
+    "compact": true,
+    "modules": {
+      "search": true,
+      "saveState": true,
+      "record": true,
+      "cloud": true,
+      "progress": true,
+      "types": true,
+      "collection": true,
+      "mode": true,
+      "order": true,
+      "sort": true,
+      "shuffle": true,
+      "wrongTools": true,
+      "stat": true,
+      "shortcutHint": true,
+      "contextBadges": true,
+      "contextFilter": true,
+      "cardTags": true,
+      "verdict": true,
+      "explain": true,
+      "source": true,
+      "answerNote": true,
+      "actions": true
+    },
+    "compactModules": {
+      "saveState": false,
+      "stat": false,
+      "shortcutHint": false,
+      "contextBadges": false,
+      "contextFilter": false,
+      "cardTags": false,
+      "source": false,
+      "answerNote": false
+    }
+  }
+};

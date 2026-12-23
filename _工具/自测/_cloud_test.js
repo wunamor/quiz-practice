@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const FE = path.resolve(__dirname, '..', '前端');
+const FE = path.resolve(__dirname, '..', '前端', 'legacy');
 const MODULES = ['bank.js', 'storage-core.js', 'storage-local.js', 'storage-cloud.js', 'storage-hybrid.js', 'cloud-ui.js'];
 const SAMPLE_BANK = [
   {id: 1, type: 'single', stem: '示例题', options: [{key: 'A', text: '甲'}, {key: 'B', text: '乙'}], answerLetters: 'A', count: 2},

@@ -49,7 +49,7 @@ async function httpReq(base, pathname, options) {
   return {status: resp.status, headers: resp.headers, data};
 }
 
-// 校验首页跳转、新版 SPA 内容来源与同源 API 改写。
+// 校验首页跳转、Vue 构建产物托管、config.js 同源改写与静态资源；云入口由 health 关闭。
 async function checkPage(base) {
   section('page');
   let r = await httpReq(base, '/?subject=xi-econ');
@@ -58,15 +58,38 @@ async function checkPage(base) {
   ok(r.status === 302 && r.headers.get('location') === '/quiz/?subject=xi-econ', '/quiz adds trailing slash and keeps query');
 
   const rawSpa = fs.readFileSync(SPA_FILE, 'utf8');
-  const expected = rawSpa.replace(/const API_BASE = (["'])[^"']*\1;/, 'const API_BASE = "/api/cloud";');
   r = await httpReq(base, '/quiz/?subject=xi-econ');
   const html = String(r.data || '');
   ok(r.status === 200 && r.headers.get('x-quiz-mode') === 'local-preview', '/quiz/ served by local preview');
-  ok(html === expected && html.includes('const API_BASE = "/api/cloud"'),
-    '/quiz/ equals local _部署 SPA with API_BASE rewritten to same-origin');
-  ok(['statsBtn', 'autoSyncTick', 'typeCounts', 'resetProgress', 'createSnapshotStore']
-    .every(mark => html.includes(mark)) && !html.includes('id="practiceFold"'),
-    '/quiz/ is the new SPA, not the legacy single-subject page');
+  ok(html === rawSpa, '/quiz/ equals local _部署\\quiz\\index.html byte for byte');
+  const jsAsset = /\/quiz\/assets\/index-[\w-]+\.js/.exec(html);
+  const cssAsset = /\/quiz\/assets\/index-[\w-]+\.css/.exec(html);
+  ok(!!jsAsset && !!cssAsset && html.includes('./config.js'),
+    '/quiz/ is the Vue build entry (hashed assets + runtime config.js)');
+  ok(!html.includes('@@SUBJECTS_JSON@@') && !html.includes('var QUIZ_BANK'),
+    '/quiz/ is not the legacy single-subject page');
+
+  r = await httpReq(base, '/quiz/config.js');
+  const cfg = String(r.data || '');
+  ok(r.status === 200 && /javascript/.test(r.headers.get('content-type') || ''), 'config.js served as javascript');
+  ok(cfg.includes('window.__QUIZ_CONFIG__') && /"apiBase":\s*"\/api\/cloud"/.test(cfg),
+    'config.js apiBase rewritten to same-origin /api/cloud for local preview');
+  ok(['xi-econ', 'bigdata', 'english'].every(k => cfg.includes('"' + k + '"')),
+    'config.js carries every active subject from the registry');
+
+  r = await httpReq(base, jsAsset[0]);
+  ok(r.status === 200 && /javascript/.test(r.headers.get('content-type') || '') && String(r.data).length > 20000,
+    'bundled index.js asset served with js mime');
+  r = await httpReq(base, cssAsset[0]);
+  const css = String(r.data || '');
+  ok(r.status === 200 && /text\/css/.test(r.headers.get('content-type') || '')
+    && css.includes('.q-dock') && css.includes('[hidden]'),
+    'bundled css asset carries the legacy dark theme (q-dock, [hidden])');
+
+  r = await httpReq(base, '/quiz/%2e%2e%2f%2e%2e%2fpackage.json');
+  ok(r.status === 404, 'encoded path traversal out of _部署\\quiz is refused');
+  r = await httpReq(base, '/quiz/nope.js');
+  ok(r.status === 404, 'missing asset returns 404');
 }
 
 // 校验健康检查与科目列表：云同步保持隐藏，科目与题量来自本地注册表。

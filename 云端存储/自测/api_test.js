@@ -602,7 +602,9 @@ try {
     const subList = (subs.json && subs.json.subjects) || [];
     const sub = subList.find(s => s.key === 'bigdata');
     const xiSub = subList.find(s => s.key === 'xi-econ');
-    ok(subs.status === 200 && subList.length === 2 && sub && sub.name === '大数据分析'
+    // 活跃科目数量按导入结果核对（英语上线后这里会随注册表变化，不再写死数量）。
+    const activeCount = firstImport.summary.filter(s => s.status === 'active').length;
+    ok(subs.status === 200 && subList.length === activeCount && sub && sub.name === '大数据分析'
       && sub.questionCount === 337 && sub.version === 1,
       'GET /subjects returns active subjects with question count');
     ok(xiSub && xiSub.name === '习近平经济思想概论' && xiSub.questionCount === 620
@@ -1418,12 +1420,15 @@ try {
       'index defaults chapter to empty string, points to [] and count from hot_count');
 
     const missingIdx = await rawHttp('GET', '/subjects/nope/question-index', {});
-    const plannedIdx = await rawHttp('GET', '/subjects/english/question-index', {});
+    // 英语已上线，改用仍在 planned 的科目验证「planned 不对外开放」这条口径。
+    const plannedIdx = await rawHttp('GET', '/subjects/project-mgmt/question-index', {});
+    const englishIdx = await rawHttp('GET', '/subjects/english/question-index', {});
     const badKeyIdx = await rawHttp('GET', '/subjects/BIGDATA/question-index', {});
     ok(missingIdx.status === 404 && missingIdx.json.error === 'subject_not_found'
       && plannedIdx.status === 404 && plannedIdx.json.error === 'subject_not_found'
+      && englishIdx.status === 200 && englishIdx.json.total > 0
       && badKeyIdx.status === 400 && badKeyIdx.json.error === 'invalid_subject_key',
-      'index returns the same subject errors as existing endpoints');
+      'index returns the same subject errors as existing endpoints and serves active english');
   }
 } catch (err) {
   failed++;

@@ -1,0 +1,12 @@
+{
+  "name": "quiz-practice-pages",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ESA Pages 构建入口：编译 _工具/前端 并安全替换 quiz 静态产物",
+  "engines": {
+    "node": "26"
+  },
+  "scripts": {
+    "build": "node _工具/esa_build.mjs"
+  }
+}

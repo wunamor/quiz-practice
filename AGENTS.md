@@ -14,7 +14,7 @@
 
 - 考试结构（大数据分析）：60 单选×1 + 5 多选×2 + 10 判断×1 + 5 阅读程序×4 = 100 分。
 - 已提取并按考纲清理：**337 道题**（单选 190 / 判断 65 / 简答 28 / 填空 29 / 多选 25；答案来源：正确答案 190、我的答案 111、人工校对 35、原页无答案 1；解析来源：原页解析 190、人工补充 113、无解析 34）+ **43 个章节任务点视频**（10小时14分）。
-- 英语：按 `题目\英语\README.txt` 的考试范围录入 **39 道题**（填空 26 / 简答 13；Unit 1、2、5，其中 Unit 2 最后两句翻译与 Unit 5 第 10 题完形填空不考）；题源是手工整理的 `数据\_自编题.json`（无学习通页面，`build_quiz.py` 支持该模式独立构建），参考答案标 `PPT答案`、解析标 `AI整理`（非官方），映射 3 章 `u1/u2/u5` 与 6 个知识点（`uN-cloze` 完形填空、`uN-trans` 翻译）。本地 `刷题.html` 与 `questions.json` 已生成，`_科目索引.json` 中 `english` 已 active；**尚未导入 MySQL、尚未发布线上**。
+- 英语：按 `题目\英语\README.txt` 的考试范围录入 **39 道题**（填空 26 / 简答 13；Unit 1、2、5，其中 Unit 2 最后两句翻译与 Unit 5 第 10 题完形填空不考）；题源是手工整理的 `数据\_自编题.json`（无学习通页面，`build_quiz.py` 支持该模式独立构建），参考答案标 `PPT答案`、解析标 `AI整理`（非官方），映射 3 章 `u1/u2/u5` 与 6 个知识点（`uN-cloze` 完形填空、`uN-trans` 翻译）。本地 `刷题.html` 与 `questions.json` 已生成，`_科目索引.json` 中 `english` 已 active；**已导入 MySQL 并发布线上**（`/api/cloud/subjects` 显示 `english 39`）。
 - 习近平经济思想概论：15 章作业 **620 道题**（单选 320 / 判断 150 / 多选 150；答案来源全部「正确答案」；解析来源：AI整理 620，由 `数据\_人工校对.json` 的 overrides 全量重写，非教材原文），按课程目录映射 15 章 `c01`–`c15`、15 个知识点 `p01`–`p15`；15 章答案页为 60–70 分提交后抓取。2026-12-22 按质量门口径重写 383 条解析（全部 320 道单选 + 54 道原为题干子串的判断 + 9 道错题缺明确错因词的判断），构建时对 AI 整理自动校验。
 
 ---
@@ -36,19 +36,20 @@
 │   ├── build_quiz.py            ★核心：JSON → 题库 md + 刷题.html（模板在 quiz_template.html）
 │   ├── quiz_html_parser.py      结构化解学习通原始 HTML 的 .questionLi（题干/选项/答案/解析）
 │   ├── quiz_template.html       单科刷题页模板（含 /*@@INCLUDE:xxx.js@@*/ 前端模块占位符）
-│   ├── quiz_spa_template.html   ★统一多科目单页模板（/quiz/，分页题库 / 模考 / 按科隔离云同步）
-│   ├── local_preview_server.mjs  ★本地预发布预览服务（内存仓库 + 本地 questions.json，托管改写 API_BASE 的 _部署 SPA）
+│   ├── quiz_spa_template.html   ★旧版统一多科目单页模板（`--static-legacy` 应急回滚用，现行实现见 前端\）
+│   ├── local_preview_server.mjs  ★本地预发布预览服务（内存仓库 + 本地 questions.json，托管 _部署\quiz 构建产物并把 config.js 的 apiBase 改成同源）
 │   ├── quiz_server.py           旧单科离线页本地服务（兼容保留，不再作为启动入口）
-│   ├── 前端\                    题库 / 存储核心 / 本地存储 / 云端适配 / 混合同步 / 云面板 6 个模块
+│   ├── 前端\                    ★统一 /quiz/ 的 Vue 3 + Vite 工程（layouts/views/components/stores/utils/apis/routers/styles/tests）；详见 前端\README.md
+│   │   └── legacy\              旧单文件 SPA 的 6 个模块（bank / storage-core / storage-local / storage-cloud / storage-hybrid / cloud-ui），供 quiz_spa_template.html 内联
 │   ├── build_videos.py          JSON → 05-视频清单.md
 │   ├── 生成科目计划.py          批量生成各科目 00-复习计划.md
 │   ├── 发布.ps1                 重建 `_部署\` 树（根跳转页 + `quiz\index.html`）并同步白名单文件到 `_部署仓库\`
 │   └── 自测\                    回归用；里面的 md/html/json 都是 `--dir 自测` 的输出，可随便删
 │       ├── 数据\样本.json       12 道原始题的假导出数据（去重后 11 题），锁住解析规则
 │       ├── _ui_test.js          假 DOM 跑 刷题.html 的交互逻辑
-│       ├── _spa_test.js         假 DOM 跑统一 /quiz/ 单页应用（分页、切科、模考、云同步、知识点胶囊/搜索、统计弹窗、筛选折叠、题号跳转、快捷键、备份）
+│       ├── _spa_test.js         假 DOM 跑**旧版**统一单页（`--static-legacy` 回滚路径）：分页、切科、模考、云同步、知识点胶囊/搜索、统计弹窗、筛选折叠、题号跳转、快捷键、备份
 │       ├── _cloud_test.js       前端存储模块单元测试（不启动浏览器）
-│       └── _local_preview_test.js 启动「启动刷题.cmd --port 0」校验本地预览页/题库/标签/模考/隐藏云（23 checks）
+│       └── _local_preview_test.js 启动「启动刷题.cmd --port 0」校验本地预览页/构建产物/题库/标签/模考/隐藏云（31 checks）
 ├── 云端存储\                    ★云同步后端（VPS Node.js + OpenResty + MySQL，用法见 云端存储\说明.md）
 │   ├── index.js                 Node.js HTTP 服务入口；直接 `node index.js` 监听 HOST:PORT（默认 127.0.0.1:8787）
 │   ├── lib\                     errors / auth / db / repository / service / app（含 CORS 白名单与 OPTIONS 预检）
@@ -57,7 +58,7 @@
 │   ├── .env.example             环境变量名示例（不含真实值）
 │   └── 自测\                    memory-repository.js + api_test.js（不连 MySQL）
 ├── _部署\index.html             ◇ 跳转页：保留 ?subject= / hash 跳转到 /quiz/
-├── _部署\quiz\index.html        ◇ 由 `build_quiz.py --static` 生成的统一单页应用
+├── _部署\quiz\                  ◇ `build_quiz.py --static` 跑 Vue 工程（`npm run build`）产出的统一单页应用：`index.html` + `assets\` + `config.js`（科目清单 / apiBase / 界面配置）
 ├── _部署仓库\                   发布脚本同步的目标 git 仓库（实际部署从这里 push）
 ├── 题目\                        ★各科题库统一放这里，一科一个目录
 │   ├── _科目索引.json           ★唯一科目注册表（稳定 key / 中文名 / 排序 / active|planned）
@@ -102,21 +103,25 @@
   ```
   系统里另有 python 也可以，行为一致。
 - **Node**：`node`（v24）在 PATH 里，用于跑 `_ui_test.js` / `_spa_test.js` / `_cloud_test.js` / `_local_preview_test.js` / 云端后端 `api_test.js`，也是 `启动刷题.cmd` 本地预览服务的运行时。
+- **npm**：统一 `/quiz/` 已是 `_工具\前端\` 的 Vue 3 工程（见 `_工具\前端\README.md`）。`node_modules` 已在该目录装好；`build_quiz.py --static` 会隐藏调用 `npm run build`，构建失败即报错不产出半成品。依赖变更时才需要 `npm install`（不新增全局包、不改 PATH）。
 - 控制台中文乱码是 PowerShell 代码页问题，**文件本身是 UTF-8，没问题**；脚本内部已 `sys.stdout.reconfigure(encoding='utf-8')`。
 
 常用命令（在 `_工具\` 下执行）：
 
 ```powershell
 & $py build_quiz.py   --dir ..\题目\大数据分析      # 重新生成 4 个题库 md + 刷题.html + 数据\questions.json
-& $py build_quiz.py   --dir ..\题目\大数据分析 --static   # 只重建 _部署\index.html 跳转页与 _部署\quiz\index.html（发布脚本会调用）
+& $py build_quiz.py   --dir ..\题目\大数据分析 --static   # 重建统一 /quiz/：跑 前端\ 的 npm run build 写 _部署\quiz\（index.html+assets+config.js）与根跳转页
+& $py build_quiz.py   --dir ..\题目\大数据分析 --static-legacy  # 应急回滚：改用旧 quiz_spa_template.html 单文件内联
 & $py build_videos.py --dir ..\题目\大数据分析      # 重新生成 05-视频清单.md
 & $py build_quiz.py   --dir ..\题目\大数据分析 --dump-sample 作业-04   # 打印某页原始可见文本，调正则用
 & $py build_quiz.py   --dir 自测               # 解析器回归：必须得到 单选7 / 判断2 / 多选1 / 简答1
 & $py build_quiz.py   --preview                # 重新生成 _模板\刷题模板案例.html
 node 自测\_ui_test.js                          # 单科模板交互回归：必须「全部通过」
-node 自测\_spa_test.js                         # 统一 /quiz/ 单页回归：必须 ALL PASSED（630 项、FAIL=0）
+node 自测\_spa_test.js                         # 旧版统一单页（--static-legacy 路径）回归：必须 ALL PASSED
 node 自测\_cloud_test.js                       # 前端存储模块回归：必须「ALL PASSED」
-node 自测\_local_preview_test.js               # 本地预发布预览回归：真实启动 启动刷题.cmd --port 0，必须 ALL PASSED（23 checks）
+node 自测\_local_preview_test.js               # 本地预发布预览回归：真实启动 启动刷题.cmd --port 0，必须 ALL PASSED（31 checks）
+cd 前端; npm test                              # 统一 /quiz/ 的 Vue 工程回归（Vitest + jsdom + 假 /api/cloud）：必须全部 passed
+cd 前端; npm run build                         # 只构建前端（产物直接写 _部署\quiz\，config.js 仍由 build_quiz.py --static 写）
 cd ..\云端存储; node 自测\api_test.js          # 云端后端接口回归（内存仓库，不连 MySQL）
 cd ..\云端存储; node scripts\import_questions.mjs  # 真实 MySQL 导入各科题库（需 .env 与 subjects/questions 表）
 ```
@@ -177,10 +182,10 @@ cd ..\云端存储; node scripts\import_questions.mjs  # 真实 MySQL 导入各�
 
 ---
 
-## 五、模板约定（单科 `quiz_template.html` → `刷题.html`；统一 `/quiz/` 用 `quiz_spa_template.html`）
+## 五、模板约定（单科 `quiz_template.html` → `刷题.html`；统一 `/quiz/` 用 `_工具\前端\` Vue 工程）
 
-- 单科离线页仍由 `_工具\quiz_template.html` 生成，保留原有行为（双击本地 `file://` 可用）；统一单页应用 `/quiz/` 用 `_工具\quiz_spa_template.html` 单独生成，两者共享 `_工具\前端\` 模块与错题集/备份修复。
-- 模板单独放在 `_工具\quiz_template.html`；前端模块源码在 `_工具\前端\`（`bank.js` / `storage-core.js` / `storage-local.js` / `storage-cloud.js` / `storage-hybrid.js` / `cloud-ui.js`），生成时按 `/*@@INCLUDE:xxx.js@@*/` 内联成单文件。占位符 `@@DATA@@` / `@@TITLE@@` / `@@KEY@@` 等用 `str.replace` 注入（**不能用 f-string/`%`**，CSS 里全是 `%`）。
+- 单科离线页仍由 `_工具\quiz_template.html` 生成，保留原有行为（双击本地 `file://` 可用）；统一单页应用 `/quiz/` 现由 `_工具\前端\`（Vue 3 + Vite）构建，两者共享 `_工具\前端\utils\storage\` 的存储模块与错题集/备份修复；旧单文件 SPA（`quiz_spa_template.html` + `_工具\前端\legacy\`）只保留给 `--static-legacy` 回滚。
+- 模板单独放在 `_工具\quiz_template.html`；旧版内联模块源码在 `_工具\前端\legacy\`（`bank.js` / `storage-core.js` / `storage-local.js` / `storage-cloud.js` / `storage-hybrid.js` / `cloud-ui.js`），生成时按 `/*@@INCLUDE:xxx.js@@*/` 内联成单文件。占位符 `@@DATA@@` / `@@TITLE@@` / `@@KEY@@` 等用 `str.replace` 注入（**不能用 f-string/`%`**，CSS 里全是 `%`）。
 - 题库以 `const BANK = [...]` 内嵌（模板里解构 `window.QuizBank`），字段固定为：
   `id,type,stem,options[{key,text}],answerLetters,answer,answerSource,count,sources,explain,explainSource`（见 `write_html`）。
 - 进度全在 `localStorage['xxtquiz::' + 标题]`，结构：
@@ -189,16 +194,17 @@ cd ..\云端存储; node scripts\import_questions.mjs  # 真实 MySQL 导入各�
   **`notes` 是按题号保存的作答草稿**（`{id: '输入框文本'}`），由 `normalizeState()` 只保留非空字符串，`mergeStates()` 按题取并集且同题本机优先，`hasData()` 计入草稿，`resetProgress()`（温和/彻底）都会清空。
   **`st.wrong` 早期是数字**，`wnorm()` 兼容两种；新增字段记得在 `let st = JSON.parse(...)` 那行补默认值，否则老用户的存档会炸。
 - 判题后的即时反馈挂在 `window.__v = {id, ok, picked, ans}`（**不持久化**）：`ok===false` 才显示红色横幅并停下，`ok===true` 650ms 后 `next()`。文本题（填空/简答）额外带 `text:true` 与 `mode`，反馈行显示「你填 / 正确」而不是「你选」。
-- **填空题自动校验与作答草稿（2026-12-23，单科页与统一 SPA 同步实现）**：
-  - **草稿不再被清空**：解答题/填空题的输入框内容按题号存进 `st.notes`（`data-note="<id>"`），`input` 事件里 `syncNoteInput()` → `saveNoteDraft()` 立即 `saveLocalOnly()` 落盘、600ms 防抖后再走完整 `save()`（快照 + 云脏标记）；`render()` 用 `st.notes[q.id]` 回填 textarea，因此点「显示答案」、自评、翻题、刷新都不会丢内容。
+- **填空题自动校验与作答草稿（2026-12-23，单科页与旧 SPA 同步实现；Vue `/quiz/` 后续增加已处理题回来清空）**：
+  - **草稿不再被清空**：解答题/填空题的输入框内容按题号存进 `st.notes`（`data-note="<id>"`），`input` 事件里 `syncNoteInput()` → `saveNoteDraft()` 立即 `saveLocalOnly()` 落盘、600ms 防抖后再走完整 `save()`（快照 + 云脏标记）；`render()` 用 `st.notes[q.id]` 回填 textarea。单科页保持旧语义；Vue `/quiz/` 只保留“未处理草稿”（只输入/只半选但未判定且未显示答案），一旦题目已判定或已显示答案，再进入时会清空当前轮输入/选择/答案展示。
   - **自动判题只针对 `type === 'blank'`**：`judgeBlank(q, text)` 按当前模式比对参考答案；答对记入已掌握并 650ms 后下一题，答错计入错题集并停在当前题展示「你填 / 正确」对比。简答题（`short`）只在答案可见且有草稿时给一条 `data-ui="matchHint"` 的**参考提示**（文案带「仅供参考，请自行判断」），不自动记分，仍由「✔ 我答对了 / ✘ 我答错了」自评。
   - **判定模式**在设置里（`#cfgAnswerMode` 下拉，按科目保存在 `st.opts.answerMode`，随 `optsAt` 合并、随备份恢复）：`宽松`（默认）忽略大小写、标点和空白，只比较剩余文字顺序；`严格`只合并连续空白并去首尾空白，其余必须完全一致。参考答案用 `/` 分隔多种可接受写法（如 `communication/communicative`），任一匹配即判对。
-  - **交互入口**：填空题非空草稿按 Enter 或点「检查答案」（`data-a="check-blank"`，SPA 里按钮常驻、不必先有草稿）直接判定；空草稿按 Enter 等价于「显示答案」，走手动自评。Enter 判题要求目标是带 `data-note` 的 TEXTAREA，且不在 `mem`/`exam` 模式，忽略 `isComposing`、Shift+Enter 与 Ctrl/Meta/Alt 组合；简答题输入框的 Enter 完全不拦截（保留换行）。已有判定结果时 Enter 直接下一题。
+  - **交互入口**：填空题非空草稿按 Enter 或点「检查答案」（`data-a="check-blank"`，SPA 里按钮常驻、不必先有草稿）直接判定；空草稿按 Enter 等价于「显示答案」，走手动自评。Enter 判题要求目标是带 `data-note` 的 TEXTAREA，且不在 `mem`/`exam` 模式，忽略 `isComposing`、Shift+Enter 与 Ctrl/Meta/Alt 组合；简答题输入框的 Enter 完全不拦截（保留换行）。Vue `/quiz/` 的全局 `Space` 与 `Enter` 同口径：填空题有草稿时提交判定，无草稿时显示答案；已有判定结果时 `Space` / `Enter` 直接下一题。
   - 样式：`.hint.match-hint{display:block}` 覆盖移动端 `.hint{display:none}`，保证手机上也能看到匹配提示。
 - **判题锁覆盖填空题 + 单科页补齐（2026-12-23）**：
   - **单科离线页也引入了 `judgedLock`**（此前只有统一 SPA 有）：`quiz_template.html` 新增 `judgeSig()/isJudgeLocked()/lockJudge()`，`chooseKey / judge / judgeBlank / markByKey` 全部早退，`render()` 检测签名变化自动解锁，`applyModeSwitch()` / `resetProgress()` 显式清锁。效果：`题目\<科目>\刷题.html` 里答完的题不能再重复点选项/自评刷次数，与线上 `/quiz/` 行为一致。SPA 侧把**科目 key 纳入签名**（`quiz:<subjectKey>:<idx>:<id>`），避免切科后同题号同下标继承上一科的锁。
   - **判定后填空输入框只读**：`card()` 在该题已判定时渲染 `<textarea readonly aria-readonly="true" placeholder="本题已判定，翻题后可重做">`，并配 `textarea[readonly]{cursor:default;...;border-style:dashed}` 样式；用 `readonly` 而非 `disabled`，草稿文字仍可选中复制。同时隐藏「检查答案」与「✔/✘ 自评」按钮（点了也不二次判定），`judgeBlank` 的**无参考答案**分支不加锁（还没真正作答，输入框保持可写）。
   - 锁定态按 Enter 直接 `next()` 翻到下一题（不再变成一个没反应的死键）；翻走再翻回来算新的一次访问，锁自动解除。
+  - **Vue `/quiz/` 重做清理（2026-12-23）**：刷题模式下，只要某题当前轮已有 `done` 或 `revealed`（判定、自评、显示答案、空格揭示都算“已处理”），再次进入该题时只清该题的 `picks / done / revealed / notes`，保留 `attempts / right / wrong`；未提交草稿与多选半截选择仍保留。清空前会把当前输入/选择兜底写入 `attempts.lastPick`（已有正式 lastPick 时不覆盖），避免解答题正文被清空后无处追溯。
 - **换题自动聚焦草稿框（2026-12-23，两模板同语义）**：`render()` 复用「换题」判定（`st.lastId !== cur.id`，与写 `lastId` 同一次判定），在 `#box.innerHTML` 写完后调用 `focusNoteInput(cur)`。条件：题目是 `blank`、模式不是 `mem`/`exam`、`matchMedia('(hover: hover) and (pointer: fine)')` 为真（**触屏/窄屏不抢焦点**，避免软键盘弹起遮住题干）、该题未被判题锁锁住、`document.activeElement` 不是别的 `INPUT`（正在搜索框打字时不抢）。`noteInputFor(q)` 用 `#box` 里的 `textarea[data-note]` 并校验 `dataset.note` 等于当前题号。同一题重复重绘（显示答案、改筛选没换题、草稿防抖保存）一律不聚焦，不打断正在输入的内容与光标。
 - **草稿框内 Esc 退出聚焦**：`keydown` 在弹窗 Esc 处理之后、`INPUT/TEXTAREA/SELECT` 早退之前拦截——目标为带 `data-note` 的 TEXTAREA 且 `e.key === 'Escape'` → `preventDefault()` + `blur()`。因为自动聚焦后焦点在输入框里，通用快捷键会被早退挡住，Esc 是把 `→ ← / j k / s c x / Ctrl+Enter` 交还给页面的出口。
 
@@ -206,13 +212,20 @@ cd ..\云端存储; node scripts\import_questions.mjs  # 真实 MySQL 导入各�
 - 模式：`mem 背题 / quiz 刷题 / exam 全真模考 / book 错题集 / wrong 只刷错题 / hot 只刷高频 / search 搜索`。
 - **改完模板一定要跑 `node 自测\_ui_test.js` 和 `node 自测\_cloud_test.js`**：前者在假 DOM 里 eval 内嵌脚本，验证判分 / 自动跳题 / 错题集 / 快捷键 / 模考等交互；后者用 vm 沙箱测存储与合并规则。假 DOM 的 `innerHTML` 用 setter 强制 `String(v)`（真实 DOM 会隐式转字符串，模板里 `$('#box').innerHTML=[card(...)]` 传的是数组）。两个测试的假 DOM 都给元素补了 `querySelector('textarea[data-note]')` 桩（从已渲染的 HTML 里解析 `data-note` / `readonly` / `placeholder`，并统计 `focus()` / `blur()`），用于断言「换到填空题自动聚焦」「判定后输入框只读」；`_ui_test.js` 的失败行带 `FAIL` 字样（中文 ✔/✘ 在管道里会乱码，不便定位）。
 - **云同步**：本地存储始终写 `localStorage`（`<LS>::cloud` 单独存同步元数据）；页面会探测 `https://api.774822.xyz/api/cloud/health`，成功才显示「云同步（可选）」面板，未登录/探测失败静默保持纯本地。登录支持用户名密码 + 邀请码注册；同步用「同步」按钮，冲突三选一（云端覆盖本地 / 本地覆盖云端 / 按题合并）。后端在 `云端存储\`（VPS 上 systemd 运行单个 Node 进程，OpenResty 只反代 `/api/cloud/`，跨源 CORS 白名单放行 `https://quiz.774822.xyz`），数据库凭据与 `SETUP_TOKEN` 只放 VPS `/opt/quiz-cloud/.env`，不写进前端、不提交 `.env`。后端改了跑 `cd ..\云端存储; node 自测\api_test.js`。
-- **本地预发布预览（2026-12-22）**：`启动刷题.cmd` 双击 → 无参数运行 `node _工具\local_preview_server.mjs --open`（有参数则原样透传，便于 `--port 0` 自测），控制台显示实际地址并自动开浏览器；找 Node 失败或服务退出非 0 时报错并 `pause`。服务复用 `云端存储\lib` 的 `createApp`/`createService` + `自测\memory-repository.js`，启动时用 `importBanks` 从本地 `题目\_科目索引.json`、各科 `questions.json`、`_考纲标签.json` 装载内存题库，不读 `.env`、不连 MySQL；页面读取 `_部署\quiz\index.html`（每次请求现读）并把 `const API_BASE = ...` 改写为同源 `"/api/cloud"`，所以预览的是**当前工作区未发布版本**而非线上或旧单科模板页。`/` 与 `/quiz` 302 到 `/quiz/`（保留查询串），`/api/cloud/health` 返回 `{ok:false,local:true}` 让 SPA 隐藏云同步/登录入口，其余 `/api/cloud/*` 走内存后端；进度仍在 `localStorage`，默认 8765 被占用最多顺延 20 个端口，`--port 0` 取随机端口且不自动开浏览器。`quiz_server.py` 仅保留为旧单科离线页入口。
-- **统一 SPA 模板**：`_工具\quiz_spa_template.html` 由 `build_quiz.py --static` 注入 `@@SUBJECTS_JSON@@`（active 且有题库的科目）、`@@API_BASE_JSON@@`、`@@UI_CONFIG_JSON@@`，生成 `_部署\quiz\index.html`；根 `_部署\index.html` 只保留 `?subject=` / hash 跳转到 `/quiz/`。SPA 不再内嵌 `window.QuizBank`，题目全部走 `QuizCloud` 适配器分页获取（`PAGE_SIZE=30`，进度 ≥65% 或剩余 ≤8 题时预取下一页）；搜索 / 题型 / 剩余 / 错题 / 高频 / 随机顺序 / 模考都以参数交给后端，模考用 `POST /subjects/:key/exam`（支持 body `ratio` 按科目配比组卷），刷新按存档 UID 用 `order=ids` 补拉恢复；另有 `GET /subjects/:key/question-index` 全量题号索引（只返回 `{id,type,chapter,points,count}`，`limit` 1–1000，仅此端点放宽，筛选/排序/`tagScope` 与 `/questions` 同口径）。接口细节以 `云端存储\说明.md` 为准，本文件不重复整张表。
+- **本地预发布预览（2026-12-22，2026-12-23 适配 Vue 产物）**：`启动刷题.cmd` 双击 → 无参数运行 `node _工具\local_preview_server.mjs --open`（有参数则原样透传，便于 `--port 0` 自测），控制台显示实际地址并自动开浏览器；找 Node 失败或服务退出非 0 时报错并 `pause`。服务复用 `云端存储\lib` 的 `createApp`/`createService` + `自测\memory-repository.js`，启动时用 `importBanks` 从本地 `题目\_科目索引.json`、各科 `questions.json`、`_考纲标签.json` 装载内存题库，不读 `.env`、不连 MySQL；`/quiz/` 起改为**多文件托管 `_部署\quiz\`**（`index.html` + `assets\*` + `config.js`，带 MIME 表与路径穿越防护），其中只把 `config.js` 里的 `apiBase` 改写成同源 `/api/cloud`，所以预览的是**当前工作区未发布版本**而非线上页面。`/` 与 `/quiz` 302 到 `/quiz/`（保留查询串），`/api/cloud/health` 返回 `{ok:false,local:true}` 让 SPA 隐藏云同步/登录入口，其余 `/api/cloud/*` 走内存后端；进度仍在 `localStorage`，默认 8765 被占用最多顺延 20 个端口，`--port 0` 取随机端口且不自动开浏览器。`quiz_server.py` 仅保留为旧单科离线页入口。
+- **统一 `/quiz/` 前端工程（2026-12-23 重构）**：现行实现是 `_工具\前端\` 的 Vue 3 + Vite + Vue Router + Pinia（Element Plus 按需引入，仅用于通用交互组件）；目录分层 `layouts/views/components/composables/stores/utils/apis/routers/styles/tests`，细节与约束见 `_工具\前端\README.md`。要点：
+  - `build_quiz.py --static` 先隐藏执行 `npm run build`（Vite `base:'/quiz/'`，产物直接写 `_部署\quiz\`），再写 `_部署\quiz\config.js`（`window.__QUIZ_CONFIG__ = {subjects, apiBase, uiConfig}`，取自 `题目\_科目索引.json` + `_工具\ui_config.json`）；构建失败即报错退出，不产出半成品页面。`--static-legacy` 保留旧的单文件内联路径。
+  - 科目仍走 `?subject=<key>`；hash 路由 `/#/practice|memory|exam|wrong|wrong-book|hot|search` 只映射模式预设，旧链接照用。
+  - 题卡 / 选项 / 知识点胶囊 / 吸底栏 / 弹窗的 HTML 由 `utils\render.js` 生成 + `v-html` 渲染，事件走委托，**目的是逐字保留 `styles\legacy.css` 的 DOM 契约与「输入草稿不触发重绘」的行为**；`syncView()` 等价旧 `render()`。
+  - 存储口径与旧版完全兼容（同 `localStorage` 键、同 `st` 结构、同快照/备份格式），后端与 MySQL 未改。
+  - 回归改用 Vitest：`cd _工具\前端; npm test`（`tests\storage/render/quiz/flows/cloud/view/redo`.spec.js，假 `/api/cloud` 后端 + jsdom 挂载 QuizView）。
+  - 阿里云 ESA Pages 使用部署仓库根目录的 `package.json` / `esa.jsonc` / `_工具\esa_build.mjs`：安装命令 `npm ci --prefix _工具/前端`，构建命令 `npm run build`，静态资源目录 `./`，Node 主版本 `26`。构建脚本先输出到 `_esa-build/quiz`，再只替换 `quiz/index.html` 与 `quiz/assets/`，保留 `quiz/config.js`，避免 Vite 的 `emptyOutDir` 清掉运行时配置。
+- **统一 SPA 模板（旧版，仅 `--static-legacy`）**：`_工具\quiz_spa_template.html` 由 `build_quiz.py --static-legacy` 注入 `@@SUBJECTS_JSON@@`（active 且有题库的科目）、`@@API_BASE_JSON@@`、`@@UI_CONFIG_JSON@@`，单文件生成 `_部署\quiz\index.html`；模块源码在 `_工具\前端\legacy\`。根 `_部署\index.html` 只保留 `?subject=` / hash 跳转到 `/quiz/`。SPA 不内嵌 `window.QuizBank`，题目全部走 `QuizCloud` 适配器分页获取（`PAGE_SIZE=30`，进度 ≥65% 或剩余 ≤8 题时预取下一页）；搜索 / 题型 / 剩余 / 错题 / 高频 / 随机顺序 / 模考都以参数交给后端，模考用 `POST /subjects/:key/exam`（支持 body `ratio` 按科目配比组卷），刷新按存档 UID 用 `order=ids` 补拉恢复；另有 `GET /subjects/:key/question-index` 全量题号索引（只返回 `{id,type,chapter,points,count}`，`limit` 1–1000，仅此端点放宽，筛选/排序/`tagScope` 与 `/questions` 同口径）。接口细节以 `云端存储\说明.md` 为准，本文件不重复整张表。
 - **考纲标签（章节 / 知识点）**：SPA 按科目请求 `GET /subjects/:key/tags`，用 `effectiveTagCatalog()` 派生有效目录（章节与知识点均在目录内、`points` 非空且属于主章节的有效题），隐藏 0 题章节/知识点（如 p7、p12 与空知识点）；筛选时 `chapter` 单值精确匹配、`points` 多选 OR，与题型/关键词/错题/剩余等条件 AND 组合，模考 payload 同步携带 `chapter`/`points`。知识点用胶囊多选（`#pointPills`，点击切换选中并同步 `aria-pressed`）；**同名知识点合并为一个胶囊**（`groupTagPoints(points)` 按知识点名分组，保持首次出现顺序）——例如英语三个单元都叫「完形填空」「翻译」时只显示 2 个胶囊，`data-point-key` 带整组 key（逗号连接）+ `data-point-count`，点一次整组一起选中/取消，`st.points` 仍保存原始 key，后端 `points` 的 OR 语义、存档与备份都不变；组内部分选中时胶囊为 `part` 半选态（`aria-pressed="false"` + `data-partial="true"`，`title` 写「已选 1/2，点击补齐」），再点补齐整组；选定具体章节后每组只剩一个成员，回到单 key 胶囊原样。合并时计数文案为 `共 N 类知识点（M 个）` / `已选 X 类 / Y 个`（无合并时仍是 `共 N 个知识点` / `已选 N 个`）；`#pointSearch` 实时过滤胶囊（合并后按**组名或组内任一章节名**命中整组，不改已选状态，清空恢复），切章清空搜索词与跨章已选。题卡展示题型徽章、章节与知识点名称。后端在科目有章节目录时按同一口径保护列表/模考/`tags.questions`（`buildTagScope` / `questionMatchesTagScope` / `buildQuestionFilter` 的 `tagScope`），无标签科目不受影响。按章正确率从 `<main>` 移到「统计」弹窗 `#statsModal`：入口 `#statsBtn[data-st=open]` 放在 `.save-wrap`（桌面顶栏与移动端设置抽屉共用），按本地 `attempts[id].total > 0` 计算已练题数、正确数取 `right` 标记，无练习显示 `—`；章节卡片两行（`.cs-top` 标题独占第一行，`.cs-bottom` 题量/正确率在第二行）。无标签科目自动隐藏筛选与统计；标签请求失败静默降级，不阻塞题库。
 - **桌面端设置浮层**：`.save-wrap{position:relative}` 作为设置菜单锚点；`#cloudFold.pc-open` 为 `position:fixed`，由 `positionPcCloud()` 按 `#pcSettingsBtn.getBoundingClientRect()` 设置 `top/right`，窗口 resize/scroll 时重算，始终紧贴齿轮按钮正下方。
 - **SPA 本地与云状态**：本机进度存 `xxtquiz::<key>`（如 `bigdata`），旧标题键 `xxtquiz::大数据分析 · 期末刷题` / `xxtquiz::期末考试 · 期末刷题` 及对应 `::cloud` 只复制迁移不删除；每个科目独立 runtime 与 sync manager，异步云操作只回写原科目，切科后不重绘当前页。冲突处理保存发起时的 manager。
 - **集合口径与刷题设置（2026-12-21）**：剩余题（`remain`）= **没答对过、且不在错题集**的题；前端 `remainExcludeIds()` 把 已掌握 ∪ 错题 作为 `/questions` / `/exam` 的 `exclude`，`inCollection('remain')` 与之同口径。「剩余错题」（`wrongRemain`）不变：错题且未答对过。答完当次仍可回看：模块级 `sessionKept`（**不持久化**）让本次会话判定过的剩余题留在列表里（`exclude` 会减去这些 id），**刷新后**才从剩余题消失。答对是否移出错题集由 `st.opts.dropWrongOnCorrect` 决定（默认 `true`=旧行为）；`mergeStates()` 里 opts 按 `optsAt` 新者胜（相同留本机），仅当 `true` 时 `right` 才清掉 `wrong` 条目，`false` 时保留较新的 `wrong`。设置面板新增 `#cfgDropWrong` 复选框（SPA 与单科 `刷题.html` 都有，位于筛选区折叠面板 `#filterFold` 底部的 `.filter-practice`，不再单独占一行折叠栏）；记录备份的 `known` 字段列表已含 `opts` 与 `notes`。
-- **统一 SPA 界面交互**：筛选区收进可折叠面板 `#filterFold`（默认折叠，按科目记忆 `xxtquiz::filter-open::<key>`，不写入 `st`）；桌面端顶部显示摘要栏 `#filterBar` + `#filterToggle`，手机端（≤760px）隐藏摘要栏并把 `#panelFilterToggle` 放进设置抽屉。答题卡加宽并支持 Python 代码块高亮，主按钮为「显示答案 / 下一题」，「加入错题集」为次级按钮；题号按钮打开 `#jumpModal` **全量题号跳转**：拉 `GET /subjects/:key/question-index` 全量索引（只含 `{id,type,chapter,points,count}`，`limit` 1–1000 默认 1000，`total>1000` 由前端分批拼接；缓存键 `subjectKey|bankVersion|desc.sig`），弹窗带题型胶囊（`#jumpTypes`，只列实际存在的题型，多选 OR 过滤）、**每屏 100 号分页**（`JUMP_PAGE_SIZE`）与「跳转到题号」定位；点击未载入的题号走 `ensureWindowAt()` 锚定加载（`bank` 新增 `baseOffset`=窗口起点全局下标，锚定 offset=目标−`ANCHOR_LEAD`(15)），题号统一由 `currentPosNum()` 计算。刷题模式题号按「正确 / 错误 / 未做」着色，全真模考只按「已做 / 未做」着色（模考操作栏也有「题号」按钮）；同一题同一时间只能判定一次（`judgedLock` 判题锁，重复点击/键盘不再累计作答次数，翻题后解锁；签名 `quiz:<subjectKey>:<idx>:<id>` / `exam:<subjectKey>:<no>:<id>`，科目必须进签名，否则切科后同题号同下标会继承上一科的锁），判题锁样式 `.opt.locked` **不再整体降透明度**，仅保留 `cursor:default`，未判定未选中的选项只轻微降饱和。**全页只有一处进度显示**：卡片头 `.qpos-btn`；`#stat` 与 `#context` 都不再显示「第 N / M 题」。列表刷完时 `roundFinished()` / `endReached()` 出 `doneCardHtml()` 完成卡（标题「🎉 本轮已刷完」+ 已做/正确/错题统计 + 去错题集 / 切到全部题目 / 再刷一轮）；到底后继续点「下一题」或按 `→` 触发 `showEndHint()` 轻提示（复用 `#cloudToast`，4 秒节流）。刷新恢复存档题号时 >30 的号不再被夹到第 30 题（`restoreStoredIdx()`；`render()` 不再无条件夹取）。快捷键：`←/→` 翻题、`Space` 与 `Enter` 完全等价（有选择就判定、已判定就下一题、未选答案显示答案，模考交卷）、`Ctrl+Enter` 显隐答案、`S` 加入/移出错题集，保留 `A~F/1~6`、`C/X`、`?`、`Esc`。全局深色滚动条。管理员新建用户/邀请码表单使用常驻 `label.cloud-field` 标签，输入框 `flex:0 0 auto` 保持原高度。
+- **统一 SPA 界面交互**：筛选区收进可折叠面板 `#filterFold`（默认折叠，按科目记忆 `xxtquiz::filter-open::<key>`，不写入 `st`）；桌面端顶部显示摘要栏 `#filterBar` + `#filterToggle`，手机端（≤760px）隐藏摘要栏并把 `#panelFilterToggle` 放进设置抽屉。答题卡加宽并支持 Python 代码块高亮，主按钮为「显示答案 / 下一题」，「加入错题集」为次级按钮；题号按钮打开 `#jumpModal` **全量题号跳转**：拉 `GET /subjects/:key/question-index` 全量索引（只含 `{id,type,chapter,points,count}`，`limit` 1–1000 默认 1000，`total>1000` 由前端分批拼接；缓存键 `subjectKey|bankVersion|desc.sig`），弹窗带题型胶囊（`#jumpTypes`，只列实际存在的题型，多选 OR 过滤）、**每屏 100 号分页**（`JUMP_PAGE_SIZE`）与「跳转到题号」定位；点击未载入的题号走 `ensureWindowAt()` 锚定加载（`bank` 新增 `baseOffset`=窗口起点全局下标，锚定 offset=目标−`ANCHOR_LEAD`(15)），题号统一由 `currentPosNum()` 计算。刷题模式题号按「正确 / 错误 / 未做」着色，全真模考只按「已做 / 未做」着色（模考操作栏也有「题号」按钮）；同一题同一时间只能判定一次（`judgedLock` 判题锁，重复点击/键盘不再累计作答次数，翻题后解锁；签名 `quiz:<subjectKey>:<idx>:<id>` / `exam:<subjectKey>:<no>:<id>`，科目必须进签名，否则切科后同题号同下标会继承上一科的锁），判题锁样式 `.opt.locked` **不再整体降透明度**，仅保留 `cursor:default`，未判定未选中的选项只轻微降饱和。**全页只有一处进度显示**：卡片头 `.qpos-btn`；`#stat` 与 `#context` 都不再显示「第 N / M 题」。列表刷完时 `roundFinished()` / `endReached()` 出 `doneCardHtml()` 完成卡（标题「🎉 本轮已刷完」+ 已做/正确/错题统计 + 去错题集 / 切到全部题目 / 再刷一轮）；到底后继续点「下一题」或按 `→` 触发 `showEndHint()` 轻提示（复用 `#cloudToast`，4 秒节流）。刷新恢复存档题号时 >30 的号不再被夹到第 30 题（`restoreStoredIdx()`；`render()` 不再无条件夹取）。快捷键：`←/→` 翻题、`Space` 与 `Enter` 完全等价（有选择就判定；Vue `/quiz/` 里填空题有草稿也会直接判定；已判定就下一题；未选答案显示答案，模考交卷）、`Ctrl+Enter` 显隐答案、`S` 加入/移出错题集，保留 `A~F/1~6`、`C/X`、`?`、`Esc`。全局深色滚动条。管理员新建用户/邀请码表单使用常驻 `label.cloud-field` 标签，输入框 `flex:0 0 auto` 保持原高度。
 - **移动端（≤760px）与交卷确认**：题头并入卡片一行（左「题型 · 分值」徽章，右「N / M」+ 星标），孤立 `#context` 卡与 `#appTitle` 在移动端隐藏，科目下拉成为移动端主标题；`.tag.chapter/.tag.point` 字号 10px、配色更淡，知识点名被章节名包含时去重（`questionTagHtml()`）。新增吸底操作栏 `.q-dock`（`position:fixed` + `env(safe-area-inset-bottom)`，`main` 底部留白 96px）：只含 上一题 / 题号 / 下一题，下一题为 Primary 加宽。交卷入口：模考时顶栏出现 `#examSubmitTop`，卡片内交卷按钮为琥珀色系；所有交卷路径（按钮、顶栏、`Enter`）统一走 `requestExamSubmit()` 二次确认——有未做时文案「还有 N 题未做，确认交卷？」，全做完时「全部题目已作答，确认交卷？」。
 - **科目模考配比（R9）**：`题目\_科目索引.json` 每科可选 `exam:{single,multi,judge}`（`bigdata` 60/5/10、`xi-econ` 40/15/15，即思政模考 70 题、满分 85：单选1/多选2/判断1）；SPA `buildExamPayload()` 携带 `ratio`（缺失/非法逐键回落默认 60/5/10，`examRatioOf()`/`DEFAULT_EXAM_RATIO`），后端 `createExam()` 支持 `ratio`（非法 400 `invalid_ratio`，总和 >200 400，池内不足按实际）。
 - **R10：题量计数 / 重新刷题 / 跳题 / 断点恢复 / 定时云同步（2026-12-22）**：
@@ -251,14 +264,17 @@ cd ..\云端存储; node scripts\import_questions.mjs  # 真实 MySQL 导入各�
 4. **不要删 `数据\` 里的原始 JSON**（`大数据分析-作业.json` 4.5MB 是唯一原始来源），要清理只清 `_` 开头的中间件。
 5. 文档一律 **UTF-8 + Markdown**，文件名中文，表格化、可扫读；引用同目录文件用相对路径 Markdown 链接。
 6. 不把 `enc=` 链接、Cookie、token 写进任何提交。
-7. 改完自查：`--dir 自测` 题数没变、`node 自测\_ui_test.js`「全部通过」、`node 自测\_spa_test.js`「ALL PASSED」、`node 自测\_cloud_test.js`「ALL PASSED」、`node 自测\_local_preview_test.js`「ALL PASSED」；后端改完跑 `cd ..\云端存储; node 自测\api_test.js`；目标目录外没有新文件。
+7. 改完自查：`--dir 自测` 题数没变、`node 自测\_ui_test.js`「全部通过」、`node 自测\_spa_test.js`「ALL PASSED」（旧模板回滚路径）、`node 自测\_cloud_test.js`「ALL PASSED」、`node 自测\_local_preview_test.js`「ALL PASSED」；改统一 `/quiz/` 还要 `cd 前端; npm test` 全绿并用 `build_quiz.py --static` 重建；后端改完跑 `cd ..\云端存储; node 自测\api_test.js`；目标目录外没有新文件。
 
 ---
 
 ## 八、待办 / 已知缺口
 
 - [ ] 其余 6 门课：等《期末考试要求.docx》放进各自目录，照 README 三步走（`build_quiz.py --dir ..\<科目>` 直接可用）。
-- [ ] **英语线上发布未执行**：本地题库与页面已构建，但 `english` 的 39 题尚未导入 MySQL、`_部署\` 新模板也尚未推送；需要用户确认后才跑 `云端存储\scripts\import_questions.mjs` + 重启 `quiz-cloud` + `发布.ps1`（详见发布流程）。
+- [x] **英语线上发布已完成**（2026-12-23）：`english` 的 39 题已 `import_questions.mjs` 导入 MySQL、`quiz-cloud` 已重启、`发布.ps1` 已推送（部署仓库 `461593b`）。
+- [x] **统一 `/quiz/` 已重构为 Vue 工程**（2026-12-23，见 `_工具\前端\README.md`）：本地 `npm test`、`_local_preview_test.js`、`_spa_test.js`（旧路径）、`api_test.js` 全绿；重构前的单文件版本备份在 `_备份\vue重构前_2026-12-23\`。
+- [ ] **Vue 版 `/quiz/` 尚未推送线上**：本轮只在本地构建与验证，`_部署\quiz\` 的新产物没同步进 `_部署仓库\`；需要用户确认后再跑 `_工具\发布.ps1`（脚本已支持镜像 `assets\` 与 `config.js`，并继续排除 `node_modules\` 与 `_备份\`）。
+- [ ] **Vue 版仍需真机人工确认**：手机端 `.q-dock` 吸底与安全区、题头一行、交卷二次确认（iOS Safari / 微信内置浏览器）、填空题自动聚焦不弹软键盘——假 DOM 只断言了结构、类名与调用链。
 - [x] 题库解析已覆盖 `刷题.html`（显示答案 / 错题集 / 导出 txt）、`数据\questions.json` 与 4 个题库 md；原第 195 题解析泄漏已由结构化 HTML 解析消除。
 - [ ] 111 道 `我的答案`（78 道客观题、6 道填空、27 道简答）来自作业作答记录而非教师标准答案；刷题页已单独提示，若要更高把握可再抓「试卷/复习」页核对。
 - [ ] 1 道简答（作业-09-57417734）原页无答案，已如实标 `原页无答案`，未编造答案。

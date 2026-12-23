@@ -1248,7 +1248,10 @@ def write_md(out_dir, qs):
 # ---------------------------------------------------------------- 刷题 HTML
 # 模板单独放在 quiz_template.html，方便只改页面不动解析逻辑。
 # 前端模块源码放在 前端\ 目录，模板里的 /*@@INCLUDE:xxx.js@@*/ 会在生成时内联成单文件。
-FRONTEND_DIR = os.path.join(HERE, '前端')
+# 单科离线页仍在使用的旧前端模块放在 前端\legacy\；统一 /quiz/ 已迁到 前端\ 下的 Vue 3 工程。
+FRONTEND_DIR = os.path.join(HERE, '前端', 'legacy')
+# Vue 工程根目录：统一 /quiz/ 单页应用的新入口（npm run build 直接输出到 _部署\quiz）。
+VUE_DIR = os.path.join(HERE, '前端')
 INCLUDE_RE = re.compile(r'/\*@@INCLUDE:([A-Za-z0-9_.\-]+)@@\*/')
 
 with open(os.path.join(HERE, 'quiz_template.html'), encoding='utf-8') as _tf:
@@ -1350,28 +1353,26 @@ def static_deploy_dir():
     return os.path.normpath(os.path.join(HERE, '..', '_部署'))
 
 
-def write_spa_static():
-    """按科目注册表生成统一 `/quiz/` 单页应用入口和根跳转页。"""
+def write_spa_static(legacy=False):
+    """按科目注册表生成统一 `/quiz/` 单页应用入口和根跳转页。
+
+    默认走 Vue 工程构建（`_工具\\前端`：npm run build 直接输出到 `_部署\\quiz\\`），
+    再由本脚本写运行时配置 `_部署\\quiz\\config.js`（科目清单 / API 地址 / 界面默认配置）。
+    legacy=True 时退回旧的 quiz_spa_template.html 单文件内联（应急回滚用）。
+    """
     catalog = _active_subjects_with_banks()
     if not catalog:
         print('没有 active 且已有题库的科目，无法生成 /quiz/ 单页应用')
         return None
-    tpl_path = os.path.join(HERE, 'quiz_spa_template.html')
-    if not os.path.isfile(tpl_path):
-        print(f'缺少单页应用模板：{tpl_path}')
-        return None
-    with open(tpl_path, encoding='utf-8') as f:
-        template = f.read()
     deploy_dir = static_deploy_dir()
     quiz_dir = os.path.join(deploy_dir, 'quiz')
     os.makedirs(quiz_dir, exist_ok=True)
-    page = (inline_frontend_modules(template)
-            .replace('@@SUBJECTS_JSON@@', json.dumps(catalog, ensure_ascii=False))
-            .replace('@@API_BASE_JSON@@', json.dumps(API_BASE_URL, ensure_ascii=False))
-            .replace('@@UI_CONFIG_JSON@@', json.dumps(load_ui_config(), ensure_ascii=False)))
-    out_path = os.path.join(quiz_dir, 'index.html')
-    with open(out_path, 'w', encoding='utf-8') as f:
-        f.write(page)
+    if legacy:
+        out_path = _write_spa_legacy(quiz_dir, catalog)
+    else:
+        out_path = _write_spa_vue(quiz_dir, catalog)
+    if not out_path:
+        return None
     redirect_path = os.path.join(deploy_dir, 'index.html')
     redirect = (
         '<!doctype html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n'
@@ -1384,14 +1385,90 @@ def write_spa_static():
     with open(redirect_path, 'w', encoding='utf-8') as f:
         f.write(redirect)
     print(f'\n统一单页应用已生成：{out_path}')
+    print(f'运行时配置已生成：{os.path.join(quiz_dir, "config.js")}')
     print(f'根路径跳转页已生成：{redirect_path}')
     print('注册表中的 active 科目：' + '、'.join(f"{s['name']}({s['key']})" for s in catalog))
     return out_path
 
 
-def write_static(out_dir=None):
+def write_spa_config(quiz_dir, catalog):
+    """写 Vue 工程的运行时配置：页面在 main.js 之前同步加载它，链接与旧版保持兼容。"""
+    cfg = {
+        'subjects': catalog,
+        'apiBase': API_BASE_URL,
+        'uiConfig': load_ui_config(),
+    }
+    body = ('// 由 build_quiz.py --static 生成，请勿手改；改动请编辑 _工具\\ui_config.json 或科目注册表后重新构建。\n'
+            'window.__QUIZ_CONFIG__ = ' + json.dumps(cfg, ensure_ascii=False, indent=2) + ';\n')
+    path = os.path.join(quiz_dir, 'config.js')
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(body)
+    return path
+
+
+def _run_npm_build():
+    """隐藏执行 npm run build（不弹窗、不抢焦点）。返回 (ok, 输出末尾若干行)。"""
+    import shutil
+    import subprocess
+
+    npm = shutil.which('npm') or shutil.which('npm.cmd')
+    if not npm:
+        return False, 'PATH 里找不到 npm，请先安装 Node（或改用 --static-legacy 走旧模板）'
+    flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if os.name == 'nt' else 0
+    try:
+        proc = subprocess.run([npm, 'run', 'build'], cwd=VUE_DIR, shell=False,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, encoding='utf-8', errors='replace',
+                              creationflags=flags, timeout=900)
+    except Exception as e:
+        return False, f'构建进程启动失败：{e}'
+    tail = [l for l in (proc.stdout or '').splitlines() if l.strip()][-12:]
+    return proc.returncode == 0, '\n'.join(tail)
+
+
+def _write_spa_vue(quiz_dir, catalog):
+    """Vite 产物目录就是 _部署\\quiz：先构建，再补写 config.js。"""
+    if not os.path.isdir(VUE_DIR):
+        print(f'缺少 Vue 工程目录：{VUE_DIR}')
+        return None
+    if not os.path.isdir(os.path.join(VUE_DIR, 'node_modules')):
+        print(f'Vue 工程依赖未安装，请先在 {VUE_DIR} 执行 npm install')
+        return None
+    print('正在构建 Vue 前端（npm run build，输出到 _部署\\quiz）…')
+    ok, log = _run_npm_build()
+    if not ok:
+        print(f'Vue 前端构建失败：\n{log}')
+        return None
+    index = os.path.join(quiz_dir, 'index.html')
+    if not os.path.isfile(index):
+        print(f'构建结束但缺少产物：{index}')
+        return None
+    write_spa_config(quiz_dir, catalog)
+    return index
+
+
+def _write_spa_legacy(quiz_dir, catalog):
+    """旧路径：quiz_spa_template.html 内联前端模块，生成单文件 /quiz/ 页面。"""
+    tpl_path = os.path.join(HERE, 'quiz_spa_template.html')
+    if not os.path.isfile(tpl_path):
+        print(f'缺少单页应用模板：{tpl_path}')
+        return None
+    with open(tpl_path, encoding='utf-8') as f:
+        template = f.read()
+    page = (inline_frontend_modules(template)
+            .replace('@@SUBJECTS_JSON@@', json.dumps(catalog, ensure_ascii=False))
+            .replace('@@API_BASE_JSON@@', json.dumps(API_BASE_URL, ensure_ascii=False))
+            .replace('@@UI_CONFIG_JSON@@', json.dumps(load_ui_config(), ensure_ascii=False)))
+    out_path = os.path.join(quiz_dir, 'index.html')
+    with open(out_path, 'w', encoding='utf-8') as f:
+        f.write(page)
+    print('（旧模板模式）已生成单文件页面，未写入 config.js')
+    return out_path
+
+
+def write_static(out_dir=None, legacy=False):
     """兼容旧的 --static 调用：统一重建权重 `/quiz/` 单页应用。"""
-    return write_spa_static()
+    return write_spa_static(legacy=legacy)
 
 
 def dump_sample(data_dir, label_sub):
@@ -1409,13 +1486,14 @@ def main():
     ap.add_argument('--dump-sample', nargs='?', const='', default=None, metavar='LABEL关键词')
     ap.add_argument('--preview', action='store_true', help='只生成 _模板\\刷题模板案例.html，不改真实科目')
     ap.add_argument('--static', action='store_true', help='从 数据\\questions.json 生成 _部署\\index.html 纯静态部署页（记录默认仅存浏览器，可选手动云同步）')
+    ap.add_argument('--static-legacy', action='store_true', help='--static 的应急回滚：改用旧的 quiz_spa_template.html 单文件内联，不跑 Vue 构建')
     a = ap.parse_args()
     if a.preview:
         write_preview()
         return
     out_dir = os.path.normpath(os.path.join(HERE, a.dir)) if a.dir else os.path.normpath(os.path.join(HERE, '..', '题目', '大数据分析'))
-    if a.static:
-        write_static(out_dir)
+    if a.static or a.static_legacy:
+        write_static(out_dir, legacy=a.static_legacy)
         return
     data_dir = os.path.join(out_dir, '数据')
     if a.dump_sample is not None:

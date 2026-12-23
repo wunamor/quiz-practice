@@ -1,0 +1,291 @@
+// 云同步回归：健康探测门禁、登录态、同步/冲突三选一、管理员操作、自动备份。
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setupApp } from './helpers/harness.js';
+import { useQuizStore, resetQuizModuleForTest } from '../stores/quiz.js';
+import { useCloudStore, resetCloudForTest } from '../stores/cloud.js';
+import { useProgressStore } from '../stores/progress.js';
+import { useUiStore } from '../stores/ui.js';
+
+let env = null;
+let quiz = null;
+let cloud = null;
+let ui = null;
+
+async function boot(opts) {
+  env = setupApp(opts);
+  quiz = useQuizStore();
+  cloud = useCloudStore();
+  ui = useUiStore();
+  await quiz.bootstrap();
+  await quiz.whenIdle();
+}
+
+beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
+afterEach(() => {
+  if (env) env.restore();
+  resetQuizModuleForTest();
+  resetCloudForTest();
+  vi.useRealTimers();
+});
+
+describe('健康探测门禁', () => {
+  it('health 不可用时隐藏云同步入口且不探测会话', async () => {
+    await boot({ healthOk: false });
+    expect(cloud.available).toBe(false);
+    expect(env.api.calls.some(c => c.path.endsWith('/health'))).toBe(true);
+    expect(env.api.calls.some(c => c.path.endsWith('/me'))).toBe(false);
+    expect(quiz.pcCloudEntryVisible).toBe(false);
+    expect(quiz.pcCloudNoteText).toBe('云同步暂不可用');
+  });
+
+  it('health 通过但未登录时只显示本地快照口径', async () => {
+    await boot();
+    expect(cloud.available).toBe(true);
+    expect(cloud.me).toBeFalsy();
+    expect(quiz.pcCloudEntryVisible).toBe(true);
+    expect(cloud.syncInfo).toContain('仅本地自动快照');
+    expect(quiz.syncNowAction()).toBe(false);
+    expect(ui.toast.text).toContain('请先在「云同步（可选）」登录账号');
+  });
+
+  it('界面配置关掉 cloud 后入口隐藏并收起浮层', async () => {
+    await boot({ uiConfig: { compact: false, modules: { cloud: false }, compactModules: {} } });
+    expect(cloud.available).toBe(true);
+    expect(quiz.pcCloudEntryVisible).toBe(false);
+    expect(quiz.pcCloudNoteText).toBe('云同步已在界面显示中关闭');
+    expect(quiz.openPcCloud()).toBe(false);
+  });
+});
+
+describe('登录与同步', () => {
+  beforeEach(async () => { await boot(); });
+
+  it('登录写入账号信息并建立同步元数据', async () => {
+    await cloud.doAuth('tester', 'password123');
+    expect(cloud.me.username).toBe('tester');
+    expect(cloud.quotaText).toContain('5 MB');
+    const meta = cloud.getManager().readMeta();
+    expect(meta.user).toBe('tester');
+    expect(meta.userId).toBe(1);
+    // 空记录登录时不算「有未上传改动」，保存后才会标脏
+    expect(meta.dirty).toBe(false);
+    expect(cloud.syncStatusText).toBe('尚未同步');
+  });
+
+  it('缺少参数时给表单提示而不发请求', async () => {
+    const before = env.api.calls.length;
+    await cloud.doAuth('', 'x');
+    expect(cloud.authMsg).toContain('请填写用户名和密码');
+    cloud.setAuthMode('register');
+    await cloud.doAuth('name', 'password123', '');
+    expect(cloud.authMsg).toContain('注册需要填写邀请码');
+    expect(env.api.calls.length).toBe(before);
+  });
+
+  it('登录失败按错误码给可读文案', async () => {
+    env.restore();
+    await boot({ loginFails: true });
+    await cloud.doAuth('tester', 'bad-pass');
+    expect(cloud.authMsg).toBe('用户名或密码错误');
+    expect(cloud.me).toBeFalsy();
+  });
+
+  it('首次同步上传，再次同步显示已是最新', async () => {
+    await cloud.doAuth('tester', 'password123');
+    // 空记录时同步不会上传
+    await cloud.runSync();
+    expect(cloud.msg).toContain('云端还没有记录');
+    quiz.save();
+    await cloud.runSync();
+    expect(cloud.syncInfo).toContain('最近云备份');
+    expect(cloud.syncInfo).not.toContain('待上传');
+    await cloud.runSync();
+    expect(cloud.msg).toContain('已是最新');
+  });
+
+  it('保存记录会把元数据标脏', async () => {
+    await cloud.doAuth('tester', 'password123');
+    await cloud.runSync();
+    quiz.save();
+    expect(cloud.getManager().readMeta().dirty).toBe(true);
+    expect(cloud.syncStatusText).toContain('本地有未上传改动');
+  });
+
+  it('顶栏「记录备份」在已登录时改为同步而不是开弹窗', async () => {
+    await cloud.doAuth('tester', 'password123');
+    quiz.openRecordAction();
+    expect(ui.modal).toBe('');
+    expect(env.api.calls.some(c => c.path.endsWith('/records/test'))).toBe(true);
+  });
+
+  it('未登录时「记录备份」照常打开本地备份弹窗', () => {
+    quiz.openRecordAction();
+    expect(ui.modal).toBe('record');
+  });
+
+  it('下载覆盖本机后重建题库窗口并按新状态渲染', async () => {
+    await cloud.doAuth('tester', 'password123');
+    const mgr = cloud.getManager();
+    mgr.ensureMeta('tester', true, 1);
+    env.api.state.records.set('test', { version: 3, size_bytes: 40, state: { idx: 2, kw: '题目 12', attempts: { 12: { total: 1, wrong: 0 } }, right: { 12: 1 } } });
+    cloud.me = Object.assign({}, cloud.me);
+    await cloud.runDownload();
+    expect(quiz.st.kw).toBe('题目 12');
+    expect(quiz.filters.kw).toBe('题目 12');
+    expect(quiz.st.right[12]).toBe(1);
+    expect(cloud.syncInfo).toContain('最近云备份');
+  });
+});
+
+describe('冲突三选一', () => {
+  beforeEach(async () => { await boot(); });
+
+  async function makeConflict() {
+    await cloud.doAuth('tester', 'password123');
+    await cloud.runSync();
+    // 云端被另一台设备更新，本机随后又有改动 → 同步进入冲突
+    env.api.state.records.set('test', { version: 9, size_bytes: 80, state: { idx: 0, attempts: { 5: { total: 2, wrong: 1 } }, wrong: { 5: { pick: 'B', at: 9 } } } });
+    quiz.save();
+    await cloud.runSync();
+    expect(cloud.pendingConflict).toBeTruthy();
+  }
+
+  it('同步冲突弹出三选一，取消不动本机', async () => {
+    await makeConflict();
+    expect(cloud.pendingConflictText).toContain('v9');
+    await cloud.conflictAction('cancel');
+    expect(cloud.pendingConflict).toBeFalsy();
+    expect(cloud.msg).toContain('已取消同步');
+  });
+
+  it('云端覆盖本地', async () => {
+    await makeConflict();
+    await cloud.conflictAction('cloud');
+    expect(cloud.pendingConflict).toBeFalsy();
+    expect(quiz.st.wrong[5]).toBeTruthy();
+    expect(cloud.getManager().readMeta().version).toBe(9);
+  });
+
+  it('本地覆盖云端', async () => {
+    await makeConflict();
+    const local = JSON.parse(JSON.stringify(quiz.st));
+    await cloud.conflictAction('local');
+    const rec = env.api.state.records.get('test');
+    expect(rec.version).toBe(10);
+    expect(rec.state.attempts).toEqual(local.attempts);
+  });
+
+  it('按题合并保留两边答题进度', async () => {
+    await makeConflict();
+    const progress = useProgressStore();
+    progress.recordAttempt(quiz.poolList[0], true, 'A');
+    const mine = quiz.currentQuestion.id;
+    await cloud.conflictAction('merge');
+    expect(quiz.st.wrong[5]).toBeTruthy();
+    expect(quiz.st.right[mine]).toBe(1);
+    expect(cloud.msg).toContain('已按题合并并上传');
+  });
+
+  it('冲突弹窗打开时阻塞题号跳转', async () => {
+    await makeConflict();
+    expect(quiz.openJumpModal()).toBe(false);
+    cloud.closeConflict();
+    expect(quiz.openJumpModal()).toBe(true);
+  });
+});
+
+describe('账号设置与管理员', () => {
+  beforeEach(async () => {
+    await boot({ role: 'admin' });
+    await cloud.doAuth('admin', 'password123');
+  });
+
+  it('改名后元数据跟随新用户名', async () => {
+    const ok = await cloud.changeUsername('admin2');
+    expect(ok).toBe(true);
+    expect(cloud.me.username).toBe('admin2');
+    expect(cloud.getManager().readMeta().user).toBe('admin2');
+    expect(cloud.msg).toContain('下次登录请使用新用户名');
+  });
+
+  it('取消确认框时不改名', async () => {
+    window.__setConfirm(false);
+    expect(await cloud.changeUsername('admin2')).toBe(false);
+    expect(cloud.me.username).toBe('admin');
+  });
+
+  it('改密码需要当前密码与新密码', async () => {
+    expect(await cloud.changePassword('', '')).toBe(false);
+    expect(cloud.msg).toContain('请填写当前密码和新密码');
+    expect(await cloud.changePassword('current', 'newpass123')).toBe(true);
+    expect(cloud.msg).toContain('密码已修改');
+  });
+
+  it('管理员可建用户、生成并复制邀请码、吊销邀请码', async () => {
+    expect(cloud.users.length).toBe(0);
+    expect(await cloud.adminCreateUser('stu01', 'passw0rd!', 10)).toBe(true);
+    expect(cloud.users[0].username).toBe('stu01');
+    expect(cloud.users[0].quota_bytes).toBe(10 * 1048576);
+    await cloud.createInvite(2, 7);
+    expect(cloud.lastInviteCode).toBe('INV123456');
+    cloud.copyInvite();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(cloud.msg).toContain('邀请码已复制');
+    window.__setConfirm(true);
+    await cloud.revokeInvite(cloud.invites[0].id);
+    expect(cloud.msg).toContain('邀请码已吊销');
+  });
+
+  it('重置密码与改容量走 prompt', async () => {
+    await cloud.adminCreateUser('stu02', 'passw0rd!', 5);
+    window.__setPrompt('brandnewpass');
+    await cloud.adminResetPassword(cloud.users[0].id);
+    expect(cloud.msg).toContain('密码已重置');
+    window.__setPrompt('12');
+    await cloud.adminEditQuota(cloud.users[0].id, 5 * 1048576);
+    expect(cloud.users[0].quota_bytes).toBe(12 * 1048576);
+    window.__setConfirm(true);
+    await cloud.adminToggleStatus(cloud.users[0].id, 'active');
+    expect(cloud.users[0].status).toBe('disabled');
+  });
+});
+
+describe('自动备份', () => {
+  it('登录后按 st.sync 间隔挂定时器', async () => {
+    await boot();
+    await cloud.doAuth('tester', 'password123');
+    expect(quiz.autoSync.on).toBe(true);
+    expect(quiz.autoSync.owner).toBe('test');
+    expect(quiz.autoSyncStateInfo().on).toBe(true);
+  });
+
+  it('关闭自动备份后定时器停掉且不上传', async () => {
+    await boot();
+    await cloud.doAuth('tester', 'password123');
+    quiz.setAutoSync(false);
+    expect(quiz.autoSync.on).toBe(false);
+    expect(quiz.st.sync.auto).toBe(false);
+    const uploaded = env.api.calls.filter(c => c.method === 'PUT').length;
+    await quiz.triggerAutoSyncNow();
+    expect(env.api.calls.filter(c => c.method === 'PUT').length).toBe(uploaded);
+  });
+
+  it('切科后旧定时器让位给新科目', async () => {
+    env.restore();
+    env = setupApp({ subjects: [
+      { key: 'a', name: '科目甲', questionCount: 5 },
+      { key: 'b', name: '科目乙', questionCount: 5 },
+    ] });
+    quiz = useQuizStore();
+    cloud = useCloudStore();
+    await quiz.bootstrap();
+    await quiz.whenIdle();
+    await cloud.doAuth('tester', 'password123');
+    expect(quiz.autoSync.owner).toBe('a');
+    quiz.switchSubject('b', { history: false });
+    await quiz.whenIdle();
+    expect(quiz.autoSync.owner).toBe('b');
+    expect(quiz.activeKey).toBe('b');
+  });
+});

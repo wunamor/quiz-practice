@@ -1,0 +1,24 @@
+/* Element Plus 深色主题变量与旧 SPA 弹窗层的 z-index 对齐。 */
+:root {
+  --el-color-primary: var(--ac, #4c9aff);
+  --el-color-success: var(--ok, #2ecc71);
+  --el-color-danger: var(--no, #ff5c5c);
+  --el-color-warning: var(--warn, #ffb84c);
+  --el-bg-color: var(--card, #171c22);
+  --el-bg-color-overlay: var(--card, #171c22);
+  --el-fill-color-blank: var(--input, #111820);
+  --el-text-color-primary: var(--fg, #e6e9ef);
+  --el-text-color-regular: var(--fg, #e6e9ef);
+  --el-text-color-secondary: var(--mut, #8b97a8);
+  --el-border-color: var(--bd, #242c36);
+  --el-border-color-light: var(--bd, #242c36);
+  --el-border-color-lighter: var(--bd, #242c36);
+  --el-mask-color: rgba(5, 8, 12, .72);
+  --el-box-shadow-light: 0 12px 30px rgba(0, 0, 0, .45);
+}
+.el-message { z-index: 120 !important; }
+.el-overlay { z-index: 110; }
+.el-dialog { background: var(--card, #171c22); border: 1px solid var(--bd, #242c36); color: var(--fg, #e6e9ef); }
+.el-dialog__title { color: var(--fg, #e6e9ef); }
+.el-button--primary { --el-button-bg-color: var(--ac, #4c9aff); --el-button-border-color: var(--ac, #4c9aff); }
+.el-input__wrapper, .el-textarea__inner { background: var(--input, #111820); box-shadow: 0 0 0 1px var(--bd, #242c36) inset; color: var(--fg, #e6e9ef); }

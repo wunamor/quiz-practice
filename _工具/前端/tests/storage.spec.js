@@ -1,0 +1,150 @@
+// 存储核心与科目隔离：规范化、按题合并、旧中文键迁移、本地滚动快照。
+import { describe, expect, it } from 'vitest';
+import { QuizCore } from '../utils/storage/core.js';
+import { QuizLocal } from '../utils/storage/local.js';
+import { legacyLocalKeys, lsKeyFor, migrateLocalKeys } from '../stores/catalog.js';
+
+const base = () => QuizCore.normalizeState({});
+
+describe('normalizeState', () => {
+  it('补齐默认口径并丢弃脏值', () => {
+    const s = QuizCore.normalizeState({ mode: 'nope', collection: 'x', order: 'random', wrongSort: 'zzz', idx: -5, kw: 1 });
+    expect(s.mode).toBe('mem');
+    expect(s.collection).toBe('all');
+    expect(s.order).toBe('seq');
+    expect(s.wrongSort).toBe('wrong');
+    expect(s.idx).toBe(0);
+    expect(s.kw).toBe('');
+    expect(s.sync).toEqual({ auto: true, everyMin: 5, snaps: 10, syncAt: 0 });
+    expect(s.opts).toEqual({ dropWrongOnCorrect: true, answerMode: 'lenient', optsAt: 0 });
+  });
+
+  it('兼容旧版 wrong 数字结构并补齐尝试次数', () => {
+    const s = QuizCore.normalizeState({ wrong: { 1: 3, 2: { pick: 'B', at: 5 } }, notes: { 1: '文本', 2: 7, 3: '' } });
+    expect(s.wrong[1]).toEqual({ pick: '', at: 0 });
+    expect(s.attempts[1]).toMatchObject({ total: 3, wrong: 3 });
+    expect(s.wrong[2]).toEqual({ pick: 'B', at: 5 });
+    expect(s.notes).toEqual({ 1: '文本' });
+  });
+
+  it('sync 只接受白名单间隔与 1–10 份快照', () => {
+    expect(QuizCore.normalizeSync({ everyMin: 7, snaps: 99 }).everyMin).toBe(5);
+    expect(QuizCore.normalizeSync({ everyMin: 15, snaps: 3 }).snaps).toBe(3);
+    expect(QuizCore.normalizeSync({ everyMin: 30, snaps: 0 }).snaps).toBe(10);
+  });
+
+  it('标签筛选只保留合法 key', () => {
+    const s = QuizCore.normalizeState({ chapter: 'BAD KEY!', points: ['p1', '', 3, 'p1'] });
+    expect(s.chapter).toBe('');
+    expect(s.points).toEqual(['p1']);
+  });
+});
+
+describe('mergeStates', () => {
+  it('答题并集、wrong 取较新、opts 按 optsAt 新者胜', () => {
+    const mine = QuizCore.normalizeState({ attempts: { 1: { total: 2, wrong: 1 } }, right: { 1: 1 }, wrong: {}, opts: { dropWrongOnCorrect: true, answerMode: 'lenient', optsAt: 10 } });
+    const theirs = QuizCore.normalizeState({
+      attempts: { 1: { total: 3, wrong: 2 }, 2: { total: 1, wrong: 0 } },
+      right: { 2: 1 },
+      wrong: { 3: { pick: 'A', at: 99 } },
+      opts: { dropWrongOnCorrect: false, answerMode: 'strict', optsAt: 20 },
+    });
+    const out = QuizCore.mergeStates(mine, theirs);
+    expect(out.attempts[1].total).toBe(3);
+    expect(out.attempts[2].total).toBe(1);
+    expect(out.right[2]).toBe(1);
+    expect(out.wrong[3]).toBeTruthy();
+    expect(out.opts.dropWrongOnCorrect).toBe(false);
+    expect(out.opts.answerMode).toBe('strict');
+  });
+
+  it('optsAt 相同时保留本机设置', () => {
+    const mine = QuizCore.normalizeState({ opts: { dropWrongOnCorrect: false, answerMode: 'strict', optsAt: 7 } });
+    const theirs = QuizCore.normalizeState({ opts: { dropWrongOnCorrect: true, answerMode: 'lenient', optsAt: 7 } });
+    const out = QuizCore.mergeStates(mine, theirs);
+    expect(out.opts.answerMode).toBe('strict');
+  });
+
+  it('答对默认清掉错题条目，关闭开关时保留', () => {
+    const a = QuizCore.normalizeState({ right: { 1: 1 }, wrong: { 1: { pick: 'B', at: 10 } } });
+    const b = QuizCore.normalizeState({ right: { 1: 1 }, wrong: { 1: { pick: 'B', at: 20 } } });
+    expect(QuizCore.mergeStates(a, b).wrong[1]).toBeUndefined();
+    const keep = QuizCore.normalizeState({ opts: { dropWrongOnCorrect: false, answerMode: 'lenient', optsAt: 1 } });
+    expect(QuizCore.mergeStates(Object.assign(keep, { right: a.right, wrong: a.wrong }), b).wrong[1]).toBeTruthy();
+  });
+});
+
+describe('hasData 与本地存储', () => {
+  it('只有草稿也算有记录', () => {
+    expect(QuizCore.hasData(base())).toBe(false);
+    expect(QuizCore.hasData(QuizCore.normalizeState({ notes: { 1: 'x' } }))).toBe(true);
+  });
+
+  it('createLocalAdapter 读写同一键并容忍脏 JSON', () => {
+    const store = { data: {}, getItem(k) { return Object.prototype.hasOwnProperty.call(this.data, k) ? this.data[k] : null; }, setItem(k, v) { this.data[k] = String(v); }, removeItem(k) { delete this.data[k]; } };
+    const adapter = QuizLocal.createLocalAdapter('xxtquiz::t', store);
+    expect(adapter.load()).toBeFalsy();
+    adapter.save({ idx: 3, notes: { 1: '草稿' } });
+    expect(adapter.load().idx).toBe(3);
+    store.data['xxtquiz::t'] = '{坏 JSON';
+    expect(adapter.load()).toBeFalsy();
+  });
+});
+
+describe('旧存储键迁移', () => {
+  const subject = { key: 'bigdata', name: '大数据分析' };
+  const catalog = [subject, { key: 'xi-econ', name: '习近平经济思想概论' }];
+
+  function memStore(init) {
+    return { data: Object.assign({}, init), getItem(k) { return Object.prototype.hasOwnProperty.call(this.data, k) ? this.data[k] : null; }, setItem(k, v) { this.data[k] = String(v); }, removeItem(k) { delete this.data[k]; } };
+  }
+
+  it('只复制不删除旧键', () => {
+    const store = memStore({ 'xxtquiz::大数据分析 · 期末刷题': '{"idx":9}', 'xxtquiz::大数据分析 · 期末刷题::cloud': '{"v":1}' });
+    const moved = migrateLocalKeys(subject, store, catalog);
+    expect(store.getItem(lsKeyFor(subject))).toBe('{"idx":9}');
+    expect(store.getItem('xxtquiz::大数据分析 · 期末刷题')).toBe('{"idx":9}');
+    expect(moved).toContain('xxtquiz::大数据分析 · 期末刷题::cloud');
+    expect(store.getItem('xxtquiz::bigdata::cloud')).toBe('{"v":1}');
+  });
+
+  it('旧共享键只归 bigdata，其它科目不冒领', () => {
+    expect(legacyLocalKeys(subject, catalog)).toContain('xxtquiz::期末考试 · 期末刷题');
+    const other = legacyLocalKeys({ key: 'english', name: '英语' }, catalog);
+    expect(other).toEqual(['xxtquiz::英语 · 期末刷题']);
+  });
+
+  it('已有新键时不覆盖', () => {
+    const store = memStore({ 'xxtquiz::bigdata': '{"idx":1}', 'xxtquiz::大数据分析 · 期末刷题': '{"idx":9}' });
+    migrateLocalKeys(subject, store, catalog);
+    expect(store.getItem('xxtquiz::bigdata')).toBe('{"idx":1}');
+  });
+});
+
+describe('本地滚动快照', () => {
+  function memStore() {
+    return { data: {}, getItem(k) { return Object.prototype.hasOwnProperty.call(this.data, k) ? this.data[k] : null; }, setItem(k, v) { this.data[k] = String(v); }, removeItem(k) { delete this.data[k]; }, key(i) { return Object.keys(this.data)[i]; }, get length() { return Object.keys(this.data).length; } };
+  }
+
+  it('环形保留、内容相同去重', () => {
+    const store = memStore();
+    const snaps = QuizCore.createSnapshotStore(store, 'xxtquiz::t');
+    for (let i = 0; i < 12; i++) snaps.write({ idx: i });
+    const list = snaps.list();
+    expect(list.length).toBeLessThanOrEqual(10);
+    const before = list.length;
+    snaps.write({ idx: 11 });
+    snaps.write({ idx: 11 });
+    expect(snaps.list().length).toBeLessThanOrEqual(before + 1);
+    expect(list[0].slot).toBeGreaterThan(-1);
+  });
+
+  it('readText 能取回快照正文', () => {
+    const store = memStore();
+    const snaps = QuizCore.createSnapshotStore(store, 'xxtquiz::t');
+    const res = snaps.write({ idx: 4, notes: { 1: 'x' } });
+    expect(res.added).toBe(true);
+    const text = snaps.readText(res.slot);
+    expect(JSON.parse(text).idx).toBe(4);
+  });
+});
