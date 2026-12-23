@@ -273,7 +273,7 @@ cd ..\云端存储; node scripts\import_questions.mjs  # 真实 MySQL 导入各�
 - [ ] 其余 6 门课：等《期末考试要求.docx》放进各自目录，照 README 三步走（`build_quiz.py --dir ..\<科目>` 直接可用）。
 - [x] **英语线上发布已完成**（2026-12-23）：`english` 的 39 题已 `import_questions.mjs` 导入 MySQL、`quiz-cloud` 已重启、`发布.ps1` 已推送（部署仓库 `461593b`）。
 - [x] **统一 `/quiz/` 已重构为 Vue 工程**（2026-12-23，见 `_工具\前端\README.md`）：本地 `npm test`、`_local_preview_test.js`、`_spa_test.js`（旧路径）、`api_test.js` 全绿；重构前的单文件版本备份在 `_备份\vue重构前_2026-12-23\`。
-- [ ] **Vue 版 `/quiz/` 尚未推送线上**：本轮只在本地构建与验证，`_部署\quiz\` 的新产物没同步进 `_部署仓库\`；需要用户确认后再跑 `_工具\发布.ps1`（脚本已支持镜像 `assets\` 与 `config.js`，并继续排除 `node_modules\` 与 `_备份\`）。
+- [x] **Vue 版 `/quiz/` 已推送线上**（2026-12-23）：部署仓库 `f886a7a` 已通过 `_工具\发布.ps1` 推送到 GitHub；阿里云 ESA Pages 读取部署仓库根目录 `esa.jsonc`，自动执行 `npm ci --prefix _工具/前端` 与 `npm run build`，并托管部署仓库根目录静态文件。
 - [ ] **Vue 版仍需真机人工确认**：手机端 `.q-dock` 吸底与安全区、题头一行、交卷二次确认（iOS Safari / 微信内置浏览器）、填空题自动聚焦不弹软键盘——假 DOM 只断言了结构、类名与调用链。
 - [x] 题库解析已覆盖 `刷题.html`（显示答案 / 错题集 / 导出 txt）、`数据\questions.json` 与 4 个题库 md；原第 195 题解析泄漏已由结构化 HTML 解析消除。
 - [ ] 111 道 `我的答案`（78 道客观题、6 道填空、27 道简答）来自作业作答记录而非教师标准答案；刷题页已单独提示，若要更高把握可再抓「试卷/复习」页核对。
