@@ -3,19 +3,17 @@ import { nextTick } from 'vue';
 import { defineStore } from 'pinia';
 import { getApiAdapter, getQuestionIndexPage } from '../apis/index.js';
 import {
-  ANCHOR_LEAD, COLL_NAME, DEFAULT_EXAM_RATIO, INDEX_LIMIT, JUMP_PAGE_SIZE, MAX_FILTER_IDS,
-  MODE_NAME, PAGE_SIZE, SORT_NAME, TYPE_DEFS, TYPE_SCORE,
+  ANCHOR_LEAD, COLL_NAME, DEFAULT_EXAM_RATIO, INDEX_LIMIT, MAX_FILTER_IDS,
+  MODE_NAME, PAGE_SIZE, SORT_NAME, TYPE_DEFS,
 } from '../utils/constants.js';
 import {
   anchorOffsetFor, answerMatches, answerModeName, answerNoteText, canonicalToDisplay, currentTypeCountsOf,
-  displayOptions, displayToCanonical, effectiveTagCatalog, examRatioOf, friendlyBankError, groupTagPoints, inAns,
+  displayOptions, displayToCanonical, effectiveTagCatalog, friendlyBankError, groupTagPoints, inAns,
   isShort, normalizeIndexItem, normalizeQuestion, normalizeTagCatalog, questionBadgeText, questionTypeLabel,
   rateLabel, rateText, sanitizeTagState, typeGroup, wrongSortList, wrongStat,
 } from '../utils/quiz.js';
 import { renderRichText, renderInlineText } from '../utils/rich.js';
-import {
-  buildRecordText, parseRecordText, formatWrongBookText, downloadRecordText, downloadWrongBook, copyText,
-} from '../utils/backup.js';
+import { formatWrongBookText, downloadRecordText, downloadWrongBook } from '../utils/backup.js';
 import {
   isNarrowViewport, readSubjectFromUrl, writeSubjectUrl, globalConfirm, hasPhysicalKeyboard,
 } from '../utils/runtime.js';
@@ -23,16 +21,19 @@ import { effectiveUiOf } from '../utils/uiConfig.js';
 import { QuizCore } from '../utils/storage/core.js';
 import {
   bankErrorCardHtml, cardHtml, contextHtml, doneCardHtml, doneCardWithNote, emptyCardHtml,
-  emptyPoolMessageHtml, examCardHtml, examFooterHtml, examResultHtml, examRowView, examStatusHtml,
-  jumpHtml, moreErrorCardHtml, questionTagHtml, statsBodyHtml, statusCardHtml,
+  emptyPoolMessageHtml, examCardHtml, examFooterHtml, examResultHtml, examStatusHtml,
+  moreErrorCardHtml, questionTagHtml, statsBodyHtml, statusCardHtml,
 } from '../utils/render.js';
 import { useCatalogStore } from './catalog.js';
 import { useProgressStore, setAfterSaveHook } from './progress.js';
 import { useFiltersStore } from './filters.js';
 import { useUiStore } from './ui.js';
-import { useCloudStore, setCloudHooks } from './cloud.js';
+import { useCloudStore, setCloudHooks, stopAutoSyncTimerForTest } from './cloud.js';
+import { setQuizHost, getQuizHost, resetQuizHost } from './quizHost.js';
+import { useBackupStore } from './backup.js';
+import { useExamStore, resetExamForTest } from './exam.js';
+import { useJumpStore, resetJumpForTest } from './jump.js';
 
-const RECORD_APP = 'xxtquiz-record';
 let sessionSalt = Date.now().toString(36) + Math.random().toString(36).slice(2);
 
 function freshBank() {
@@ -48,21 +49,10 @@ let bankController = null;
 let bankFirstPromise = null;
 let bankMorePromise = null;
 let bankWindowPromise = null;
-let examController = null;
-let examPromise = null;
-let examMap = new Map();
-let examRestoring = false;
 let tagReqSeq = 0;
 const tagAborts = new Map();
 const tagPending = new Map();
-let jumpReqId = 0;
-let jumpPromise = null;
-let jumpRequestedKey = '';
-let orderKeyCache = { key: '', list: [] };
-let autoTimer = null;
-let autoSyncOwner = '';
 let endHint = { sig: '', at: 0 };
-const autoSyncState = { on: false, owner: '' };
 // 当前已经“进入”过的题（科目 + 题号）。用来区分“同一题重绘”和“翻走再回来/刷新重进”。
 let preparedQuestionKey = '';
 // 模式切换确认弹窗里待执行的闭包（与旧模板 pendingModeRun 同语义，不进响应式状态）。
@@ -82,26 +72,16 @@ export const useQuizStore = defineStore('quiz', {
   state: () => ({
     bank: freshBank(),
     tagCatalogs: {},
-    examQuestions: {},
-    examMeta: { loading: false, error: null, empty: false, reqId: 0, round: 0, restoring: false },
     judgedLock: { sig: '', id: 0 },
-    jump: {
-      key: '', items: [], total: 0, error: '', loading: false,
-      types: [], page: 0,
-    },
-    recordSnaps: [],
-    recordText: '',
-    recordMsg: '',
-    recordMsgCls: '',
     resetHard: false,
     resetBackup: true,
     pendingMode: '',
     modeTipNo: false,
-    autoSync: { on: false, owner: '' },
     focusTick: 0,
     focusId: 0,
     initialized: false,
-    lastEndHintAt: 0,
+    // 标签请求在途计数：tagPending/tagAborts 是模块级非响应式资源，用它顶住 getter 失效（见 AGENTS 约定 5）。
+    tagBusy: 0,
     // 视图渲染产物（与旧模板 render() 写的四处 DOM 一一对应）：草稿输入只在 input 事件里落盘，
     // 不触发这里的字符串重算，避免打字时光标被 v-html 重建打断。
     boxHtml: '',
@@ -189,15 +169,12 @@ export const useQuizStore = defineStore('quiz', {
       if (!a.length || this.st.idx !== a.length - 1) return false;
       return this.currentJudgedLocked;
     },
-    examList() {
-      const ex = this.st.exam;
-      if (!ex || !Array.isArray(ex.ids)) return [];
-      return ex.ids.map(id => this.examQuestions[Number(id)]).filter(Boolean);
-    },
-    currentExamQuestion() {
-      if (!this.st.exam) return null;
-      return this.examList[this.st.exam.no] || null;
-    },
+    // 模考数据（examQuestions/examMeta/examList/…）已下沉到 exam store，这里全部只读转发，
+    // 让 renderExamView / judgeSig / totalCount / jumpView 及组件、测试对 quiz.xxx 的读取契约保持不变。
+    examList() { return useExamStore().examList; },
+    currentExamQuestion() { return useExamStore().currentExamQuestion; },
+    examQuestions() { return useExamStore().examQuestions; },
+    examMeta() { return useExamStore().examMeta; },
     currentTypeCounts(s) { return currentTypeCountsOf(s.bank, s.subject); },
     filterSummaryText(s) {
       if (!s.subject) return '';
@@ -299,27 +276,16 @@ export const useQuizStore = defineStore('quiz', {
       const selectedGroups = groups.filter(g => g.on).length;
       return { groups, allGroups, candidates, merged, totalSelected, selectedGroups, chByKey, needle };
     },
-    jumpEntries(s) {
-      if (s.jump.key && s.jump.items.length) return s.jump.items.map((it, i) => ({ pos: i, id: it.id, type: it.type || 'short' }));
-      return s.poolList.map((q, i) => ({ pos: s.bank.baseOffset + i, id: q.id, type: typeGroup(q) }));
-    },
-    jumpFiltered(s) {
-      const all = this.jumpEntries;
-      return s.jump.types.length ? all.filter(e => s.jump.types.includes(e.type)) : all;
-    },
-    jumpTypeCounts(s) {
-      if (!s.jump.items.length) return [];
-      const counts = new Map();
-      s.jump.items.forEach(it => { const g = it.type || 'short'; counts.set(g, (counts.get(g) || 0) + 1); });
-      const known = TYPE_DEFS.map(([v]) => v).filter(v => counts.has(v));
-      const extra = Array.from(counts.keys()).filter(k => !TYPE_DEFS.some(x => x[0] === k));
-      return known.concat(extra).map(v => [v, counts.get(v)]);
-    },
-    modeIsExam() { return this.st.mode === 'exam'; },
+    // 题号跳转（jump 态与网格计算）已下沉到 jump store，这里只读转发；需 poolList/bank 的计算在 jump 内经 quizHost 取。
+    jump() { this.ensureQuizHost(); return useJumpStore().jump; },
+    jumpEntries() { this.ensureQuizHost(); return useJumpStore().jumpEntries; },
+    jumpFiltered() { this.ensureQuizHost(); return useJumpStore().jumpFiltered; },
+    jumpTypeCounts() { this.ensureQuizHost(); return useJumpStore().jumpTypeCounts; },
+    modeIsExam() { return useExamStore().modeIsExam; },
     kwTrimmed(s) { return (s.filters.kw || '').trim(); },
     isWrongCollection() { return ['wrong', 'wrongRemain'].includes(this.st.collection); },
     // 顶栏交卷入口：只在「模考进行中（已组卷、未交卷）」时出现。
-    examTopVisible(s) { return s.st.mode === 'exam' && !!s.st.exam && !s.st.exam.submit; },
+    examTopVisible() { return useExamStore().examTopVisible; },
     sortWrapVisible() { return this.isWrongCollection; },
     wrongToolsVisible() { return this.isWrongCollection; },
     modeSwitchText(s) {
@@ -327,35 +293,10 @@ export const useQuizStore = defineStore('quiz', {
       const to = MODE_NAME[s.pendingMode] || s.pendingMode;
       return `从「${from}」切到「${to}」会清空当前题号、进度条、当前选择和已显示答案；错题记录和历史答题统计会保留。`;
     },
-    examRows(s) {
-      const ex = s.st.exam;
-      if (!ex) return [];
-      return s.examList.map((q, i) => Object.assign(examRowView(q, (ex.picks || {})[q.id], s.activeKey), { no: i + 1 }));
-    },
-    examJumpEntries(s) { return s.examList.map((q, i) => ({ pos: i, id: q.id, type: q.type })); },
-    // 题号跳转弹窗的整块 HTML（网格 / 胶囊 / 图例 / 分页 / 说明行）。
-    jumpView(s) {
-      const current = s.modeIsExam
-        ? (s.st.exam ? s.st.exam.no : -1)
-        : ((s.poolList[s.st.idx] || {}).id || 0);
-      return jumpHtml({
-        modeIsExam: s.modeIsExam,
-        entries: s.modeIsExam ? s.examJumpEntries : s.jumpEntries,
-        filtered: s.jumpFiltered,
-        types: s.jump.types,
-        page: s.jump.page,
-        loading: s.jump.loading,
-        error: s.jump.error,
-        hasIndex: !!(s.jump.key && s.jump.items.length),
-        total: s.jump.total,
-        typeCounts: s.jumpTypeCounts,
-        statusOf: id => s.jumpStatusOf(id).state,
-        currentIdx: current,
-        currentId: current,
-        kw: s.kwTrimmed,
-        chapter: s.st.chapter,
-      });
-    },
+    examRows() { return useExamStore().examRows; },
+    examJumpEntries() { return useExamStore().examJumpEntries; },
+    // 题号跳转弹窗的整块 HTML：计算已下沉到 jump store，这里转发并确保宿主已绑定。
+    jumpView() { this.ensureQuizHost(); return useJumpStore().jumpView; },
     statsHtml(s) { return statsBodyHtml(s.statsOverview, s.chapterStats, s.st.chapter); },
     // 云同步入口：桌面设置菜单里的「云同步（可选）」是否可用。
     pcCloudEntryVisible(s) {
@@ -375,10 +316,46 @@ export const useQuizStore = defineStore('quiz', {
       const eff = s.effectiveTags;
       return eff ? eff.chapters.map(c => ({ key: c.key, name: c.name || c.key })) : [];
     },
+    // 自动同步运行态已下沉到 cloud，这里转发保持 `quiz.autoSync.on/.owner` 的读取契约不变。
+    autoSync() { return useCloudStore().autoSync; },
+    // 备份/快照展示态已下沉到 backup，这里只读转发；写入走 setRecordText/recordAction 等 action（见下）。
+    recordText() { return useBackupStore().recordText; },
+    recordMsg() { return useBackupStore().recordMsg; },
+    recordMsgCls() { return useBackupStore().recordMsgCls; },
+    recordSnaps() { return useBackupStore().recordSnaps; },
   },
   actions: {
+    // ---------- 宿主桥绑定 ----------
+    // 幂等绑定宿主桥：把核心能力（保存/重绘/分页窗口/模考与跳转缓存重置）注入 quizHost，
+    // 供后续拆出的子 store 回调，避免「核心 ↔ 子 store」静态循环依赖。
+    // 不只在 bootstrap 调用——switchSubject 也调用，确保单测跳过 bootstrap 或 reset 后直接切科时同样已绑定。
+    ensureQuizHost() {
+      const cur = getQuizHost();
+      if (cur && cur.store === this) return;
+      setQuizHost({
+        store: this,
+        save: () => this.save(),
+        saveLocalOnly: () => this.saveLocalOnly(),
+        syncView: () => this.syncView(),
+        resetView: (clearPicks) => this.resetView(clearPicks),
+        cancelExamLoad: () => this.cancelExamLoad(),
+        resetExamState: () => this.resetExamState(),
+        invalidateJumpIndex: () => this.invalidateJumpIndex(),
+        // 备份/快照导入回灌核心：backup store 拿到解析后的 state，经此调 quiz 的状态重放逻辑。
+        applyImportedState: (nextState) => this.applyImportedState(nextState),
+        buildBankQuery: () => this.buildBankQuery(),
+        ensureWindowAt: (globalIdx, totalHint) => this.ensureWindowAt(globalIdx, totalHint),
+        remainExcludeForQuery: () => this.remainExcludeForQuery(),
+        wrongIdsFor: (collection) => this.wrongIdsFor(collection),
+        // 题号跳转（jump.js）需要读当前题库窗口 / poolList，并在定位后落盘重绘、复用弹窗焦点辅助。
+        getPoolList: () => this.poolList,
+        getBank: () => this.bank,
+        focusEl: (id) => this.focusEl(id),
+      });
+    },
     // ---------- 初始化与科目 ----------
     async bootstrap() {
+      this.ensureQuizHost();
       const catalog = useCatalogStore();
       const progress = useProgressStore();
       const filters = useFiltersStore();
@@ -423,6 +400,7 @@ export const useQuizStore = defineStore('quiz', {
     findSubject(key) { return this.catalog.findSubject(key); },
     switchSubject(key, opts) {
       opts = opts || {};
+      this.ensureQuizHost();
       const catalog = useCatalogStore();
       const progress = useProgressStore();
       const filters = useFiltersStore();
@@ -450,13 +428,12 @@ export const useQuizStore = defineStore('quiz', {
       filters.restoreLastIdPending = true;
       filters.anchorRestore = 0;
       filters.setFilterOpen(filters.loadFilterOpen(key), { key, persist: false });
-      orderKeyCache = { key: '', list: [] };
       this.bank = freshBank();
-      this.examQuestions = {};
-      examMap = new Map();
-      this.examMeta = { loading: false, error: null, empty: false, reqId: 0, round: 0, restoring: false };
+      // 换科目：模考数据与元状态整体归零（round 重新计数），走 exam store。
+      useExamStore().resetExamForSwitch();
+      // 换科目复位题号跳转缓存（jump state + 在途索引请求），走 jump store。
+      useJumpStore().invalidateJumpIndex();
       this.judgeReset();
-      this.jump = { key: '', items: [], total: 0, error: '', loading: false, types: [], page: 0 };
       this.stopAutoSyncTimer();
       writeSubjectUrl(key, !!opts.history);
       this.applyUiDom();
@@ -700,10 +677,6 @@ export const useQuizStore = defineStore('quiz', {
       }
       desc.sig = JSON.stringify([key, coll, desc.types, desc.kw, desc.chapter, desc.points, desc.order, desc.seed, desc.ids, desc.exclude, desc.hot, PAGE_SIZE]);
       return { params, desc };
-    },
-    queryOrderKey() {
-      const st = this.st;
-      return JSON.stringify([(st.types || []).slice().sort(), st.collection, st.wrongSort, this.filters.kw, st.chapter || '', (st.points || []).slice().sort(), st.order, st.shuffleNonce]);
     },
     cancelBankLoad() {
       this.bank.reqId += 1;
@@ -1163,12 +1136,8 @@ export const useQuizStore = defineStore('quiz', {
       this.st.idx = 0;
       this.st.exam = null;
       if (clearPicks) this.st.picks = {};
-      orderKeyCache = { key: '', list: [] };
-      this.cancelExamLoad();
-      examMap = new Map();
-      this.examQuestions = {};
-      this.examMeta.error = null;
-      this.examMeta.empty = false;
+      // 清当前试卷：cancelExamLoad + 题号缓存 + 错误/空态（保留 reqId/round 递增），走 exam store。
+      useExamStore().resetExamState();
       this.bank.needReload = true;
     },
     judgeReset() { this.judgedLock = { sig: '', id: 0 }; },
@@ -1523,12 +1492,7 @@ export const useQuizStore = defineStore('quiz', {
       this.st.exam = null;
       filters.restoreLastIdPending = false;
       preparedQuestionKey = '';
-      orderKeyCache = { key: '', list: [] };
-      this.cancelExamLoad();
-      examMap = new Map();
-      this.examQuestions = {};
-      this.examMeta.error = null;
-      this.examMeta.empty = false;
+      useExamStore().resetExamState();
       this.st.mode = nextMode;
       this.save();
       this.syncView();
@@ -1569,204 +1533,22 @@ export const useQuizStore = defineStore('quiz', {
     },
     restartRound() { return this.resetProgress(false); },
 
-    // ---------- 模考 ----------
-    cancelExamLoad() {
-      this.examMeta.reqId += 1;
-      if (examController) { try { examController.abort(); } catch (e) {} examController = null; }
-      examPromise = null;
-      examRestoring = false;
-      this.examMeta.loading = false;
-      this.examMeta.restoring = false;
-    },
-    resetExamState() {
-      this.cancelExamLoad();
-      examMap = new Map();
-      this.examQuestions = {};
-      this.examMeta.error = null;
-      this.examMeta.empty = false;
-    },
-    buildExamPayload(seed) {
-      const st = this.st;
-      const coll = st.collection;
-      const payload = { seed, ratio: examRatioOf(this.subject) };
-      const desc = { collection: coll, empty: false };
-      if (st.types.length) payload.types = st.types.slice().sort();
-      if (this.filters.kw) payload.kw = this.filters.kw;
-      if (st.chapter) payload.chapter = st.chapter;
-      if (st.points && st.points.length) payload.points = st.points.slice().sort();
-      if (coll === 'wrong' || coll === 'wrongRemain') {
-        const ids = this.wrongIdsFor(coll);
-        if (!ids.length) { desc.empty = true; return { payload: null, desc }; }
-        payload.ids = ids.map(id => `${this.activeKey}:${id}`);
-      } else if (coll === 'remain') {
-        const excl = this.remainExcludeForQuery();
-        if (excl.length) payload.exclude = excl.map(id => `${this.activeKey}:${id}`);
-      } else if (coll === 'hot') payload.hot = true;
-      return { payload, desc };
-    },
-    startExam() {
-      if (this.st.exam || this.examMeta.loading) return examPromise || Promise.resolve();
-      const rt = this.active;
-      if (!rt) return Promise.resolve();
-      const seed = `${rt.key}:exam:${sessionSalt}:${this.examMeta.round++}`;
-      const built = this.buildExamPayload(seed);
-      this.examMeta.error = null;
-      this.examMeta.empty = false;
-      if (built.desc.empty || !built.payload) { this.examMeta.empty = true; this.syncView(); return Promise.resolve(); }
-      const api = getApiAdapter();
-      if (!api || typeof fetch !== 'function') { this.examMeta.error = '当前环境无法访问模考接口'; this.syncView(); return Promise.resolve(); }
-      const reqId = ++this.examMeta.reqId;
-      if (examController) { try { examController.abort(); } catch (e) {} }
-      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      examController = ctrl;
-      this.examMeta.loading = true;
-      const p = api.createExam(rt.key, built.payload, ctrl ? { signal: ctrl.signal } : undefined).then(data => {
-        if (reqId !== this.examMeta.reqId || rt !== this.active) return;
-        this.examMeta.loading = false;
-        const items = (data && Array.isArray(data.items) ? data.items : [])
-          .map(q => normalizeQuestion(q, rt.key)).filter(q => Number.isInteger(q.id));
-        if (!items.length) { this.examMeta.empty = true; this.syncView(); return; }
-        examMap = new Map(items.map(q => [q.id, q]));
-        this.examQuestions = Object.fromEntries(examMap);
-        this.st.exam = { ids: items.map(q => q.id), picks: {}, no: 0, start: Date.now(), submit: false, counted: false, seed };
-        this.save();
-        this.syncView();
-      }, err => {
-        if (reqId !== this.examMeta.reqId || rt !== this.active) return;
-        if (err && err.name === 'AbortError') return;
-        this.examMeta.loading = false;
-        this.examMeta.error = friendlyBankError(err);
-        this.syncView();
-      });
-      examPromise = p;
-      return p;
-    },
-    restoreExamQuestions(ids) {
-      if (this.examMeta.loading) return examPromise || Promise.resolve();
-      const rt = this.active;
-      const api = getApiAdapter();
-      if (!rt || !api || typeof fetch !== 'function') { this.examMeta.error = '当前环境无法访问题库接口'; return Promise.resolve(); }
-      const reqId = ++this.examMeta.reqId;
-      if (examController) { try { examController.abort(); } catch (e) {} }
-      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      examController = ctrl;
-      this.examMeta.loading = true;
-      this.examMeta.restoring = true;
-      this.examMeta.error = null;
-      const limit = Math.min(200, Math.max(1, ids.length));
-      const query = { ids: ids.map(id => `${rt.key}:${id}`).join(','), order: 'ids', limit, offset: 0 };
-      const p = api.getQuestions(rt.key, query, ctrl ? { signal: ctrl.signal } : undefined).then(data => {
-        if (reqId !== this.examMeta.reqId || rt !== this.active) return;
-        this.examMeta.loading = false;
-        this.examMeta.restoring = false;
-        const items = (data && Array.isArray(data.items) ? data.items : [])
-          .map(q => normalizeQuestion(q, rt.key)).filter(q => Number.isInteger(q.id));
-        items.forEach(q => { examMap.set(q.id, q); this.examQuestions[q.id] = q; });
-        // 补拉后仍有题号取不到：给一次明确错误，避免每次重绘都重新发同一个请求。
-        const still = ids.filter(id => !examMap.has(Number(id)));
-        if (!items.length) this.examMeta.error = '模考题目已不存在或已下线，请重新开始模考';
-        else if (still.length) this.examMeta.error = '本场模考有题目已下线，请重新开始模考';
-        this.syncView();
-      }, err => {
-        if (reqId !== this.examMeta.reqId || rt !== this.active) return;
-        if (err && err.name === 'AbortError') return;
-        this.examMeta.loading = false;
-        this.examMeta.restoring = false;
-        this.examMeta.error = friendlyBankError(err);
-        this.syncView();
-      });
-      examPromise = p;
-      return p;
-    },
-    examPick(q, displayKey) {
-      if (!q || !this.st.exam) return;
-      if (!this.isExamCurrent(q)) return;
-      const k = displayToCanonical(q, displayKey, this.activeKey);
-      if (!k) return;
-      let p = this.st.exam.picks[q.id] || [];
-      if (q.type === 'multi') p = p.includes(k) ? p.filter(x => x !== k) : [...p, k].sort();
-      else p = [k];
-      this.st.exam.picks[q.id] = p;
-      const list = this.examList;
-      if (q.type !== 'multi' && this.st.exam.no < list.length - 1) this.st.exam.no += 1;
-      this.save();
-      this.syncView();
-    },
-    isExamCurrent(q) { return this.st.mode === 'exam' && this.currentExamQuestion && this.currentExamQuestion.id === q.id; },
-    examMove(delta) {
-      if (!this.st.exam) return;
-      const list = this.examList.length ? this.examList.length : (this.st.exam.ids || []).length;
-      this.st.exam.no = Math.max(0, Math.min(list - 1, (this.st.exam.no || 0) + delta));
-      this.save();
-      this.syncView();
-    },
-    examUnansweredCount() {
-      if (!this.st.exam) return 0;
-      let n = 0;
-      this.examList.forEach(q => { if (!(this.st.exam.picks[q.id] || []).length) n += 1; });
-      return n;
-    },
-    requestExamSubmit() {
-      if (!this.st.exam || this.st.exam.submit) return false;
-      const n = this.examUnansweredCount();
-      const msg = n > 0 ? `还有 ${n} 题未做，确认交卷？` : '全部题目已作答，确认交卷？';
-      if (!globalConfirm(msg)) return false;
-      this.st.exam.submit = true;
-      this.save();
-      this.scoreExamIfNeeded();
-      this.syncView();
-      return true;
-    },
-    scoreExamIfNeeded() {
-      const st = this.st;
-      if (!st.exam || !st.exam.submit || st.exam.counted) return;
-      const list = this.examList;
-      st.exam.counted = true;
-      list.forEach(q => {
-        const p = (st.exam.picks[q.id] || []).join('');
-        const ok = p === (q.answerLetters || '').split('').sort().join('');
-        this.recordAttempt(q, ok, p);
-      });
-      this.save();
-    },
-    examResult(s) {
-      const st = s.st;
-      const ex = st.exam;
-      if (!ex || !ex.submit) return { score: 0, full: 0, rows: [] };
-      let score = 0, full = 0;
-      const rows = this.examList.map((q, i) => {
-        const p = (ex.picks[q.id] || []).join('');
-        const ok = p === (q.answerLetters || '').split('').sort().join('');
-        const sc = TYPE_SCORE[q.type] || 1;
-        full += sc; if (ok) score += sc;
-        return {
-          id: q.id, no: i + 1, type: q.type, typeLabel: questionTypeLabel(q), ok,
-          stemHtml: renderRichText(q.stem),
-          pDisp: q.type === 'judge' ? p : canonicalToDisplay(q, p, s.activeKey),
-          ansDisp: q.type === 'judge' ? (q.answerLetters || '-') : (canonicalToDisplay(q, q.answerLetters, s.activeKey) || q.answerLetters || '-'),
-          optsHtml: renderRichText(displayOptions(q, s.activeKey).map(o => o.key + '. ' + o.text).join('\n')),
-        };
-      });
-      return { score, full, rows, minutes: Math.round((Date.now() - (ex.start || Date.now())) / 60000) };
-    },
-    retryExam() {
-      this.examMeta.error = null;
-      this.examMeta.empty = false;
-      this.cancelExamLoad();
-      this.syncView();
-    },
-    retryExamRestore() {
-      this.examMeta.error = null;
-      this.cancelExamLoad();
-      this.syncView();
-    },
-    restartExam() {
-      this.st.exam = null; this.st.picks = {};
-      examMap = new Map(); this.examQuestions = {};
-      this.examMeta.error = null; this.examMeta.empty = false;
-      this.cancelExamLoad(); this.save();
-      this.syncView();
-    },
+    // ---------- 模考（实现已下沉到 exam.js，这里保留同名门面） ----------
+    // 转发前确保宿主已绑定：exam store 的异步回调要靠 quizHost 回核心取 save/syncView 与集合口径。
+    cancelExamLoad() { this.ensureQuizHost(); return useExamStore().cancelExamLoad(); },
+    resetExamState() { this.ensureQuizHost(); return useExamStore().resetExamState(); },
+    buildExamPayload(seed) { this.ensureQuizHost(); return useExamStore().buildExamPayload(seed); },
+    startExam() { this.ensureQuizHost(); return useExamStore().startExam(); },
+    restoreExamQuestions(ids) { this.ensureQuizHost(); return useExamStore().restoreExamQuestions(ids); },
+    examPick(q, displayKey) { this.ensureQuizHost(); return useExamStore().examPick(q, displayKey); },
+    isExamCurrent(q) { return useExamStore().isExamCurrent(q); },
+    examMove(delta) { this.ensureQuizHost(); return useExamStore().examMove(delta); },
+    examUnansweredCount() { return useExamStore().examUnansweredCount(); },
+    requestExamSubmit() { this.ensureQuizHost(); return useExamStore().requestExamSubmit(); },
+    scoreExamIfNeeded() { this.ensureQuizHost(); return useExamStore().scoreExamIfNeeded(); },
+    retryExam() { this.ensureQuizHost(); return useExamStore().retryExam(); },
+    retryExamRestore() { this.ensureQuizHost(); return useExamStore().retryExamRestore(); },
+    restartExam() { this.ensureQuizHost(); return useExamStore().restartExam(); },
     // 交卷卡片的三个入口：再来一轮 / 背题看 / 去看错题集合（后两者走模式切换确认流程）。
     afterExamAgain() { this.restartExam(); },
     afterExamMem() { this.requestModeSwitch('mem'); },
@@ -1796,163 +1578,19 @@ export const useQuizStore = defineStore('quiz', {
       this.syncView();
     },
 
-    // ---------- 题号跳转 ----------
-    invalidateJumpIndex() {
-      jumpReqId += 1; jumpPromise = null; jumpRequestedKey = '';
-      this.jump = { key: '', items: [], total: 0, error: '', loading: false, types: [], page: 0 };
-    },
-    openJumpModal() {
-      if (!this.active) return false;
-      const cloud = useCloudStore();
-      if (cloud.pendingConflict) return false;
-      if (!this.ui.openModal('jump')) return false;
-      this.jump.page = 0;
-      if (this.st.mode === 'exam') {
-        // 模考网格固定用本地试卷，不拉索引：清掉上次留下的筛选/分页态。
-        this.jump.types = []; this.jump.error = '';
-        this.focusJumpCurrent();
-        return true;
-      }
-      this.loadJumpIndex();
-      this.focusJumpCurrent();
-      return true;
-    },
-    // 打开弹窗后把焦点落在当前题号上（取不到再退到关闭按钮），与旧模板一致。
-    focusJumpCurrent() {
-      nextTick(() => {
-        if (typeof document === 'undefined') return;
-        const modal = document.getElementById('jumpModal');
-        const cur = modal && modal.querySelector ? modal.querySelector('.jump-item.is-current') : null;
-        if (cur && typeof cur.focus === 'function') cur.focus();
-        else this.focusEl('jumpClose');
-      });
-    },
-    closeJumpModal() { this.ui.closeModal('jump'); },
-    loadJumpIndex() {
-      this.jump.error = '';
-      const api = getApiAdapter();
-      if (!this.active || !api || typeof fetch !== 'function') return Promise.resolve();
-      const built = this.buildBankQuery();
-      // 优先用当前窗口实际生效的查询，保证「索引下标 ↔ 窗口锚定请求」同一口径。
-      const desc = this.bank.queryDesc || built.desc;
-      const params = this.bank.queryParams || built.params;
-      if (desc.empty || !params) {
-        this.jump.key = ''; this.jump.items = []; this.jump.total = 0;
-        return Promise.resolve();
-      }
-      const key = [this.activeKey, this.bank.bankVersion, desc.sig || ''].join('|');
-      // 缓存命中 / 同键在途：都不重发（R4-1「同一筛选条件下重复打开不重拉」）。
-      if (this.jump.key === key) return Promise.resolve();
-      if (jumpPromise && jumpRequestedKey === key) return jumpPromise;
-      jumpRequestedKey = key;
-      this.jump.loading = true;
-      const myId = ++jumpReqId;
-      const out = [];
-      let total = 0;
-      const fetchAll = async (offset) => {
-        const data = await getQuestionIndexPage(this.activeKey, Object.assign({}, params, { offset, limit: INDEX_LIMIT }));
-        if (myId !== jumpReqId || !this.active) return null;
-        const items = (data && Array.isArray(data.items) ? data.items : [])
-          .map(normalizeIndexItem).filter(it => Number.isInteger(it.id) && it.id > 0);
-        const t = Number(data && data.total); if (Number.isFinite(t)) total = Math.max(total, t);
-        items.forEach(it => out.push(it));
-        const more = data && data.hasMore && items.length;
-        if (more && offset + items.length < 5000) return fetchAll(offset + items.length);
-        return { key, total: Math.max(total, out.length), items: out };
-      };
-      const p = fetchAll(0).then(idx => {
-        if (myId !== jumpReqId || !this.active) return;
-        jumpPromise = null;
-        if (!idx) return;
-        this.jump = {
-          key, items: idx.items, total: idx.total, error: '', loading: false,
-          // 新索引下不再存在的题型胶囊自动摘掉，避免筛选出空网格。
-          types: this.jump.types.filter(t => idx.items.some(e => e.type === t)), page: 0,
-        };
-      }, err => {
-        if (myId !== jumpReqId || !this.active) return;
-        jumpPromise = null;
-        this.jump.loading = false;
-        this.jump.key = ''; this.jump.items = []; this.jump.total = 0;
-        this.jump.error = friendlyBankError(err) || '题号索引加载失败';
-      });
-      jumpPromise = p;
-      return p;
-    },
-    jumpStatusOf(id) {
-      const st = this.st;
-      if (this.modeIsExam) {
-        const picked = !!(st.exam && st.exam.picks && (st.exam.picks[id] || []).length);
-        return { state: picked ? 'done' : 'todo' };
-      }
-      if (st.wrong && st.wrong[id]) return { state: 'wrong' };
-      const a = st.attempts && st.attempts[id];
-      const right = !!(st.right && st.right[id]) || !!(a && +a.total > 0 && +a.wrong === 0) || !!(st.done && st.done[id] === 1);
-      return { state: right ? 'right' : 'todo' };
-    },
-    jumpGridAction(action, gotoValue) {
-      const entries = this.jumpFiltered;
-      const pages = Math.max(1, Math.ceil(entries.length / JUMP_PAGE_SIZE));
-      if (action === 'prev') this.jump.page = Math.max(0, this.jump.page - 1);
-      else if (action === 'next') this.jump.page = Math.min(pages - 1, this.jump.page + 1);
-      else if (action === 'goto') return this.jumpGotoNumber(gotoValue);
-      else if (action && action.indexOf('type:') === 0) {
-        const t = action.slice(5);
-        this.jump.types = this.jump.types.includes(t) ? this.jump.types.filter(x => x !== t) : this.jump.types.concat([t]);
-        this.jump.page = 0;
-      }
-      return true;
-    },
-    jumpGotoNumber(raw) {
-      const n = Math.floor(Number(raw));
-      if (!Number.isInteger(n) || n < 1) return false;
-      const pos = n - 1;
-      const entries = this.jumpFiltered;
-      const at = entries.findIndex(e => e.pos === pos);
-      if (at >= 0) { this.jump.page = Math.floor(at / JUMP_PAGE_SIZE); return true; }
-      if (this.jump.types.length) { this.jump.types = []; return this.jumpGotoNumber(raw); }
-      if (this.jump.key && pos < this.jump.total) return this.jumpTo(pos);
-      this.ui.showToast('题号 ' + n + ' 超出当前列表', 'warn');
-      return false;
-    },
-    async jumpTo(idx) {
-      const n = Number(idx);
-      if (!Number.isInteger(n) || n < 0) return false;
-      if (this.modeIsExam) {
-        const list = this.examList;
-        if (!this.st.exam || n >= list.length) { this.ui.closeModal('jump'); return false; }
-        this.st.exam.no = n; this.save(); this.ui.closeModal('jump'); return true;
-      }
-      const target = this.jumpEntries.find(e => e.pos === n);
-      if (!target) { this.ui.closeModal('jump'); return false; }
-      const inWindow = target.pos >= this.bank.baseOffset && target.pos < this.bank.baseOffset + this.bank.items.length;
-      if (inWindow) return this.jumpToLocalId(target.id);
-      const rt = this.active;
-      const loaded = await this.ensureWindowAt(target.pos, this.jump.key ? this.jump.total : this.bank.total);
-      if (rt !== this.active) return false;
-      if (!loaded) { this.ui.showToast('题号定位失败：该页题目暂时拉不到，请稍后重试', 'warn'); return false; }
-      return this.jumpToLocalId(target.id);
-    },
-    jumpToLocalId(id) {
-      const pIdx = this.poolList.findIndex(q => q.id === id);
-      if (pIdx < 0) { this.ui.closeModal('jump'); return false; }
-      this.filters.verdict = null;
-      this.filters.heldId = 0;
-      this.filters.answerHiddenId = 0;
-      this.st.idx = pIdx;
-      this.save(); this.syncView();
-      this.ui.closeModal('jump');
-      return true;
-    },
-    // 题号弹窗内部的委托点击：网格题号 / 题型胶囊 / 分页与定位按钮。
-    jumpClick(target, gotoValue) {
-      if (!target) return;
-      const d = target.dataset || {};
-      if (d.jumpIdx != null && d.jumpIdx !== '') { this.jumpTo(Number(d.jumpIdx)); return; }
-      if (d.jt) { this.jumpGridAction('type:' + d.jt); return; }
-      if (d.jp === 'goto') { this.jumpGridAction('goto', gotoValue); return; }
-      if (d.jp) this.jumpGridAction(d.jp);
-    },
+    // ---------- 题号跳转（实现已下沉到 jump.js，这里保留同名薄门面） ----------
+    // 转发前确保宿主已绑定：jump store 的网格计算 / 定位要靠 quizHost 取 poolList/bank/ensureWindowAt/save/syncView。
+    invalidateJumpIndex() { this.ensureQuizHost(); return useJumpStore().invalidateJumpIndex(); },
+    openJumpModal() { this.ensureQuizHost(); return useJumpStore().openJumpModal(); },
+    focusJumpCurrent() { this.ensureQuizHost(); return useJumpStore().focusJumpCurrent(); },
+    closeJumpModal() { return useJumpStore().closeJumpModal(); },
+    loadJumpIndex() { this.ensureQuizHost(); return useJumpStore().loadJumpIndex(); },
+    jumpStatusOf(id) { this.ensureQuizHost(); return useJumpStore().jumpStatusOf(id); },
+    jumpGridAction(action, gotoValue) { this.ensureQuizHost(); return useJumpStore().jumpGridAction(action, gotoValue); },
+    jumpGotoNumber(raw) { this.ensureQuizHost(); return useJumpStore().jumpGotoNumber(raw); },
+    jumpTo(idx) { this.ensureQuizHost(); return useJumpStore().jumpTo(idx); },
+    jumpToLocalId(id) { this.ensureQuizHost(); return useJumpStore().jumpToLocalId(id); },
+    jumpClick(target, gotoValue) { this.ensureQuizHost(); return useJumpStore().jumpClick(target, gotoValue); },
 
     // ---------- 弹窗与面板开关（与旧模板同名函数的行为一致） ----------
     anyModalOpen() {
@@ -2183,12 +1821,18 @@ export const useQuizStore = defineStore('quiz', {
       return false;
     },
 
-    // ---------- 记录备份与本地快照 ----------
-    buildRecordText() {
-      const cloud = useCloudStore();
-      return buildRecordText({ active: this.active, state: this.st, account: cloud.accountInfo() });
-    },
-    parseRecordText(text) { return parseRecordText(text, { active: this.active }); },
+    // ---------- 记录备份与本地快照（实现已下沉到 backup.js，这里保留同名门面） ----------
+    buildRecordText() { return useBackupStore().buildRecordText(); },
+    parseRecordText(text) { return useBackupStore().parseRecordText(text); },
+    // RecordDialog 的双向绑定改走此 setter（不再允许对 quiz.recordText 直接赋值——它现在是只读 getter）。
+    setRecordText(v) { return useBackupStore().setRecordText(v); },
+    setRecordMsg(text, cls) { return useBackupStore().setRecordMsg(text, cls); },
+    refreshRecordSnaps() { return useBackupStore().refreshRecordSnaps(); },
+    // 下面三个动作可能经 quizHost 回灌核心（applyImportedState），转发前先确保宿主已绑定。
+    openRecordModal() { this.ensureQuizHost(); return useBackupStore().openRecordModal(); },
+    recordAction(action, text) { this.ensureQuizHost(); return useBackupStore().recordAction(action, text); },
+    restoreSnapshot(slot) { this.ensureQuizHost(); return useBackupStore().restoreSnapshot(slot); },
+    // applyImportedState 属核心状态重放（清 bank/exam/视图 + 落盘 + 重绘），保留在 quiz，供 backup 经宿主回调。
     applyImportedState(nextState) {
       const progress = useProgressStore();
       const filters = useFiltersStore();
@@ -2201,123 +1845,17 @@ export const useQuizStore = defineStore('quiz', {
       filters.summaryTotal = 0;
       filters.verdict = null;
       filters.restoreLastIdPending = true;
-      orderKeyCache = { key: '', list: [] };
       preparedQuestionKey = '';
-      this.cancelExamLoad();
-      examMap = new Map(); this.examQuestions = {};
-      this.examMeta.error = null; this.examMeta.empty = false;
+      useExamStore().resetExamState();
       this.bank.needReload = true;
       this.save();
       this.syncView();
     },
-    refreshRecordSnaps() {
-      const rt = this.active;
-      this.recordSnaps = rt && rt.snaps && typeof rt.snaps.list === 'function' ? rt.snaps.list() : [];
-    },
-    setRecordMsg(text, cls) { this.recordMsg = text || ''; this.recordMsgCls = cls || ''; },
-    openRecordModal() {
-      if (!this.ui.openModal('record')) return false;
-      this.recordText = this.buildRecordText();
-      this.setRecordMsg('已生成当前记录备份；换手机或清缓存前请先复制/下载保存。');
-      this.refreshRecordSnaps();
-      return true;
-    },
-    recordAction(action, text) {
-      if (action === 'close') { this.ui.closeModal('record'); return; }
-      if (action === 'export') {
-        this.recordText = this.buildRecordText();
-        this.setRecordMsg('已重新生成当前记录备份。', 'ok');
-        return this.recordText;
-      }
-      if (action === 'copy') {
-        const t = String(text || '').trim();
-        if (!t) { this.setRecordMsg('文本框是空的，请先点“生成备份”。', 'warn'); return; }
-        copyText(t).then(() => this.setRecordMsg('备份文本已复制。', 'ok'))
-          .catch(() => this.setRecordMsg('浏览器不允许自动复制，请长按文本框全选复制。', 'warn'));
-        return;
-      }
-      if (action === 'download') {
-        const t = String(text || '').trim();
-        if (!t) { this.setRecordMsg('文本框是空的，请先点“生成备份”。', 'warn'); return; }
-        downloadRecordText(t, this.subject ? this.subject.name : '');
-        this.setRecordMsg('已开始下载备份文件。', 'ok');
-        return;
-      }
-      if (action === 'import') {
-        const parsed = this.parseRecordText(text);
-        if (parsed.error) { this.setRecordMsg(parsed.error, 'warn'); return; }
-        if (!globalConfirm('确定用文本框里的备份覆盖当前学习记录吗？当前记录会被替换。')) return;
-        this.applyImportedState(parsed.state);
-        this.ui.closeModal('record');
-        this.ui.setSaveHint('已导入并保存到本机浏览器', 'ok');
-      }
-    },
-    restoreSnapshot(slot) {
-      const rt = this.active;
-      if (!rt || !rt.snaps) return false;
-      const text = rt.snaps.readText(slot);
-      if (!text) { this.setRecordMsg('这份快照已不存在或读取失败。', 'warn'); return false; }
-      let raw = null;
-      try { raw = JSON.parse(text); } catch (e) { raw = null; }
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { this.setRecordMsg('快照内容已损坏，无法恢复。', 'warn'); return false; }
-      const parsed = parseRecordText(JSON.stringify({ app: RECORD_APP, version: 1, subject: rt.subject.name, subjectKey: rt.key, state: raw }), { active: rt });
-      if (parsed.error) { this.setRecordMsg(parsed.error, 'warn'); return false; }
-      if (!globalConfirm('用这份本地快照覆盖当前学习记录吗？当前进度会被替换。')) return false;
-      this.applyImportedState(parsed.state);
-      this.setRecordMsg('已从本地快照恢复并保存到本机浏览器。', 'ok');
-      this.refreshRecordSnaps();
-      return true;
-    },
 
-    // ---------- 自动云同步 ----------
-    stopAutoSyncTimer() {
-      if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
-      autoTimer = null; autoSyncOwner = '';
-      this.autoSync = { on: false, owner: '' };
-    },
-    applyAutoSync() {
-      this.stopAutoSyncTimer();
-      const cloud = useCloudStore();
-      const rt = this.active;
-      if (!rt || !cloud.available || !cloud.me || !this.st.sync || !this.st.sync.auto) return;
-      const mgr = cloud.getManager();
-      if (!mgr || typeof mgr.scheduleAutoSync !== 'function') return;
-      const key = rt.key;
-      const ms = (Number(this.st.sync.everyMin) || 5) * 60000;
-      autoSyncOwner = key;
-      if (typeof mgr.scheduleAutoSync === 'function') {
-        try { mgr.scheduleAutoSync({ intervalMs: ms, onResult: (err, res) => this.handleAutoSyncDone(err, res, key) }); } catch (e) {}
-      }
-      // 用自有定时器触发 autoSyncTick，兼容管理器未返回 timer 的实现，也便于测试清理。
-      autoTimer = setInterval(() => { this.triggerAutoSyncNow(); }, Math.max(1000, ms));
-      this.autoSync = { on: true, owner: key };
-      autoSyncState.on = true; autoSyncState.owner = key;
-      cloud.refreshSyncInfo();
-    },
-    async handleAutoSyncDone(err, res, key) {
-      const cloud = useCloudStore();
-      if (err) {
-        const text = (err && err.status === 401) ? '自动备份失败：登录已过期，请重新登录' : ('自动备份失败：' + (err && err.message ? err.message : '网络不可用'));
-        if (this.activeKey === key) this.ui.showToast(text, 'warn');
-        cloud.refreshSyncInfo();
-        return;
-      }
-      if (!res) return;
-      const label = ({ uploaded: '已上传云端', downloaded: '已拉取云端更新', merged: '已按题合并并上传', latest: '已是最新', empty: '暂无记录' })[res.status] || '已同步';
-      if (this.activeKey === key) this.ui.showToast('自动备份：' + label, 'ok');
-      cloud.refreshSyncInfo();
-    },
-    async triggerAutoSyncNow() {
-      const cloud = useCloudStore();
-      if (!this.active || !this.st.sync || !this.st.sync.auto || !cloud.me) return;
-      const mgr = cloud.getManager();
-      if (!mgr || typeof mgr.autoSyncTick !== 'function') return;
-      const key = this.activeKey;
-      try {
-        const res = await mgr.autoSyncTick();
-        if (res) await this.handleAutoSyncDone(null, res, key);
-      } catch (err) { await this.handleAutoSyncDone(err, null, key); }
-    },
+    // ---------- 自动云同步（实现已下沉到 cloud.js，这里保留同名薄门面，调用方与测试零改动） ----------
+    stopAutoSyncTimer() { return useCloudStore().stopAutoSyncTimer(); },
+    applyAutoSync() { return useCloudStore().applyAutoSync(); },
+    async triggerAutoSyncNow() { return useCloudStore().triggerAutoSyncNow(); },
 
     // ---------- 渲染辅助（模板可直接调用的纯函数） ----------
     answerModeLabel(mode) { return answerModeName(mode); },
@@ -2342,11 +1880,8 @@ export const useQuizStore = defineStore('quiz', {
     judgeModeLocked(sig) { return this.judgedLock.sig === sig; },
 
     // ---------- 自动化测试辅助（对应旧模板 window.__api 的探针） ----------
-    autoSyncTick() {
-      const mgr = useCloudStore().getManager();
-      return mgr && typeof mgr.autoSyncTick === 'function' ? mgr.autoSyncTick() : Promise.resolve(null);
-    },
-    autoSyncStateInfo() { return { on: autoSyncState.on, owner: autoSyncState.owner }; },
+    autoSyncTick() { return useCloudStore().autoSyncTick(); },
+    autoSyncStateInfo() { return useCloudStore().autoSyncStateInfo(); },
     bankState() {
       const b = this.bank;
       return {
@@ -2362,8 +1897,10 @@ export const useQuizStore = defineStore('quiz', {
       if (bankFirstPromise) list.push(bankFirstPromise);
       if (bankMorePromise) list.push(bankMorePromise);
       if (bankWindowPromise) list.push(bankWindowPromise);
-      if (examPromise) list.push(examPromise);
-      if (jumpPromise) list.push(jumpPromise);
+      // 模考在途 Promise 已迁到 exam store，聚合其 pendingList（examPromise）。
+      useExamStore().pendingList().forEach(p => list.push(p));
+      // 题号索引在途 Promise 已迁到 jump store，聚合其 pendingList（jumpPromise）。
+      useJumpStore().pendingList().forEach(p => list.push(p));
       tagPending.forEach(p => list.push(p));
       return list;
     },
@@ -2372,9 +1909,9 @@ export const useQuizStore = defineStore('quiz', {
       for (let i = 0; i < 100; i++) {
         const pending = this.pendingPromises();
         if (pending.length) await Promise.all(pending.map(p => Promise.resolve(p).catch(() => {})));
-        if (!this.bank.loading && !this.bank.loadingMore && !this.examMeta.loading && !this.tagLoading) {
+        if (!this.bank.loading && !this.bank.loadingMore && !this.examMeta.loading && this.tagBusy === 0) {
           await new Promise(r => setTimeout(r, 0));
-          if (!this.bank.loading && !this.bank.loadingMore && !this.examMeta.loading && !this.tagLoading) break;
+          if (!this.bank.loading && !this.bank.loadingMore && !this.examMeta.loading && this.tagBusy === 0) break;
         } else {
           await new Promise(r => setTimeout(r, 0));
         }
@@ -2388,7 +1925,6 @@ export const useQuizStore = defineStore('quiz', {
       this.filters.clearTransient();
       this.filters.summaryTotal = 0;
       this.filters.restoreLastIdPending = true;
-      orderKeyCache = { key: '', list: [] };
       this.bank.needReload = true;
       this.cancelExamLoad();
       this.resetExamState();
@@ -2401,13 +1937,15 @@ export const useQuizStore = defineStore('quiz', {
 export function resetQuizModuleForTest() {
   sessionSalt = Math.random().toString(36).slice(2);
   bankController = null; bankFirstPromise = null; bankMorePromise = null; bankWindowPromise = null;
-  examController = null; examPromise = null; examMap = new Map(); examRestoring = false;
+  // 模考的 AbortController / 在途 Promise / 题号缓存 / 组卷盐已迁到 exam.js，统一由 resetExamForTest() 清理。
+  resetExamForTest();
   tagReqSeq = 0; tagAborts.clear(); tagPending.clear();
-  jumpReqId = 0; jumpPromise = null; jumpRequestedKey = '';
-  orderKeyCache = { key: '', list: [] };
+  // 题号跳转的在途请求 / 去重键已迁到 jump.js，统一由 resetJumpForTest() 清理。
+  resetJumpForTest();
   preparedQuestionKey = '';
-  if (autoTimer) clearInterval(autoTimer);
-  autoTimer = null; autoSyncOwner = '';
-  autoSyncState.on = false; autoSyncState.owner = '';
   endHint = { sig: '', at: 0 };
+  // 自动同步定时器已下沉到 cloud.js，但部分单测只调本函数、不调 resetCloudForTest()，这里兜底清一次。
+  stopAutoSyncTimerForTest();
+  // 复位宿主桥，避免跨用例拿到上一个 store 实例的能力闭包。
+  resetQuizHost();
 }

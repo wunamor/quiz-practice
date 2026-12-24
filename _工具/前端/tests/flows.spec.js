@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setupApp } from './helpers/harness.js';
 import { useQuizStore, resetQuizModuleForTest } from '../stores/quiz.js';
+import { useExamStore } from '../stores/exam.js';
 import { useProgressStore } from '../stores/progress.js';
 import { useUiStore } from '../stores/ui.js';
 import { ANCHOR_LEAD } from '../utils/constants.js';
@@ -169,7 +170,8 @@ describe('全真模考', () => {
     quiz.requestModeSwitch('exam');
     await quiz.whenIdle();
     const ids = quiz.st.exam.ids.slice();
-    quiz.examQuestions = {};
+    // examQuestions 已迁到 exam store：清空它模拟「存档题号需补拉」，再触发重绘。
+    useExamStore().examQuestions = {};
     quiz.syncView();
     await quiz.whenIdle();
     expect(env.api.calls.filter(c => c.path.endsWith('/questions')).slice(-1)[0].query.order).toBe('ids');

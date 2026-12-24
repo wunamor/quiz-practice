@@ -39,7 +39,7 @@
 │   ├── quiz_spa_template.html   ★旧版统一多科目单页模板（`--static-legacy` 应急回滚用，现行实现见 前端\）
 │   ├── local_preview_server.mjs  ★本地预发布预览服务（内存仓库 + 本地 questions.json，托管 _部署\quiz 构建产物并把 config.js 的 apiBase 改成同源）
 │   ├── quiz_server.py           旧单科离线页本地服务（兼容保留，不再作为启动入口）
-│   ├── 前端\                    ★统一 /quiz/ 的 Vue 3 + Vite 工程（layouts/views/components/stores/utils/apis/routers/styles/tests）；详见 前端\README.md
+│   ├── 前端\                    ★统一 /quiz/ 的 Vue 3 + Vite 工程（layouts/views/components/stores/utils/apis/routers/styles/tests）；`stores\` = catalog/progress/filters/ui/cloud/quiz + 2026-12-24 拆出的 backup/exam/jump + 宿主桥 quizHost（详见 前端\README.md）
 │   │   └── legacy\              旧单文件 SPA 的 6 个模块（bank / storage-core / storage-local / storage-cloud / storage-hybrid / cloud-ui），供 quiz_spa_template.html 内联
 │   ├── build_videos.py          JSON → 05-视频清单.md
 │   ├── 生成科目计划.py          批量生成各科目 00-复习计划.md
@@ -214,7 +214,8 @@ cd ..\云端存储; node scripts\import_questions.mjs  # 真实 MySQL 导入各�
 - **云同步**：本地存储始终写 `localStorage`（`<LS>::cloud` 单独存同步元数据）；页面会探测 `https://api.774822.xyz/api/cloud/health`，成功才显示「云同步（可选）」面板，未登录/探测失败静默保持纯本地。登录支持用户名密码 + 邀请码注册；同步用「同步」按钮，冲突三选一（云端覆盖本地 / 本地覆盖云端 / 按题合并）。后端在 `云端存储\`（VPS 上 systemd 运行单个 Node 进程，OpenResty 只反代 `/api/cloud/`，跨源 CORS 白名单放行 `https://quiz.774822.xyz`），数据库凭据与 `SETUP_TOKEN` 只放 VPS `/opt/quiz-cloud/.env`，不写进前端、不提交 `.env`。后端改了跑 `cd ..\云端存储; node 自测\api_test.js`。
 - **本地预发布预览（2026-12-22，2026-12-23 适配 Vue 产物）**：`启动刷题.cmd` 双击 → 无参数运行 `node _工具\local_preview_server.mjs --open`（有参数则原样透传，便于 `--port 0` 自测），控制台显示实际地址并自动开浏览器；找 Node 失败或服务退出非 0 时报错并 `pause`。服务复用 `云端存储\lib` 的 `createApp`/`createService` + `自测\memory-repository.js`，启动时用 `importBanks` 从本地 `题目\_科目索引.json`、各科 `questions.json`、`_考纲标签.json` 装载内存题库，不读 `.env`、不连 MySQL；`/quiz/` 起改为**多文件托管 `_部署\quiz\`**（`index.html` + `assets\*` + `config.js`，带 MIME 表与路径穿越防护），其中只把 `config.js` 里的 `apiBase` 改写成同源 `/api/cloud`，所以预览的是**当前工作区未发布版本**而非线上页面。`/` 与 `/quiz` 302 到 `/quiz/`（保留查询串），`/api/cloud/health` 返回 `{ok:false,local:true}` 让 SPA 隐藏云同步/登录入口，其余 `/api/cloud/*` 走内存后端；进度仍在 `localStorage`，默认 8765 被占用最多顺延 20 个端口，`--port 0` 取随机端口且不自动开浏览器。`quiz_server.py` 仅保留为旧单科离线页入口。
 - **统一 `/quiz/` 前端工程（2026-12-23 重构）**：现行实现是 `_工具\前端\` 的 Vue 3 + Vite + Vue Router + Pinia（Element Plus 按需引入，仅用于通用交互组件）；目录分层 `layouts/views/components/composables/stores/utils/apis/routers/styles/tests`，细节与约束见 `_工具\前端\README.md`。要点：
-  - `build_quiz.py --static` 先隐藏执行 `npm run build`（Vite `base:'/quiz/'`，产物直接写 `_部署\quiz\`），再写 `_部署\quiz\config.js`（`window.__QUIZ_CONFIG__ = {subjects, apiBase, uiConfig}`，取自 `题目\_科目索引.json` + `_工具\ui_config.json`）；构建失败即报错退出，不产出半成品页面。`--static-legacy` 保留旧的单文件内联路径。
+  - `build_quiz.py --static` 先隐藏执行 `npm run build`（Vite `base:'/quiz/'`，产物直接写 `_部署\quiz\`），再写 `_部署\quiz\config.js`（`window.__QUIZ_CONFIG__ = {subjects, apiBase, uiConfig}`，取自 `题目\_科目索引.json` + `_工具\ui_config.json`）；构建失败即报错退出，不产出半成品页面。`--static-legacy` 保留旧的单文件内联路径。**注意 `npm run build` 本身不写 `config.js`（那是 `public\config.js` 空科目占位），所以本地回归与发布都必须走 `build_quiz.py --static`（或内部调用它的 `发布.ps1`），否则 `_local_preview_test.js` 的 config.js 检查会误报。**
+  - **`stores\quiz.js` 渐进式拆分（2026-12-24）**：把四类职责从 quiz 巨型 store 拆出——自动云同步**下沉到 `cloud.js`**，备份/本地快照 → **`backup.js`**，全真模考 → **`exam.js`**，题号跳转 → **`jump.js`**，并新增**宿主桥 `quizHost.js`**。`quiz.js` 保留同名转发 getter/action 门面，组件与 `window.__api` 调用面**零改动**；`quiz.js` 约 2413 → 1886 行。依赖单向无静态环：`quiz → {cloud, backup, exam, jump}`、`backup/exam/jump → quizHost 运行时注入闭包`、`jump → exam`，子 store 绝不 import `quiz.js`；核心能力经 `ensureQuizHost()`（幂等、`bootstrap/switchSubject` 与每个转调门面都会调）注入，沿用既有 `setCloudHooks` 约定。渲染管线（`renderExamView`/`examClick`/`jumpView` 编排）仍在 `quiz.js`。模块级 `AbortController`/在途 Promise/定时器/`salt` 配 `resetExamForTest()/resetJumpForTest()` 与 `resetCloudForTest()` 清理，`pendingPromises()/whenIdle()` 聚合各子 store 的 `pendingList()`。每阶段全绿后 `stores\` 备份在 `_备份\refactor-phase{1,2,3,4}-stores\`（`_备份` 不发布）。详见 `_工具\前端\README.md` 三/四节。
   - 科目仍走 `?subject=<key>`；hash 路由 `/#/practice|memory|exam|wrong|wrong-book|hot|search` 只映射模式预设，旧链接照用。
   - 题卡 / 选项 / 知识点胶囊 / 吸底栏 / 弹窗的 HTML 由 `utils\render.js` 生成 + `v-html` 渲染，事件走委托，**目的是逐字保留 `styles\legacy.css` 的 DOM 契约与「输入草稿不触发重绘」的行为**；`syncView()` 等价旧 `render()`。
   - 存储口径与旧版完全兼容（同 `localStorage` 键、同 `st` 结构、同快照/备份格式），后端与 MySQL 未改。
@@ -274,6 +275,7 @@ cd ..\云端存储; node scripts\import_questions.mjs  # 真实 MySQL 导入各�
 - [x] **英语线上发布已完成**（2026-12-23）：`english` 的 39 题已 `import_questions.mjs` 导入 MySQL、`quiz-cloud` 已重启、`发布.ps1` 已推送（部署仓库 `461593b`）。
 - [x] **统一 `/quiz/` 已重构为 Vue 工程**（2026-12-23，见 `_工具\前端\README.md`）：本地 `npm test`、`_local_preview_test.js`、`_spa_test.js`（旧路径）、`api_test.js` 全绿；重构前的单文件版本备份在 `_备份\vue重构前_2026-12-23\`。
 - [x] **Vue 版 `/quiz/` 已推送线上**（2026-12-23）：部署仓库 `f886a7a` 已通过 `_工具\发布.ps1` 推送到 GitHub；阿里云 ESA Pages 读取部署仓库根目录 `esa.jsonc`，自动执行 `npm ci --prefix _工具/前端` 与 `npm run build`，并托管部署仓库根目录静态文件。
+- [x] **`stores/quiz.js` 渐进式拆分完成**（2026-12-24）：自动云同步下沉 `cloud.js`、备份/快照 → `backup.js`、模考 → `exam.js`、题号跳转 → `jump.js`、新增宿主桥 `quizHost.js`；`quiz.js` 保留门面（约 2413→1886 行），依赖单向无静态环，调用面零改动。`npm test` 124/124、`_local_preview_test.js` 31/31、`build_quiz.py --static` 全绿。各阶段备份在 `_备份\refactor-phase{1,2,3,4}-stores\`（保留待线上稳跑两天后再清理）。
 - [ ] **Vue 版仍需真机人工确认**：手机端 `.q-dock` 吸底与安全区、题头一行、交卷二次确认（iOS Safari / 微信内置浏览器）、填空题自动聚焦不弹软键盘——假 DOM 只断言了结构、类名与调用链。
 - [x] 题库解析已覆盖 `刷题.html`（显示答案 / 错题集 / 导出 txt）、`数据\questions.json` 与 4 个题库 md；原第 195 题解析泄漏已由结构化 HTML 解析消除。
 - [ ] 111 道 `我的答案`（78 道客观题、6 道填空、27 道简答）来自作业作答记录而非教师标准答案；刷题页已单独提示，若要更高把握可再抓「试卷/复习」页核对。
@@ -286,3 +288,4 @@ cd ..\云端存储; node scripts\import_questions.mjs  # 真实 MySQL 导入各�
 - [ ] 移动端 `.q-dock` 吸底与安全区（`fixed` + `env(safe-area-inset-bottom)`）、题头一行与知识点标签换行、交卷二次确认的原生 `confirm()` 呈现（iOS Safari / 微信内置浏览器），均需**真机人工确认**；假 DOM 只能断言 CSS 文本与调用链。
 - [ ] **[TODO] 管理员改题的分层编辑**：需要把「人工编辑层」与「生成层」分离，扩展 `_人工校对.json` 的 stem/options/answer 覆盖并加 `manuallyEdited` 标记，避免构建覆盖管理员编辑。
 - [ ] **[TODO] 快照上云**：当前本地滚动快照只存浏览器 `localStorage`，未上传云端、也不跨设备同步，后续可评估接口与配额方案。
+- [ ] **[TODO] `/quiz/` 三项体验优化（待执行，方案见 [`TODO-临时计划.md`](TODO-临时计划.md)，2026-12-24）**：①根目录无参数访问时自动跳回上次答题科目（仅浏览器本地记录，不参与云同步）；②「剩余题」手动加入错题集后当前会话内不消失、刷新后按剩余题规则消失；③设置区「填空判定」「自动备份间隔」下拉框去掉外层 `.chk` 的双层边框。只改 Vue `/quiz/`，完成后删除临时文档。

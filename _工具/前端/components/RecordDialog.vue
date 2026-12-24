@@ -50,7 +50,7 @@ const quiz = useQuizStore();
 const ui = useUiStore();
 const text = computed({
   get: () => quiz.recordText,
-  set: v => { quiz.recordText = v; },
+  set: v => quiz.setRecordText(v),
 });
 
 function act(action) {

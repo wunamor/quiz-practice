@@ -11,6 +11,8 @@ import { useUiStore } from './ui.js';
 
 let manager = null;
 let managerSubject = '';
+// 自动云同步定时器（从 quiz.js 下沉）：cloud 已持有 catalog/progress/ui，无需回调 quiz 核心。
+let autoTimer = null;
 let hooks = { onAuthChange: null, onSyncDone: null, onApplied: null, sanitize: null };
 
 export function setCloudHooks(next) {
@@ -99,6 +101,8 @@ export const useCloudStore = defineStore('cloud', {
     users: [],
     invites: [],
     syncInfo: '',
+    // 自动同步运行态（从 quiz.js 下沉）：{on, owner}，owner 为挂载定时器时的科目 key。
+    autoSync: { on: false, owner: '' },
   }),
   getters: {
     isLoggedIn: s => !!s.me,
@@ -229,6 +233,65 @@ export const useCloudStore = defineStore('cloud', {
       this.syncInfo = (at ? `最近云备份：${at}${dirty}` : '尚未备份到云端') + ` · 本地快照 ${local} 份`;
       this.metaTick += 1;
     },
+    // ---------- 自动云同步（从 quiz.js 下沉；cloud 已持有 catalog/progress/ui，无需宿主桥） ----------
+    // 停掉自动备份定时器并把运行态复位；applyAutoSync 重挂前先调用它，保证「同一时刻只有一个定时器」。
+    stopAutoSyncTimer() {
+      if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
+      this.autoSync = { on: false, owner: '' };
+    },
+    // 按 st.sync 配置为当前科目挂自动备份定时器：仅「云端可用 + 已登录 + 开启 auto」三者齐备才挂。
+    applyAutoSync() {
+      this.stopAutoSyncTimer();
+      const catalog = useCatalogStore();
+      const rt = catalog.activeRuntime;
+      if (!rt || !this.available || !this.me) return;
+      const sync = useProgressStore().st.sync;
+      if (!sync || !sync.auto) return;
+      const mgr = this.getManager();
+      if (!mgr || typeof mgr.scheduleAutoSync !== 'function') return;
+      const key = rt.key;
+      const ms = (Number(sync.everyMin) || 5) * 60000;
+      try { mgr.scheduleAutoSync({ intervalMs: ms, onResult: (err, res) => this.handleAutoSyncDone(err, res, key) }); } catch (e) {}
+      // 用自有定时器兜底触发 autoSyncTick，兼容管理器不返回 timer 的实现，也便于测试里 clearInterval。
+      autoTimer = setInterval(() => { this.triggerAutoSyncNow(); }, Math.max(1000, ms));
+      this.autoSync = { on: true, owner: key };
+      this.refreshSyncInfo();
+    },
+    // 一次自动同步结果的回写：仅当发起科目仍是当前科目才弹提示，避免切科后弹旧科目的 toast。
+    async handleAutoSyncDone(err, res, key) {
+      const catalog = useCatalogStore();
+      if (err) {
+        const text = (err && err.status === 401) ? '自动备份失败：登录已过期，请重新登录' : ('自动备份失败：' + (err && err.message ? err.message : '网络不可用'));
+        if (catalog.activeKey === key) this.notify(text, 'warn');
+        this.refreshSyncInfo();
+        return;
+      }
+      if (!res) return;
+      const label = ({ uploaded: '已上传云端', downloaded: '已拉取云端更新', merged: '已按题合并并上传', latest: '已是最新', empty: '暂无记录' })[res.status] || '已同步';
+      if (catalog.activeKey === key) this.notify('自动备份：' + label, 'ok');
+      this.refreshSyncInfo();
+    },
+    // 立即执行一次自动同步 tick（定时器到点与页面隐藏时调用）。
+    async triggerAutoSyncNow() {
+      const catalog = useCatalogStore();
+      if (!catalog.activeRuntime) return;
+      const sync = useProgressStore().st.sync;
+      if (!sync || !sync.auto || !this.me) return;
+      const mgr = this.getManager();
+      if (!mgr || typeof mgr.autoSyncTick !== 'function') return;
+      const key = catalog.activeKey;
+      try {
+        const res = await mgr.autoSyncTick();
+        if (res) await this.handleAutoSyncDone(null, res, key);
+      } catch (err) { await this.handleAutoSyncDone(err, null, key); }
+    },
+    // 直接触发一次底层同步 tick（quiz 门面与测试用）。
+    autoSyncTick() {
+      const mgr = this.getManager();
+      return mgr && typeof mgr.autoSyncTick === 'function' ? mgr.autoSyncTick() : Promise.resolve(null);
+    },
+    // 自动同步运行态快照（保留原 quiz.autoSyncStateInfo() 语义，供假 DOM 回归断言）。
+    autoSyncStateInfo() { return { on: this.autoSync.on, owner: this.autoSync.owner }; },
     setAuthMode(mode) { this.authMode = mode === 'register' ? 'register' : 'login'; this.setAuthMsg('', ''); },
     // 登录 / 注册；成功返回 true（供组件清空密码框）。
     async doAuth(username, password, invite) {
@@ -470,4 +533,9 @@ export const useCloudStore = defineStore('cloud', {
   },
 });
 
-export function resetCloudForTest() { manager = null; managerSubject = ''; hooks = { onAuthChange: null, onSyncDone: null, onApplied: null, sanitize: null }; }
+export function resetCloudForTest() { manager = null; managerSubject = ''; stopAutoSyncTimerForTest(); hooks = { onAuthChange: null, onSyncDone: null, onApplied: null, sanitize: null }; }
+
+// 只停掉下沉进来的自动同步定时器（不触碰 manager/hooks/其它云状态）。
+// 供 quiz 的 resetQuizModuleForTest() 兜底调用：有些单测只调 quiz 复位、不调 resetCloudForTest()，
+// 而 autoTimer 现在是 cloud 的模块级变量，若不清会跨用例泄漏（reactive autoSync 随新 pinia 复位，但 setInterval 句柄不会）。
+export function stopAutoSyncTimerForTest() { if (autoTimer) { clearInterval(autoTimer); autoTimer = null; } }
