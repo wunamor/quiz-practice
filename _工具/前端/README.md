@@ -70,6 +70,14 @@
 6. **已处理题自动重做清理（仅刷题模式）**：题目只要当前轮有 `done` 或 `revealed`，再次进入时清空该题的
    `picks / done / revealed / notes`，保留 `attempts / right / wrong`；只输入草稿、多选半截选择、只看背题模式不清。
    清理前把当前答案兜底写入 `attempts.lastPick`，已有正式 `lastPick` 时不覆盖，避免解答题正文丢失。
+7. **随机顺序题号（`order=rand`，仅 `all/remain/hot`；`wrong/wrongRemain` 固定 `order=ids` 不受影响）**：
+   随机只改当前出场顺序——后端返回的当前随机结果列表（`retRanList`）就是新的题序：
+   卡片头题号 `posNum`、题号弹窗网格、`jumpGotoNumber`、点击跳转统一取当前 `retRanList` 的下标（展示 1 起）；
+   进度条与 `showEndHint` 节流同样按出场位置 `orderPos`。`jump.items` 保留当前出场顺序索引
+   （随机时与 `/questions` 同 seed 同序），网格点击走 `data-jump-idx` → `jumpTo(idx)`（按出场下标 `ensureWindowAt` 锚定）。
+   **刷新 / 重新进入时随机模式忽略 `lastId` 断点恢复**：`startBankReload` 消费 `restoreLastIdPending` 时把 `st.idx` 置 0，
+   每次刷新都从新 `retRanList` 第一题开始、题号从 1 重新计；顺序模式仍保留 `lastId` 恢复。
+   不再额外请求 `order=seq` 的 `/question-index`，内部翻页/预取/窗口加载不变。
 
 ## 四、常用命令
 
@@ -103,7 +111,7 @@ npm test               # Vitest：jsdom + 假后端，7 个 spec 文件
 | `render.spec.js` | 题卡、状态卡、完成卡、模考、题号网格、统计弹窗的 HTML 结构 |
 | `quiz.spec.js` | 首屏与分页、判题/判题锁/填空判定、集合与标签筛选、预取、锚定 |
 | `redo.spec.js` | 已判定/已显示答案的题翻回时清空重做；未处理草稿保留；解答题清空前归档 lastPick |
-| `flows.spec.js` | 模式切换确认、题号跳转、模考交卷、备份导入导出、重置、界面配置 |
+| `flows.spec.js` | 模式切换确认、题号跳转（含随机顺序 retRanList 下标题号/刷新回第一题/弹窗锚定）、模考交卷、备份导入导出、重置、界面配置 |
 | `cloud.spec.js` | health 门禁、登录、同步、冲突三选一、管理员、自动备份 |
 | `view.spec.js` | 挂载 QuizView：DOM 结构、事件委托、快捷键、抽屉与浮层、弹窗 |
 

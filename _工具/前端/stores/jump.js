@@ -1,4 +1,5 @@
-// 题号跳转：全量题号索引拉取、网格分页 / 题型过滤 / 定位，以及跳转到某题号。从 quiz.js 拆出的 Phase 4。
+// 题号跳转：全量题号索引拉取、网格分页 / 题型过滤 / 定位，以及按当前出场顺序下标跳转。
+// 随机顺序下当前出场顺序就是 retRanList，因此网格题号、定位与跳转统一使用 retRanList 下标。
 //
 // 边界与依赖方向：
 //   - 模考分支（modeIsExam / examList / examJumpEntries）直接 import useExamStore()，保持 quiz → jump → exam 单向、无静态环；
@@ -37,6 +38,7 @@ export const useJumpStore = defineStore('jump', {
     st() { return useProgressStore().st; },
     filters() { return useFiltersStore(); },
     // 网格条目：优先用已拉取的全量索引（jump.items），否则回退当前题库窗口 poolList。
+    // 两种来源的 pos 都是当前出场顺序的全局下标（随机模式即 retRanList 下标）。
     jumpEntries() {
       const host = getQuizHost();
       const j = this.jump;
@@ -208,7 +210,7 @@ export const useJumpStore = defineStore('jump', {
       }
       return true;
     },
-    // 跳到第 N 号：先在当前筛选网格内找屏并翻页；跨屏且已拉索引则真正跳转。
+    // 跳到当前筛选列表的第 N 号（1 起）：先在网格内找屏并翻页；跨屏且已拉索引则按出场下标真正跳转。
     jumpGotoNumber(raw) {
       const ui = useUiStore();
       const n = Math.floor(Number(raw));
@@ -222,7 +224,7 @@ export const useJumpStore = defineStore('jump', {
       ui.showToast('题号 ' + n + ' 超出当前列表', 'warn');
       return false;
     },
-    // 真正定位到某个全局下标：模考改 exam.no；刷题若窗口内直接跳，否则先锚定拉窗再跳。
+    // 真正定位到某个出场全局下标：模考改 exam.no；刷题若窗口内直接跳，否则先锚定拉窗再跳。
     async jumpTo(idx) {
       const n = Number(idx);
       if (!Number.isInteger(n) || n < 0) return false;
@@ -263,7 +265,7 @@ export const useJumpStore = defineStore('jump', {
       ui.closeModal('jump');
       return true;
     },
-    // 题号弹窗内部的委托点击：网格题号 / 题型胶囊 / 分页与定位按钮。
+    // 题号弹窗内部的委托点击：网格题号（当前出场下标）/ 题型胶囊 / 分页与定位按钮。
     jumpClick(target, gotoValue) {
       if (!target) return;
       const d = target.dataset || {};

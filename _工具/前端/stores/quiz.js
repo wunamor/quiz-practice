@@ -143,9 +143,15 @@ export const useQuizStore = defineStore('quiz', {
     },
     currentQuestion() { return this.poolList[this.st.idx] || null; },
     isDynamicCollection() { return ['remain', 'wrong', 'wrongRemain'].includes(this.st.collection); },
-    posNum(s) {
+    // 当前出场位置（1 起）：非动态集合为已加载窗口起点 + 窗口内下标 + 1；
+    // 随机顺序下这就是当前 retRanList 中的位置，也是卡片题号、进度条与到达末尾提示的统一口径。
+    orderPos(s) {
       if (this.isDynamicCollection || s.st.mode === 'exam') return Math.max(1, (s.st.idx || 0) + 1);
       return s.bank.baseOffset + (s.st.idx || 0) + 1;
+    },
+    // 题号：随机顺序与顺序模式一致，都取当前出场列表（随机结果 retRanList）中的位置。
+    posNum() {
+      return this.orderPos;
     },
     totalCount(s) {
       if (s.st.mode === 'exam') return this.examList.length;
@@ -688,6 +694,18 @@ export const useQuizStore = defineStore('quiz', {
       if (!this.active) return;
       if (this.bank.needReload || !this.bank.querySig) this.startBankReload();
     },
+    // 消费「首次加载需按 lastId 恢复」标记：随机顺序每次重载都是新的 retRanList，
+    // 刷新/切回时直接回到第 1 题（下标 0）；顺序模式仍允许按 lastId 恢复。
+    consumeRestoreLastId(desc) {
+      const pending = this.filters.restoreLastIdPending;
+      this.filters.restoreLastIdPending = false;
+      if (!pending) return false;
+      if (desc && desc.order === 'rand') {
+        this.st.idx = 0;
+        return false;
+      }
+      return true;
+    },
     startBankReload() {
       this.cancelBankLoad();
       this.filters.anchorRestore = 0;
@@ -696,8 +714,7 @@ export const useQuizStore = defineStore('quiz', {
       if (!rt) return Promise.resolve();
       const built = this.buildBankQuery();
       const myReq = this.bank.reqId;
-      const wantLastId = this.filters.restoreLastIdPending;
-      this.filters.restoreLastIdPending = false;
+      const wantLastId = this.consumeRestoreLastId(built.desc);
       const bank = this.bank;
       bank.needReload = false;
       bank.queryDesc = built.desc;
@@ -1026,7 +1043,7 @@ export const useQuizStore = defineStore('quiz', {
       let stat = `${COLL_NAME[st.collection]} · ${MODE_NAME[m]} · 错题 ${Object.keys(st.wrong || {}).length}`;
       if (b.hasMore) stat += ` · 已载入 ${b.items.length} 题`;
       this.statText = stat;
-      this.progWidth = (100 * this.posNum / Math.max(1, this.totalCount)) + '%';
+      this.progWidth = (100 * this.orderPos / Math.max(1, this.totalCount)) + '%';
       const q = cur || {};
       let html = cardHtml(cur, m, this.viewCtx({ locked: this.isJudgeLocked(cur), draft: (st.notes || {})[q.id] || '' }));
       if (b.moreError) html += moreErrorCardHtml(b.moreError.message || '请重试');
@@ -1280,7 +1297,7 @@ export const useQuizStore = defineStore('quiz', {
     showEndHint() {
       const round = this.roundFinished;
       if (!round && !this.endReached) return false;
-      const sig = (round ? 'round:' : 'end:') + this.st.collection + ':' + this.posNum;
+      const sig = (round ? 'round:' : 'end:') + this.st.collection + ':' + this.orderPos;
       const now = Date.now();
       if (endHint.sig === sig && now - endHint.at < 4000) return true;
       endHint = { sig, at: now };
