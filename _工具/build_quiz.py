@@ -439,8 +439,36 @@ def load_pages(data_dir):
     return pages
 
 
+def _authored_options(raw_type, raw_options, index):
+    """校验并规范化 _自编题.json 的 options；判断题缺省补 A 对 / B 错，返回 [key, text] 列表。"""
+    canonical = TYPE_CANON.get(raw_type)
+    if raw_options is None:
+        raw_options = []
+    if not isinstance(raw_options, list):
+        raise ValueError(f'{AUTHORED_FILE} 第 {index + 1} 项 options 需为数组')
+    options, seen = [], set()
+    for j, opt in enumerate(raw_options):
+        if isinstance(opt, dict):
+            key = str(opt.get('key') or '').strip().upper()
+            text = str(opt.get('text') or '').strip()
+        elif isinstance(opt, (list, tuple)) and len(opt) == 2:
+            key, text = str(opt[0] or '').strip().upper(), str(opt[1] or '').strip()
+        else:
+            raise ValueError(f'{AUTHORED_FILE} 第 {index + 1} 项 options[{j}] 需为 {{key,text}} 或 [key,text]')
+        if not re.fullmatch(r'[A-J]', key) or not text:
+            raise ValueError(f'{AUTHORED_FILE} 第 {index + 1} 项 options[{j}] 的 key/text 不合法')
+        if key in seen:
+            raise ValueError(f'{AUTHORED_FILE} 第 {index + 1} 项 options 的 key 重复：{key}')
+        seen.add(key)
+        options.append((key, text))
+    # 判断题页面不印选项；统一补成「A 对 / B 错」，与学习通题库结构保持一致。
+    if canonical == 'judge' and not options:
+        options = [('A', '对'), ('B', '错')]
+    return options
+
+
 def _authored_raw_item(item, index):
-    """把 _自编题.json 的单题转成结构化原始字段；缺少关键字段或题型未知时抛 ValueError。"""
+    """把 _自编题.json 的单题转成结构化原始字段；缺少关键字段、题型未知或答案越界时抛 ValueError。"""
     if not isinstance(item, dict):
         raise ValueError(f'{AUTHORED_FILE} 第 {index + 1} 项需为对象')
     fields = {k: str(item.get(k) or '').strip() for k in ('source', 'type', 'stem', 'answer')}
@@ -448,14 +476,20 @@ def _authored_raw_item(item, index):
     if missing:
         raise ValueError(f'{AUTHORED_FILE} 第 {index + 1} 项缺少字段：{", ".join(missing)}')
     raw_type = RAW_TYPE_BY_TYPE.get(fields['type'], fields['type'])
-    if not TYPE_CANON.get(raw_type):
+    canonical = TYPE_CANON.get(raw_type)
+    if not canonical:
         raise ValueError(f'{AUTHORED_FILE} 第 {index + 1} 项题型不支持：{fields["type"]!r}')
+    options = _authored_options(raw_type, item.get('options'), index)
+    if canonical in ('single', 'multi', 'judge'):
+        letters = _objective_letters(fields['answer'], canonical)
+        if not letters or not set(letters) <= {k for k, _ in options}:
+            raise ValueError(f'{AUTHORED_FILE} 第 {index + 1} 项答案不在选项中：{fields["answer"]!r}')
     # 自编题不依赖学习通原始 ID，未给 id 时用题号兜底，保证 raw_key 稳定。
     raw_id = str(item.get('id') or item.get('number') or index + 1)
     number = item.get('number') if isinstance(item.get('number'), int) else index + 1
     return {
         'raw_id': raw_id, 'number': number, 'raw_type': raw_type,
-        'stem': fields['stem'], 'options': [], 'my_answer': '',
+        'stem': fields['stem'], 'options': options, 'my_answer': '',
         'correct_answer': fields['answer'],
         'answer_source': str(item.get('answerSource') or '').strip(),
         'explain': str(item.get('explain') or '').strip(),
@@ -979,7 +1013,7 @@ def build_structured_question(raw, override=None):
 
 
 def _merge_raw_questions(raw, rules, verbose=True):
-    """按题干去重，合并同题来源、出现次数和更可信的答案/解析。"""
+    """按题型、题干与选项去重，合并同题来源、出现次数和更可信的答案/解析。"""
     merged, excluded = {}, []
     for item in raw:
         raw_key = f"{item.get('source') or ''}::{item.get('raw_id') or ''}"
@@ -989,7 +1023,9 @@ def _merge_raw_questions(raw, rules, verbose=True):
         q = build_structured_question(item, rules['overrides'].get(raw_key))
         if not q:
             continue
-        k = (q['type'], q['key'])
+        # 题干相同但选项不同的两道单选/多选不是同一题（如多道「下列表述正确的是」），需把选项纳入去重键。
+        opt_sig = tuple((o.get('key'), norm_stem(o.get('text'))) for o in (q.get('options') or []))
+        k = (q['type'], q['key'], opt_sig)
         if k not in merged:
             q['sources'] = [q['source']]
             q['count'] = 1

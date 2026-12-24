@@ -1420,8 +1420,8 @@ try {
       'index defaults chapter to empty string, points to [] and count from hot_count');
 
     const missingIdx = await rawHttp('GET', '/subjects/nope/question-index', {});
-    // 英语已上线，改用仍在 planned 的科目验证「planned 不对外开放」这条口径。
-    const plannedIdx = await rawHttp('GET', '/subjects/project-mgmt/question-index', {});
+    // 英语与项目管理已上线，改用仍在 planned 的科目（mysql）验证「planned 不对外开放」这条口径。
+    const plannedIdx = await rawHttp('GET', '/subjects/mysql/question-index', {});
     const englishIdx = await rawHttp('GET', '/subjects/english/question-index', {});
     const badKeyIdx = await rawHttp('GET', '/subjects/BIGDATA/question-index', {});
     ok(missingIdx.status === 404 && missingIdx.json.error === 'subject_not_found'

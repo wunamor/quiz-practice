@@ -21,6 +21,20 @@ window.__QUIZ_CONFIG__ = {
       }
     },
     {
+      "key": "project-mgmt",
+      "name": "项目管理",
+      "dir": "项目管理",
+      "order": 70,
+      "questionCount": 182,
+      "counts": {
+        "single": 62,
+        "multi": 43,
+        "judge": 52,
+        "short": 25
+      },
+      "hotCount": 1
+    },
+    {
       "key": "english",
       "name": "英语",
       "dir": "英语",
