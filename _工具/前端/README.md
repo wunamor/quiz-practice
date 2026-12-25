@@ -10,7 +10,7 @@
 | 框架 | Vue 3（`<script setup>`） | 全 JavaScript，不引入 TS |
 | 构建 | Vite 6 | `base: '/quiz/'`，产物直接输出到 `..\..\_部署\quiz\` |
 | 路由 | Vue Router（hash） | `/#/practice` 等只映射模式预设，科目仍走 `?subject=<key>` |
-| 状态 | Pinia | `stores\` 下 9 个 store（catalog / progress / filters / ui / cloud / quiz / backup / exam / jump）+ 宿主桥 `quizHost.js`（非 store） |
+| 状态 | Pinia | `stores\` 下 12 个 store（catalog / progress / filters / ui / cloud / quiz / bank / tags / backup / exam / jump / view）+ 宿主桥 `quizHost.js`（非 store） |
 | UI 库 | Element Plus（按需引入） | 已配 `unplugin-auto-import` / `unplugin-vue-components` + 深色覆盖 `styles\element-overrides.css`；**题卡 / 选项 / 知识点胶囊 / 吸底栏 / 弹窗仍沿用 legacy.css 的 DOM 契约**，新组件可自由使用 `el-*` |
 
 入口链：`index.html` → 先同步加载 `./config.js`（`window.__QUIZ_CONFIG__`）→ `main.js` → `App.vue` → `views\QuizView.vue`。
@@ -25,14 +25,14 @@
 ├── public\config.js        开发占位配置（正式构建由 build_quiz.py 覆盖）
 ├── routers\index.js        /、模式预设、fallback 都指向 QuizView
 ├── layouts\AppLayout.vue   header + 进度条 + 轻提示 + 抽屉遮罩 + main + 弹窗层
-├── views\QuizView.vue      页面装配、全局快捷键、焦点、resize/scroll/popstate、window.__api
+├── views\QuizView.vue      页面装配、全局快捷键、焦点、resize/scroll/popstate
 ├── components\             TopBar / SettingsPanel / FilterPanel / CloudPanel / ContextBar /
-│                           QuestionPanel / ExamPanel + 8 个弹窗组件 + GearIcon
+│                           QuestionPanel / ExamPanel / RichText + 8 个弹窗组件 + GearIcon
 ├── composables\useShortcuts.js  键盘处理（顺序照抄旧模板）
-├── stores\                 见「三」的拆分说明：
-│   ├── catalog / progress / filters / ui / cloud   叶子 store（cloud 含自动云同步，2026-12-24 从 quiz 下沉）
-│   ├── quiz.js             主流程 + 门面（题库窗口 / 判题锁 / 导航 / 渲染管线 / 科目与重置编排）
-│   ├── backup / exam / jump   2026-12-24 从 quiz.js 拆出的独立 store
+├── stores\                 见「三」的拆分说明（12 个 store + 1 个宿主桥）：
+│   ├── catalog / progress / filters / ui / cloud   叶子 store（cloud 含自动云同步）
+│   ├── bank / tags / backup / exam / jump / view   从 quiz.js 拆出的功能子 store
+│   ├── quiz.js             主流程编排（判题锁 / 导航 / 模式与重置编排）与仍被引用的门面
 │   └── quizHost.js         宿主桥：核心运行时注入能力闭包，供子 store 回调，避免静态循环依赖
 ├── utils\                  constants / quiz / render / rich / backup / runtime / uiConfig / format
 │   └── storage\            core / local / cloud / hybrid（从 legacy 模块改成 ESM，逻辑未变）
@@ -44,20 +44,24 @@
 
 ## 三、状态与渲染约定（改动前必读）
 
-1. **`stores\quiz.js` 是主流程与门面**：题库分页窗口、锚定恢复、判题锁、集合/筛选、渲染管线（含 `renderExamView` / `examClick` / `jumpView` 编排）、科目切换与重置都在这里。
-   2026-12-24 已把四类职责拆到独立 store，`quiz.js` 保留**同名转发 getter/action 门面**，组件与 `window.__api` 的调用面不变：
-   - **自动云同步 → `cloud.js`**（`applyAutoSync/stopAutoSyncTimer/triggerAutoSyncNow/handleAutoSyncDone/autoSyncTick/autoSyncStateInfo` + `autoSync` 运行态 + 模块级 `autoTimer`）。cloud 已持有 catalog/progress/ui，**零宿主依赖**。
+1. **`stores\quiz.js` 是主流程编排与剩余门面**：判题锁、导航、模式切换/重置编排、`afterExam*` 等跨 store 编排仍在 `quiz.js`；`judge / judgeBlank / chooseKey / markByKey` 仍直接读写核心 `st / filters / judgedLock` 并调用 `next / reveal / recordAttempt`，耦合过重故保留在核心。其余能力已分阶段拆到独立 store，组件与快捷键已直连对应子 store（`StatsDialog / JumpDialog / HelpDialog / CloudPanel / RecordDialog / ModeSwitchDialog / FilterPanel / ResetDialog` 与 `useShortcuts.js`），`quiz.js` 只保留核心与仍被引用的门面（`jumpGotoNumber`、`openHelp/openStatsModal/openResetModal/openRecordModal`、备份文本构建/解析、云同步与界面编排入口等），已无引用的薄门面已删除。其余能力分阶段拆到独立 store：
+   - **题库窗口 / 分页 / 锚定 → `bank.js`**（随机排序盐、分页窗口、锚定加载与恢复 + `bank` 态）。
+   - **考纲标签 / 章节统计 → `tags.js`**（标签目录、知识点分组、按章正确率与总览数据 + `tagCatalogs/tagBusy`；统计弹窗由 `StatsDialog.vue` 模板直接渲染）。
+   - **视图渲染管线 / 填空聚焦 → `view.js`**（`boxView / statText / context / progWidth` 与 `focusTick/focusId`，输出结构化视图模型，经宿主回调核心状态）。
+   - **自动云同步 → `cloud.js`**（`applyAutoSync/stopAutoSyncTimer/triggerAutoSyncNow/handleAutoSyncDone/autoSyncTick/autoSyncStateInfo` + `autoSync` 运行态 + 模块级 `autoTimer`）。
    - **备份与本地快照 → `backup.js`**（`buildRecordText/parseRecordText/recordAction/openRecordModal/restoreSnapshot` + `recordSnaps/recordText/recordMsg/recordMsgCls`）。
    - **全真模考 → `exam.js`**（组卷/补拉/计分 + `examQuestions/examMeta` + `examController/examPromise/examMap/examSalt`）。
-   - **题号跳转 → `jump.js`**（全量索引/网格分页/定位 + `jump` 态 + `jumpReqId/jumpPromise/jumpRequestedKey`）。
-   **依赖方向（单向、无静态环）**：`quiz → {cloud, backup, exam, jump}`；`backup/exam/jump → quizHost 运行时闭包`；`jump → exam`（模考分支）。子 store **绝不 import quiz.js**。
+   - **题号跳转 → `jump.js`**（全量索引/网格分页/定位 + `jump` 态 + `jumpView` 结构化视图数据 + `jumpReqId/jumpPromise/jumpRequestedKey`；网格/胶囊/分页由 `JumpDialog.vue` 模板直接渲染并绑定动作）。
+   **依赖方向（单向、无静态环）**：`quiz → {bank, tags, view, cloud, backup, exam, jump}`；子 store 只依赖叶子 store / 彼此单向引用（如 `view → {bank, tags, exam}`、`jump → {exam, cloud, ui}`、`backup → cloud`），需要核心状态机、保存或重绘时一律经 `quizHost` 回调，**绝不 import `quiz.js`**。
    **宿主桥约定**：`quiz.js` 在 `bootstrap/switchSubject` 及转调子 store 的门面里调用 `ensureQuizHost()`，把 `save/syncView/resetView/buildBankQuery/ensureWindowAt/wrongIdsFor/remainExcludeForQuery/getPoolList/getBank/focusEl/applyImportedState/cancelExamLoad/resetExamState/invalidateJumpIndex` 等能力闭包注入 `quizHost.js`（沿用 `setCloudHooks` 风格）；子 store 用 `getQuizHost()` 取用，**绑定幂等且不只在 bootstrap**，防止单测跳过 bootstrap 时宿主为空。
-   非响应式资源各自暴露 `pendingList()` 供 `quiz.pendingPromises()` 聚合，并由 `resetExamForTest()/resetJumpForTest()` 清理，`resetQuizModuleForTest()` 末尾统一调用（函数名/位置不变，测试零改动）。
-2. **题卡 HTML 由 `utils\render.js` 生成**，`#box` 用 `v-html` 输出，点击/输入统一事件委托到
-   `quiz.boxClick / boxInput`。原因：`styles\legacy.css` 与旧回归断言都盯着这些类名与层级，
-   改成模板渲染极易走样；同时**草稿输入不能触发重绘**，否则打字时光标会被打断。
-   因此 `boxHtml / statText / contextHtml / progWidth` 是 store 状态，由 `syncView()`
-   （等价旧 `render()`）在动作后显式刷新。
+   非响应式资源各自暴露 `pendingList()`，由 `tests\helpers\quizTestProbes.js` 的 `pendingPromises()/whenIdle()` 聚合等待，并由 `resetBankForTest()/resetTagsForTest()/resetExamForTest()/resetJumpForTest()` 清理，`resetQuizModuleForTest()` 统一调用，同时清空 `filters` 的会话保留集 `sessionKept`。测试专用探针（`whenIdle/pendingPromises/autoSyncTick/autoSyncStateInfo/bankState/setKeywordRaw/setState`）已从 `quiz.js` 移到 `tests\helpers\quizTestProbes.js`；旧 `window.__api` 兼容接口也从 `QuizView.vue` 移除，改由 `tests\helpers\windowApi.js` 在 `view.spec.js` 挂载前安装、用例结束后清理。
+2. **题卡、模考卡与上下文栏已全部模板化（无 `v-html`、无 HTML 字符串拼接）**：
+   - `utils\rich.js` 提供 `parseInline` / `tokenizeCode` / `parseRich`，返回结构化 AST 节点（内联代码、Python 分词、非 Python 原始代码块），由 `components\RichText.vue` 渲染并交由 Vue 自动转义。
+   - `utils\render.js` 是纯视图模型函数（`contextView / questionView / examQuestionView / examStatusView / examResultView / doneCardView / emptyCardView / statusCardView / bankErrorCardView / moreErrorCardView / questionTags / ansText / ansInline / examRowView`）。
+   - `ContextBar.vue`、`QuestionPanel.vue`、`ExamPanel.vue` 直接读取 `useViewStore()` 的 `context` / `boxView` 模板渲染并直接绑定事件（已移除 `boxClick / boxInput / examClick` 事件委托），同时严格保留 `styles\legacy.css` 的类名、层级与 `data-*` 契约。
+   - **草稿输入不触发重绘**：`QuestionPanel.vue` 的 `<textarea>` 绑定 `boxView.note.draft` 快照（`:value`），`@input` 只调用 `quiz.syncNoteInput` 写 `st.notes`，**不更新 `boxView`**，因此打字不会触发重绘或打断光标；填空题自动聚焦由组件内 `noteInput` ref + `watch(view.focusTick)` 在 `nextTick` 中调用 `view.applyAutoFocus(noteInput.value)`（同时兼容 `onMounted` 首挂切模式场景）。
+   - `boxView / statText / context / progWidth` 仍由 `syncView()`（等价旧 `render()`）在动作后显式刷新。
+   两个弹窗同样走模板渲染：`StatsDialog.vue` 直接读 `tags.statsOverview / tags.chapterStats`，`JumpDialog.vue` 依据 `jump.jumpView` 渲染并直接绑定 `jump.jumpGridAction / jump.jumpTo`。
 3. **非响应式资源要配 tick**：模块级 `Map`/`Set`（科目 runtime、会话保留集、云同步元数据、标签请求）
    不会让 Pinia getter 失效。已分别用 `catalog.runtimeTick`、`filters.keptTick`、
    `cloud.metaTick`、`quiz.tagBusy` 顶住；新增这类缓存时请照同一模式加 tick，否则会复现
@@ -66,7 +70,8 @@
    `#filterFold`、`#cloudFold`、`#wrongBar`、`#stat`、`.hint`）必须是 `#settingsPanel` 的**直接子元素**；
    `[hidden]{display:none!important}`；模块显隐靠 `body[data-ui-hide~="<key>"] [data-ui="<key>"]`。
 5. **存储兼容是硬要求**：`localStorage` 键（`xxtquiz::<key>`、`::cloud`、`::snap::<slot>`、
-   `::snapIndex`、`::filter-open::<key>`）、`st` 结构、旧中文键迁移、备份格式、`?subject=<key>` 链接都不能变。
+   `::snapIndex`、`::filter-open::<key>`、`xxtquiz::last-subject`）、`st` 结构、旧中文键迁移、备份格式、`?subject=<key>` 链接都不能变。
+   `last-subject` 只记录上次答题科目、仅存本机，**不进入 `st` / 备份 / 云同步**。
 6. **已处理题自动重做清理（仅刷题模式）**：题目只要当前轮有 `done` 或 `revealed`，再次进入时清空该题的
    `picks / done / revealed / notes`，保留 `attempts / right / wrong`；只输入草稿、多选半截选择、只看背题模式不清。
    清理前把当前答案兜底写入 `attempts.lastPick`，已有正式 `lastPick` 时不覆盖，避免解答题正文丢失。
@@ -78,6 +83,11 @@
    **刷新 / 重新进入时随机模式忽略 `lastId` 断点恢复**：`startBankReload` 消费 `restoreLastIdPending` 时把 `st.idx` 置 0，
    每次刷新都从新 `retRanList` 第一题开始、题号从 1 重新计；顺序模式仍保留 `lastId` 恢复。
    不再额外请求 `order=seq` 的 `/question-index`，内部翻页/预取/窗口加载不变。
+8. **三项体验约定（2026-12-25）**：
+   - 上次答题科目：`utils\constants.js` 的 `LAST_SUBJECT_KEY` = `xxtquiz::last-subject`；`utils\runtime.js` 提供 `readLastSubjectKey()` / `writeLastSubjectKey(key)`（异常静默回退、空值不写）。`switchSubject()` 的同科分支与完成切换都会写入；不进入 `st` / 备份 / 云同步。
+   - 根跳转页：`build_quiz.py` 生成的 `_部署\index.html` 在 `location.search || location.hash` 存在时原样转发 `/quiz/ + search + hash`；否则读取 `xxtquiz::last-subject` 并跳 `/quiz/?subject=<encodeURIComponent(key)>`，无记录/异常回退 `/quiz/`；保留 `meta refresh` 兜底。
+   - 剩余题手动加错题集：`markStar(q)` 在 `collection === 'remain'` 时调用 `filters.sessionKeptAdd(activeKey, q.id)`（`toggleWrongSet` / `S` / 星标均走此处），当前会话翻页返回仍可见；`sessionKept` 不持久化，刷新后按错题规则移出。`resetQuizModuleForTest()` 清空会话保留集以便测试隔离。
+   - 设置下拉框去双层边框：`FilterPanel.vue` 的 `#cfgAnswerMode` / `#cfgSyncEvery` 外层标签用 `label.filter-select`（无 border/background），复选框 `#cfgDropWrong` / `#cfgAutoSync` 保留 `.chk`；桌面设置面板与移动端抽屉共用。
 
 ## 四、常用命令
 
@@ -103,17 +113,19 @@ npm test               # Vitest：jsdom + 假后端，7 个 spec 文件
 
 `tests\setup.js` 补 `matchMedia` / `clipboard` / `createObjectURL` / `confirm` 等桩；
 `tests\helpers\fakeApi.js` 是一个假 `/api/cloud`（分页、索引、模考、标签、账号、记录、管理员），
-`tests\helpers\harness.js` 负责每个用例重置 pinia、模块级缓存与全局 fetch。
+`tests\helpers\harness.js` 负责每个用例重置 pinia、模块级缓存与全局 fetch；
+`tests\helpers\quizTestProbes.js` 提供 `whenIdle/pendingPromises/autoSyncTick/autoSyncStateInfo/bankState/setKeywordRaw/setState` 等测试探针，
+`tests\helpers\windowApi.js` 负责安装 / 清理旧调试接口 `window.__api`（仅测试使用，生产不再暴露）。
 
 | 文件 | 覆盖 |
 | --- | --- |
-| `storage.spec.js` | `normalizeState` / `mergeStates` / `hasData`、旧键迁移、滚动快照 |
-| `render.spec.js` | 题卡、状态卡、完成卡、模考、题号网格、统计弹窗的 HTML 结构 |
-| `quiz.spec.js` | 首屏与分页、判题/判题锁/填空判定、集合与标签筛选、预取、锚定 |
+| `storage.spec.js` | `normalizeState` / `mergeStates` / `hasData`、旧键迁移、滚动快照、`last-subject` 读写与异常回退 |
+| `render.spec.js` | 视图模型纯函数与富文本 AST 解析（`parseInline / tokenizeCode / parseRich`） |
+| `quiz.spec.js` | 首屏与分页、判题/判题锁/填空判定、集合与标签筛选、预取、锚定、剩余题手动标星会话保留、切科记录最后科目 |
 | `redo.spec.js` | 已判定/已显示答案的题翻回时清空重做；未处理草稿保留；解答题清空前归档 lastPick |
-| `flows.spec.js` | 模式切换确认、题号跳转（含随机顺序 retRanList 下标题号/刷新回第一题/弹窗锚定）、模考交卷、备份导入导出、重置、界面配置 |
+| `flows.spec.js` | 模式切换确认、题号跳转与跳转弹窗视图数据（含随机顺序 retRanList 下标题号/刷新回第一题/弹窗锚定）、模考交卷、备份导入导出、重置、界面配置 |
 | `cloud.spec.js` | health 门禁、登录、同步、冲突三选一、管理员、自动备份 |
-| `view.spec.js` | 挂载 QuizView：DOM 结构、事件委托、快捷键、抽屉与浮层、弹窗 |
+| `view.spec.js` | 挂载 QuizView：DOM 结构、模板事件（题卡/模考/弹窗）、RichText 代码高亮、ContextBar/q-dock/pager-note、快捷键、抽屉与浮层、设置区下拉框 `.filter-select` 单层边框、测试 helper 安装/清理 `window.__api` |
 
 改 `_工具\前端\` 之后至少要过：`npm test` → `..\自测\_local_preview_test.js` → `..\..\_工具\build_quiz.py --static`。
 旧模板（`legacy\` + `quiz_spa_template.html`）的回滚路径由 `..\自测\_spa_test.js` 守着，仍须 `ALL PASSED`。

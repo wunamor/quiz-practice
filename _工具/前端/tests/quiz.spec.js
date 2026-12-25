@@ -2,11 +2,15 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 import { setupApp, settle } from './helpers/harness.js';
+import { whenIdle } from './helpers/quizTestProbes.js';
 import { useQuizStore, resetQuizModuleForTest } from '../stores/quiz.js';
 import { useProgressStore } from '../stores/progress.js';
 import { useFiltersStore } from '../stores/filters.js';
 import { useCatalogStore } from '../stores/catalog.js';
 import { useUiStore } from '../stores/ui.js';
+import { useTagsStore } from '../stores/tags.js';
+import { useBankStore } from '../stores/bank.js';
+import { readLastSubjectKey } from '../utils/runtime.js';
 
 let env = null;
 let quiz = null;
@@ -16,10 +20,10 @@ beforeEach(async () => {
   env = setupApp();
   quiz = useQuizStore();
   await quiz.bootstrap();
-  await quiz.whenIdle();
+  await whenIdle();
   // 新存档默认是背题模式（与旧 normalizeState 一致）：多数用例要的是刷题态。
   quiz.applyModeSwitch('quiz');
-  await quiz.whenIdle();
+  await whenIdle();
 });
 
 afterEach(() => {
@@ -37,24 +41,25 @@ describe('题库首屏与渲染', () => {
     expect(quiz.bank.items.length).toBe(30);
     expect(quiz.bank.total).toBe(70);
     expect(quiz.statText).toContain('全部题目');
-    expect(quiz.boxHtml).toContain('class="card"');
-    expect(quiz.boxHtml).toContain('data-a="next"');
-    expect(quiz.boxHtml).toContain('q-dock');
+    expect(quiz.boxView.kind).toBe('question');
+    expect(quiz.boxView.pos).toBe(1);
+    expect(quiz.boxView.total).toBe(70);
+    expect(quiz.boxView.options.length).toBeGreaterThan(0);
   });
 
   it('标签目录到位后暴露章节与合并后的知识点组', async () => {
-    await quiz.whenIdle();
-    expect(quiz.chapters.map(c => c.key)).toEqual(['c01', 'c02']);
+    await whenIdle();
+    expect(useTagsStore().chapters.map(c => c.key)).toEqual(['c01', 'c02']);
     // 两个章节下的同名知识点「知识点甲」合并为一组。
-    const groups = quiz.pointGroups;
+    const groups = useTagsStore().pointGroups;
     expect(groups.merged).toBe(true);
     expect(groups.groups.length).toBe(1);
     expect(groups.groups[0].keys).toEqual(['p01', 'p02']);
   });
 
   it('题型计数优先用后端 typeCounts', () => {
-    expect(quiz.currentTypeCounts.single).toBe(66);
-    expect(quiz.currentTypeCounts.short).toBe(2);
+    expect(useBankStore().currentTypeCounts.single).toBe(66);
+    expect(useBankStore().currentTypeCounts.short).toBe(2);
   });
 
   it('加载失败给出可重试的状态卡', async () => {
@@ -62,9 +67,9 @@ describe('题库首屏与渲染', () => {
     const retry = setupApp({ rejectQuestions: { status: 503, code: 'boom', message: '后端炸了' } });
     const store = useQuizStore();
     await store.bootstrap();
-    await store.whenIdle();
+    await whenIdle();
     expect(store.bank.error).toBeTruthy();
-    expect(store.boxHtml).toContain('重试加载');
+    expect(store.boxView.kind).toBe('bankError');
     expect(store.statText).toContain('加载失败');
     retry.restore();
     env = retry;
@@ -93,7 +98,7 @@ describe('判题、判题锁与导航', () => {
     quiz.chooseKey(quiz.displayOptionsOf(q)[3].key);
     expect(quiz.st.attempts[q.id].total).toBe(first);
     expect(quiz.currentJudgedLocked).toBe(true);
-    expect(quiz.boxHtml).toContain('本题已判定，翻题后可重做');
+    expect(quiz.boxView.lockedBar).toBe(true);
   });
 
   it('答错停在当前题并计入错题集', () => {
@@ -103,12 +108,12 @@ describe('判题、判题锁与导航', () => {
     expect(quiz.filters.verdict.ok).toBe(false);
     expect(quiz.st.wrong[q.id]).toBeTruthy();
     expect(quiz.st.idx).toBe(0);
-    expect(quiz.boxHtml).toContain('✘ 答错了');
+    expect(quiz.boxView.verdict.main).toContain('✘ 答错了');
   });
 
   it('多选题提交才判定', async () => {
     quiz.setKeyword('多选题干');
-    await quiz.whenIdle();
+    await whenIdle();
     const q = quiz.currentQuestion;
     expect(q.type).toBe('multi');
     const disp = quiz.displayOptionsOf(q);
@@ -124,7 +129,7 @@ describe('判题、判题锁与导航', () => {
 
   it('填空题自动判定 + 草稿落盘 + 判定后只读', async () => {
     quiz.setKeyword('填空');
-    await quiz.whenIdle();
+    await whenIdle();
     const q = quiz.currentQuestion;
     expect(q.type).toBe('blank');
     const progress = useProgressStore();
@@ -133,14 +138,14 @@ describe('判题、判题锁与导航', () => {
     quiz.judgeBlank(q, 'Communicative!');
     expect(quiz.filters.verdict.ok).toBe(true);
     expect(quiz.currentJudgedLocked).toBe(true);
-    expect(quiz.boxHtml).toContain('readonly aria-readonly="true"');
-    expect(quiz.boxHtml).toContain('本题已判定，翻题后可重做');
+    expect(quiz.boxView.note.readonly).toBe(true);
+    expect(quiz.boxView.lockedBar).toBe(true);
   });
 
   it('严格模式下大小写与标点不再被忽略', async () => {
     quiz.setAnswerMode('strict');
     quiz.setKeyword('填空');
-    await quiz.whenIdle();
+    await whenIdle();
     const q = quiz.currentQuestion;
     quiz.judgeBlank(q, 'Communicative');
     expect(quiz.filters.verdict.ok).toBe(false);
@@ -156,16 +161,16 @@ describe('判题、判题锁与导航', () => {
 
   it('自评 C / X 与显示答案', async () => {
     quiz.setKeyword('简答');
-    await quiz.whenIdle();
+    await whenIdle();
     const q = quiz.currentQuestion;
     expect(q.type).toBe('short');
     quiz.reveal(q);
     expect(quiz.st.revealed[q.id]).toBe(1);
-    expect(quiz.boxHtml).toContain('✔ 我答对了');
+    expect(quiz.boxView.mainButtons.some(b => b.action === 'self-ok' && b.label === '✔ 我答对了')).toBe(true);
     quiz.markByKey(true);
     expect(quiz.st.right[q.id]).toBe(1);
     quiz.setKeyword('填空');
-    await quiz.whenIdle();
+    await whenIdle();
     const blank = quiz.currentQuestion;
     quiz.reveal(blank);
     quiz.markByKey(false);
@@ -176,7 +181,7 @@ describe('判题、判题锁与导航', () => {
     const q = quiz.currentQuestion;
     quiz.toggleWrongSet(q);
     expect(quiz.st.wrong[q.id]).toBeTruthy();
-    expect(quiz.boxHtml).toContain('在错题集中');
+    expect(quiz.boxView.metaTags.some(t => t.text === '在错题集中')).toBe(true);
     quiz.toggleWrongSet(q);
     expect(quiz.st.wrong[q.id]).toBeFalsy();
     expect(quiz.st.right[q.id]).toBe(1);
@@ -184,7 +189,7 @@ describe('判题、判题锁与导航', () => {
 
   it('翻到列表末尾时预取下一页', async () => {
     for (let i = 0; i < 24; i++) quiz.next();
-    await quiz.whenIdle();
+    await whenIdle();
     const calls = env.api.methodOf('/questions');
     expect(calls.some(c => c.query.offset === '30')).toBe(true);
     expect(quiz.bank.items.length).toBeGreaterThan(30);
@@ -206,12 +211,12 @@ describe('集合与筛选', () => {
     const first = quiz.currentQuestion;
     progress.recordAttempt(first, false, 'B');
     quiz.setCollection('wrong');
-    await quiz.whenIdle();
+    await whenIdle();
     const call = env.api.methodOf('/questions').slice(-1)[0];
     expect(call.query.order).toBe('ids');
     expect(call.query.ids.startsWith('test:')).toBe(true);
     expect(quiz.poolList.map(q => q.id)).toContain(first.id);
-    expect(quiz.sortWrapVisible).toBe(true);
+    expect(quiz.isWrongCollection).toBe(true);
     expect(quiz.wrongToolsVisible).toBe(true);
   });
 
@@ -220,7 +225,7 @@ describe('集合与筛选', () => {
     const first = quiz.currentQuestion;
     progress.recordAttempt(first, false, 'B');
     quiz.setCollection('remain');
-    await quiz.whenIdle();
+    await whenIdle();
     const call = env.api.methodOf('/questions').slice(-1)[0];
     expect(call.query.exclude).toContain(`test:${first.id}`);
     expect(quiz.poolList.some(q => q.id === first.id)).toBe(false);
@@ -231,7 +236,7 @@ describe('集合与筛选', () => {
 
   it('关键词筛选改后端参数并重建窗口', async () => {
     quiz.setKeyword('题目 7');
-    await quiz.whenIdle();
+    await whenIdle();
     const call = env.api.methodOf('/questions').slice(-1)[0];
     expect(call.query.kw).toBe('题目 7');
     expect(quiz.poolList.length).toBeGreaterThan(0);
@@ -240,48 +245,108 @@ describe('集合与筛选', () => {
 
   it('随机顺序带 seed，重排换 seed', async () => {
     quiz.shuffle();
-    await quiz.whenIdle();
+    await whenIdle();
     const first = env.api.methodOf('/questions').slice(-1)[0];
     expect(first.query.order).toBe('rand');
     expect(first.query.seed).toContain('test:');
     quiz.shuffle();
-    await quiz.whenIdle();
+    await whenIdle();
     const second = env.api.methodOf('/questions').slice(-1)[0];
     expect(second.query.seed).not.toBe(first.query.seed);
   });
 
   it('章节筛选清跨章知识点并按章拉题', async () => {
     const filters = useFiltersStore();
-    quiz.togglePointPill('p01,p02');
+    useTagsStore().togglePointPill('p01,p02');
     expect(quiz.st.points).toEqual(['p01', 'p02']);
-    quiz.setChapter('c02');
+    useTagsStore().setChapter('c02');
     expect(quiz.st.points).toEqual(['p02']);
     expect(filters.pointSearch).toBe('');
-    await quiz.whenIdle();
+    await whenIdle();
     const call = env.api.methodOf('/questions').slice(-1)[0];
     expect(call.query.chapter).toBe('c02');
     expect(call.query.points).toBe('p02');
   });
 
   it('知识点胶囊搜索只过滤不改已选', () => {
-    quiz.togglePointPill('p01');
+    useTagsStore().togglePointPill('p01');
     const filters = useFiltersStore();
     filters.pointSearch = '不存在的知识点';
-    expect(quiz.pointGroups.groups.length).toBe(0);
+    expect(useTagsStore().pointGroups.groups.length).toBe(0);
     expect(quiz.st.points).toEqual(['p01']);
     filters.pointSearch = '第一章';
-    expect(quiz.pointGroups.groups.length).toBe(1);
+    expect(useTagsStore().pointGroups.groups.length).toBe(1);
   });
 
   it('统计弹窗给出总览与按章正确率', () => {
     const progress = useProgressStore();
+    const ui = useUiStore();
+    const tags = useTagsStore();
     progress.recordAttempt(quiz.poolList[0], true, 'A');
     quiz.openStatsModal();
-    expect(useUiStore().modal).toBe('stats');
-    expect(quiz.statsHtml).toContain('stats-overview');
-    expect(quiz.statsHtml).toContain('按章节正确率');
-    expect(quiz.statsHtml).toContain('chapter-stat');
-    quiz.statsAction('close');
-    expect(useUiStore().modal).toBe('');
+    expect(ui.modal).toBe('stats');
+    expect(tags.statsOverview).toMatchObject({ total: 70, practiced: 1, correct: 1, rate: 100 });
+    expect(tags.chapterStats.map(c => c.key)).toEqual(['c01', 'c02']);
+    expect(tags.chapterStats[0]).toMatchObject({ key: 'c01', name: '第一章', practiced: 1, correct: 1, rate: 100 });
+    ui.statsAction('close');
+    expect(ui.modal).toBe('');
+  });
+});
+
+describe('体验优化回归', () => {
+  it('剩余题手动加错题集后当前会话内仍保留，翻页返回仍可见', async () => {
+    quiz.setCollection('remain');
+    await whenIdle();
+    const q = quiz.currentQuestion;
+    expect(q).toBeTruthy();
+    quiz.toggleWrongSet(q);
+    expect(quiz.st.wrong[q.id]).toBeTruthy();
+    expect(quiz.filters.sessionKeptHas(quiz.activeKey, q.id)).toBe(true);
+    expect(quiz.poolList.some(item => item.id === q.id)).toBe(true);
+    expect(quiz.currentQuestion.id).toBe(q.id);
+    quiz.next();
+    await whenIdle();
+    expect(quiz.currentQuestion.id).not.toBe(q.id);
+    quiz.prev();
+    await whenIdle();
+    expect(quiz.currentQuestion.id).toBe(q.id);
+  });
+
+  it('清空会话保留并重载后剩余题从列表与 exclude 中消失', async () => {
+    quiz.setCollection('remain');
+    await whenIdle();
+    const q = quiz.currentQuestion;
+    quiz.markStar(q);
+    expect(quiz.poolList.some(item => item.id === q.id)).toBe(true);
+    // 模拟刷新：模块级 sessionKept 不持久化，重新加载会按错题规则排除该题。
+    useFiltersStore().clearAllSessionKept();
+    quiz.startBankReload();
+    await whenIdle();
+    expect(quiz.poolList.some(item => item.id === q.id)).toBe(false);
+    expect(quiz.remainExcludeForQuery()).toContain(q.id);
+    const call = env.api.methodOf('/questions').slice(-1)[0];
+    expect(String(call.query.exclude || '')).toContain(`test:${q.id}`);
+  });
+
+  it('切科与同科切换记录最后科目，且不把记录写进 st / 同步状态', async () => {
+    env.restore();
+    env = setupApp({ subjects: [
+      { key: 'a', name: '科目甲', questionCount: 5 },
+      { key: 'b', name: '科目乙', questionCount: 5 },
+    ] });
+    quiz = useQuizStore();
+    await quiz.bootstrap();
+    await whenIdle();
+    expect(readLastSubjectKey()).toBe('a');
+    const stBefore = JSON.stringify(quiz.st);
+    expect(quiz.switchSubject('a', { history: false })).toBe(true);
+    expect(readLastSubjectKey()).toBe('a');
+    expect(JSON.stringify(quiz.st)).toBe(stBefore);
+    expect(quiz.switchSubject('b', { history: false })).toBe(true);
+    await whenIdle();
+    expect(readLastSubjectKey()).toBe('b');
+    expect(quiz.activeKey).toBe('b');
+    expect(JSON.stringify(quiz.st)).not.toContain('last-subject');
+    expect(JSON.stringify(quiz.st.sync)).not.toContain('last-subject');
   });
 });

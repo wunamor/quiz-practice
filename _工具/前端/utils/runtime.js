@@ -1,4 +1,6 @@
 // 运行时配置：由 index.html 先加载的 ./config.js 注入 window.__QUIZ_CONFIG__。
+import { LAST_SUBJECT_KEY } from './constants.js';
+
 const DEFAULT_UI_CONFIG = {compact: true, modules: {}, compactModules: {}};
 
 function normalizeSubjects(list) {
@@ -58,6 +60,25 @@ export function readSubjectFromUrl() {
     if (!m) return '';
     return decodeURIComponent(String(m[1]).replace(/\+/g, ' '));
   } catch (e) { return ''; }
+}
+
+// 读取上次答题的科目 key（仅本机 localStorage）；无记录或存储异常时返回空串。
+export function readLastSubjectKey() {
+  try {
+    if (typeof localStorage === 'undefined') return '';
+    const v = localStorage.getItem(LAST_SUBJECT_KEY);
+    return typeof v === 'string' ? v : '';
+  } catch (e) { return ''; }
+}
+
+// 记录上次答题的科目 key；空值与存储异常（隐私模式/配额拒绝）静默忽略。
+export function writeLastSubjectKey(key) {
+  try {
+    const k = String(key == null ? '' : key).trim();
+    if (!k || typeof localStorage === 'undefined') return false;
+    localStorage.setItem(LAST_SUBJECT_KEY, k);
+    return true;
+  } catch (e) { return false; }
 }
 
 // 写回 ?subject=<key>：保留其余查询参数与 hash，旧链接格式不变。

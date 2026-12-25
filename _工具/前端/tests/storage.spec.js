@@ -1,8 +1,10 @@
 // 存储核心与科目隔离：规范化、按题合并、旧中文键迁移、本地滚动快照。
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { QuizCore } from '../utils/storage/core.js';
 import { QuizLocal } from '../utils/storage/local.js';
 import { legacyLocalKeys, lsKeyFor, migrateLocalKeys } from '../stores/catalog.js';
+import { LAST_SUBJECT_KEY } from '../utils/constants.js';
+import { readLastSubjectKey, writeLastSubjectKey } from '../utils/runtime.js';
 
 const base = () => QuizCore.normalizeState({});
 
@@ -146,5 +148,28 @@ describe('本地滚动快照', () => {
     expect(res.added).toBe(true);
     const text = snaps.readText(res.slot);
     expect(JSON.parse(text).idx).toBe(4);
+  });
+});
+
+describe('最后答题科目本地记录', () => {
+  it('正常读写仅落在 xxtquiz::last-subject，空值不写', () => {
+    localStorage.clear();
+    expect(readLastSubjectKey()).toBe('');
+    expect(writeLastSubjectKey('')).toBe(false);
+    expect(localStorage.getItem(LAST_SUBJECT_KEY)).toBe(null);
+    expect(writeLastSubjectKey(' xi-econ ')).toBe(true);
+    expect(localStorage.getItem(LAST_SUBJECT_KEY)).toBe('xi-econ');
+    expect(localStorage.length).toBe(1);
+    expect(readLastSubjectKey()).toBe('xi-econ');
+    localStorage.clear();
+  });
+
+  it('存储异常时读写静默回退', () => {
+    const getSpy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied'); });
+    expect(readLastSubjectKey()).toBe('');
+    getSpy.mockRestore();
+    const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+    expect(writeLastSubjectKey('a')).toBe(false);
+    setSpy.mockRestore();
   });
 });

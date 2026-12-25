@@ -1410,12 +1410,22 @@ def write_spa_static(legacy=False):
     if not out_path:
         return None
     redirect_path = os.path.join(deploy_dir, 'index.html')
+    # 根跳转：带显式 query/hash 原样交给 /quiz/；无参数时优先按本机记录跳回上次科目，否则回 /quiz/。
+    redirect_script = (
+        '(function () {\n'
+        '  if (location.search || location.hash) { location.replace("/quiz/" + location.search + location.hash); return; }\n'
+        '  var key = "";\n'
+        '  try { key = localStorage.getItem("xxtquiz::last-subject") || ""; } catch (e) {}\n'
+        '  if (key) { location.replace("/quiz/?subject=" + encodeURIComponent(key)); return; }\n'
+        '  location.replace("/quiz/");\n'
+        '})();'
+    )
     redirect = (
         '<!doctype html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
         '<meta http-equiv="refresh" content="0; url=/quiz/">\n'
         '<title>期末刷题</title>\n'
-        '<script>location.replace("/quiz/" + location.search + location.hash);</script>\n'
+        '<script>\n' + redirect_script + '\n</script>\n'
         '</head>\n<body>\n<p>正在前往 <a href="/quiz/">/quiz/</a> …</p>\n</body>\n</html>\n'
     )
     with open(redirect_path, 'w', encoding='utf-8') as f:

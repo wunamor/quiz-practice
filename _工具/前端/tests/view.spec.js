@@ -1,4 +1,6 @@
 // 组件装配回归：挂载 QuizView 后检查 DOM 结构、事件委托、快捷键与抽屉/弹窗开合。
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
@@ -6,9 +8,14 @@ import { createPinia, setActivePinia } from 'pinia';
 import { createRouter, createMemoryHistory } from 'vue-router';
 import QuizView from '../views/QuizView.vue';
 import { setupApp } from './helpers/harness.js';
+import { makeQuestion } from './helpers/fakeApi.js';
+import { whenIdle } from './helpers/quizTestProbes.js';
+import { installWindowApi, removeWindowApi } from './helpers/windowApi.js';
 import { useQuizStore, resetQuizModuleForTest } from '../stores/quiz.js';
 import { useUiStore } from '../stores/ui.js';
 import { useFiltersStore } from '../stores/filters.js';
+import { useProgressStore } from '../stores/progress.js';
+import { useBackupStore } from '../stores/backup.js';
 import { resetCloudForTest } from '../stores/cloud.js';
 
 let env = null;
@@ -23,13 +30,15 @@ function makeRouter() {
 
 async function mountView(route = '/') {
   setActivePinia(createPinia());
+  // 兼容旧调试接口：测试挂载前安装 window.__api（生产 QuizView 不再暴露）。
+  installWindowApi();
   const router = makeRouter();
   await router.push(route);
   await router.isReady();
   const app = mount(QuizView, { attachTo: document.body, global: { plugins: [router] } });
   const quiz = useQuizStore();
   await nextTick();
-  await quiz.whenIdle();
+  await whenIdle();
   return { app, quiz, router };
 }
 
@@ -40,6 +49,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   if (wrapper) { wrapper.unmount(); wrapper = null; }
+  removeWindowApi();
   document.body.innerHTML = '';
   document.body.className = '';
   document.body.removeAttribute('data-ui-hide');
@@ -86,7 +96,9 @@ describe('页面骨架', () => {
     expect(quiz.st.mode).toBe('mem');
     expect(document.querySelector('#box .opt.readonly')).toBeTruthy();
     expect(document.querySelector('#box .ans').style.display).toBe('block');
-    expect(quiz.boxHtml).not.toContain('data-a="reveal"');
+    expect(document.querySelector('#box [data-a="reveal"]')).toBeNull();
+    expect(quiz.boxView.kind).toBe('question');
+    expect(quiz.boxView.mem).toBe(true);
   });
 
   it('路由预设切到刷题模式', async () => {
@@ -95,6 +107,20 @@ describe('页面骨架', () => {
     const quiz = useQuizStore();
     expect(quiz.st.mode).toBe('quiz');
     expect(document.querySelector('#box [data-a="reveal"]')).toBeTruthy();
+  });
+
+  it('测试 helper 安装并清理 window.__api 兼容接口', async () => {
+    const r = await mountView('/practice');
+    wrapper = r.app;
+    expect(window.__api).toBeTruthy();
+    expect(window.__api.subjectKey()).toBe('test');
+    expect(window.__api.bank().length).toBeGreaterThan(0);
+    expect(window.__api.boxView().kind).toBe('question');
+    expect(document.querySelector('#box .card')).toBeTruthy();
+    expect(window.__api.pointGroups().groups.length).toBeGreaterThan(0);
+    expect(window.__api.stores.quiz).toBe(r.quiz);
+    removeWindowApi();
+    expect(window.__api).toBeUndefined();
   });
 });
 
@@ -117,14 +143,96 @@ describe('题卡交互委托', () => {
     const ui = useUiStore();
     await document.querySelector('#box .qpos-btn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await nextTick();
-    await r.quiz.whenIdle();
+    await whenIdle();
+    await nextTick();
     expect(ui.modal).toBe('jump');
     expect(document.querySelector('#jumpModal').hidden).toBe(false);
     expect(document.querySelector('#jumpGrid .jump-item')).toBeTruthy();
+    // 题型胶囊、图例与网格都由 Vue 模板渲染（不再走 v-html 字符串）。
+    const shortPill = document.querySelector('#jumpTypes .jump-type-pill[data-jt="short"]');
+    expect(shortPill).toBeTruthy();
+    expect(shortPill.getAttribute('aria-pressed')).toBe('false');
+    expect(shortPill.title).toContain('共 2 题');
+    expect(document.querySelector('#jumpLegend .jdot.todo')).toBeTruthy();
+    const first = document.querySelector('#jumpGrid .jump-item');
+    expect(first.dataset.jumpIdx).toBe('0');
+    expect(first.dataset.jumpId).toBe('1');
+    expect(first.classList.contains('is-todo')).toBe(true);
+    expect(first.classList.contains('is-current')).toBe(true);
+    expect(first.getAttribute('aria-current')).toBe('true');
+    expect(first.getAttribute('aria-label')).toBe('第 1 题，未做，当前题');
+    expect(document.getElementById('jumpPager').hidden).toBe(true);
     const mask = document.querySelector('#jumpModal');
     mask.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await nextTick();
     expect(ui.modal).toBe('');
+  });
+
+  it('题型胶囊过滤网格并同步 aria-pressed 与当前题状态', async () => {
+    wrapper = (await mountView('/practice')).app;
+    const quiz = useQuizStore();
+    quiz.openJumpModal();
+    await whenIdle();
+    await nextTick();
+    document.querySelector('#jumpTypes .jump-type-pill[data-jt="short"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+    expect(quiz.jump.types).toEqual(['short']);
+    const pressed = document.querySelector('#jumpTypes .jump-type-pill[data-jt="short"]');
+    expect(pressed.getAttribute('aria-pressed')).toBe('true');
+    expect(pressed.title).toContain('点击取消');
+    const items = Array.from(document.querySelectorAll('#jumpGrid .jump-item'));
+    expect(items.map(b => b.dataset.jumpIdx)).toEqual(['3', '4']);
+    expect(items.map(b => b.dataset.jumpId)).toEqual(['4', '5']);
+    expect(quiz.st.types).toEqual([]);
+    // 再次点击取消过滤，恢复整屏题号。
+    pressed.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+    expect(quiz.jump.types).toEqual([]);
+    expect(document.querySelectorAll('#jumpGrid .jump-item').length).toBe(70);
+  });
+
+  it('分页、定位与点击题号跳转都由模板事件绑定驱动', async () => {
+    env.restore();
+    env = setupApp({ questions: Array.from({ length: 120 }, (_, i) => makeQuestion(i + 1)) });
+    wrapper = (await mountView('/practice')).app;
+    const quiz = useQuizStore();
+    const ui = useUiStore();
+    quiz.openJumpModal();
+    await whenIdle();
+    await nextTick();
+    const pager = document.getElementById('jumpPager');
+    expect(pager.hidden).toBe(false);
+    expect(pager.querySelector('.jump-page-note').textContent).toContain('第 1 / 2 屏');
+    expect(pager.querySelector('[data-jp="prev"]').disabled).toBe(true);
+    expect(document.querySelectorAll('#jumpGrid .jump-item').length).toBe(100);
+    // 下一页 → 第 2 屏从 101 号开始。
+    pager.querySelector('[data-jp="next"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+    expect(document.querySelector('#jumpPager .jump-page-note').textContent).toContain('第 2 / 2 屏');
+    expect(document.querySelector('#jumpPager [data-jp="next"]').disabled).toBe(true);
+    expect(document.querySelectorAll('#jumpGrid .jump-item').length).toBe(20);
+    expect(document.querySelector('#jumpGrid .jump-item').dataset.jumpIdx).toBe('100');
+    // 上一页回到第 1 屏。
+    document.querySelector('#jumpPager [data-jp="prev"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+    expect(quiz.jump.page).toBe(0);
+    // 输入框 + 定位按钮：翻到 105 号所在第 2 屏。
+    document.getElementById('jumpGoto').value = '105';
+    document.querySelector('#jumpPager [data-jp="goto"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+    expect(quiz.jump.page).toBe(1);
+    expect(document.querySelector('#jumpGrid .jump-item').dataset.jumpIdx).toBe('100');
+    // 定位回第 1 屏后点击第 6 题（idx=5）应真正跳转并关闭弹窗。
+    document.getElementById('jumpGoto').value = '5';
+    document.querySelector('#jumpPager [data-jp="goto"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+    expect(quiz.jump.page).toBe(0);
+    document.querySelector('#jumpGrid .jump-item[data-jump-idx="5"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await whenIdle();
+    await nextTick();
+    expect(ui.modal).toBe('');
+    expect(quiz.currentQuestion.id).toBe(6);
+    expect(quiz.posNum).toBe(6);
   });
 
   it('草稿输入落盘但不重绘（光标不被打断）', async () => {
@@ -132,7 +240,7 @@ describe('题卡交互委托', () => {
     wrapper = r.app;
     const quiz = r.quiz;
     quiz.setKeyword('填空');
-    await quiz.whenIdle();
+    await whenIdle();
     const ta = document.querySelector('#box textarea[data-note]');
     expect(ta).toBeTruthy();
     const html = document.querySelector('#box').innerHTML;
@@ -140,8 +248,8 @@ describe('题卡交互委托', () => {
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     await nextTick();
     expect(quiz.st.notes[quiz.currentQuestion.id]).toBe('communicative');
-    // 输入不触发重绘：DOM 节点仍是同一个，草稿内容也不会被 v-html 覆盖
-    expect(document.querySelector('#box')).toBe(document.querySelector('#box'));
+    // 输入不触发重绘：textarea 节点仍是同一个，草稿内容不会被快照覆盖
+    expect(document.querySelector('#box textarea[data-note]')).toBe(ta);
     expect(document.querySelector('#box textarea[data-note]').value).toBe('communicative');
     expect(html).toContain('textarea');
   });
@@ -151,7 +259,7 @@ describe('题卡交互委托', () => {
     wrapper = r.app;
     const quiz = r.quiz;
     quiz.setKeyword('填空');
-    await quiz.whenIdle();
+    await whenIdle();
     await nextTick();
     const ta = document.querySelector('#box textarea[data-note]');
     expect(document.activeElement).toBe(ta);
@@ -204,13 +312,13 @@ describe('快捷键', () => {
     expect(quiz.st.wrong[q.id]).toBeFalsy();
     expect(quiz.st.right[q.id]).toBe(1);
     quiz.setKeyword('简答');
-    await quiz.whenIdle();
+    await whenIdle();
     const short = quiz.currentQuestion;
     quiz.reveal(short);
     press('c');
     expect(quiz.st.right[short.id]).toBe(1);
     quiz.setKeyword('填空');
-    await quiz.whenIdle();
+    await whenIdle();
     const blank = quiz.currentQuestion;
     quiz.reveal(blank);
     press('x');
@@ -226,7 +334,7 @@ describe('快捷键', () => {
     wrapper = r.app;
     const quiz = r.quiz;
     quiz.setKeyword('填空');
-    await quiz.whenIdle();
+    await whenIdle();
     const ta = document.querySelector('#box textarea[data-note]');
     ta.value = 'communicative';
     ta.dispatchEvent(new Event('input', { bubbles: true }));
@@ -247,7 +355,7 @@ describe('快捷键', () => {
     expect(Object.keys(quiz.st.wrong).length).toBe(0);
     // 草稿框里的 Shift+Enter 保留换行，不判题也不翻题
     quiz.setKeyword('简答');
-    await quiz.whenIdle();
+    await whenIdle();
     const ta = document.querySelector('#box textarea[data-note]');
     ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true }));
     expect(quiz.filters.verdict).toBeFalsy();
@@ -337,14 +445,48 @@ describe('统计与记录弹窗', () => {
     wrapper = r.app;
     const quiz = r.quiz;
     quiz.applyModeSwitch('quiz');
-    await quiz.whenIdle();
+    await whenIdle();
+    useProgressStore().recordAttempt(quiz.currentQuestion, true, 'A');
+    quiz.st.chapter = 'c01';
     document.getElementById('statsBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await nextTick();
     expect(document.getElementById('statsModal').hidden).toBe(false);
-    expect(document.getElementById('statsBody').innerHTML).toContain('chapter-stats-grid');
+    const body = document.getElementById('statsBody');
+    expect(body.querySelectorAll('.stats-ov').length).toBe(5);
+    expect(body.querySelector('.stats-overview').textContent).toContain('总题数');
+    expect(body.querySelector('.chapter-stats-head').textContent).toContain('按章节正确率');
+    const c01 = body.querySelector('.chapter-stat[data-chapter="c01"]');
+    expect(c01).toBeTruthy();
+    expect(c01.classList.contains('active')).toBe(true);
+    expect(c01.dataset.total).toBe('68');
+    expect(c01.dataset.practiced).toBe('1');
+    expect(c01.dataset.correct).toBe('1');
+    expect(c01.dataset.rate).toBe('100');
+    expect(c01.querySelector('.cs-name').textContent).toBe('第一章');
+    expect(c01.querySelector('.cs-num').textContent).toContain('共 68 题 · 已练 1 · 做对 1');
+    expect(c01.querySelector('.cs-rate').classList.contains('none')).toBe(false);
+    expect(c01.querySelector('.cs-rate').textContent).toBe('100%');
+    const c02 = body.querySelector('.chapter-stat[data-chapter="c02"]');
+    expect(c02.classList.contains('active')).toBe(false);
+    expect(c02.dataset.rate).toBe('');
+    expect(c02.querySelector('.cs-rate').classList.contains('none')).toBe(true);
+    expect(c02.querySelector('.cs-rate').textContent).toBe('—');
     document.getElementById('statsClose').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await nextTick();
     expect(document.getElementById('statsModal').hidden).toBe(true);
+  });
+
+  it('无标签科目统计弹窗退回总体进度', async () => {
+    env.restore();
+    env = setupApp({ tags: { chapters: [], points: [], questions: {} } });
+    wrapper = (await mountView()).app;
+    useQuizStore().openStatsModal();
+    await nextTick();
+    const body = document.getElementById('statsBody');
+    expect(body.querySelectorAll('.stats-ov').length).toBe(5);
+    expect(body.querySelector('.chapter-stats-grid')).toBeFalsy();
+    expect(body.querySelector('.help-note').textContent).toContain('暂无考纲标签统计');
+    expect(body.querySelector('.stats-overview').textContent).toContain('—');
   });
 
   it('备份弹窗生成文本并支持快照恢复', async () => {
@@ -359,7 +501,7 @@ describe('统计与记录弹窗', () => {
     expect(document.querySelectorAll('#recordSnaps .snap-item').length).toBeGreaterThan(0);
     document.getElementById('recordExport').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await nextTick();
-    expect(quiz.recordMsg).toContain('已重新生成');
+    expect(useBackupStore().recordMsg).toContain('已重新生成');
   });
 
   it('重新刷题弹窗带备份勾选态', async () => {
@@ -374,5 +516,103 @@ describe('统计与记录弹窗', () => {
     document.getElementById('resetCancel').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await nextTick();
     expect(useUiStore().modal).toBe('');
+  });
+});
+
+describe('设置区下拉框单层边框', () => {
+  it('填空判定/自动备份间隔外层为 filter-select，复选框仍为 chk', async () => {
+    const r = await mountView();
+    wrapper = r.app;
+    const modeLabel = document.getElementById('cfgAnswerMode').closest('label');
+    const everyLabel = document.getElementById('cfgSyncEvery').closest('label');
+    expect(modeLabel.classList.contains('filter-select')).toBe(true);
+    expect(modeLabel.classList.contains('chk')).toBe(false);
+    expect(everyLabel.classList.contains('filter-select')).toBe(true);
+    expect(everyLabel.classList.contains('chk')).toBe(false);
+    expect(document.getElementById('cfgDropWrong').closest('label').classList.contains('chk')).toBe(true);
+    expect(document.getElementById('cfgAutoSync').closest('label').classList.contains('chk')).toBe(true);
+    const css = readFileSync(path.resolve(process.cwd(), 'styles', 'legacy.css'), 'utf8');
+    const m = /\.filter-select\{([^}]*)\}/.exec(css);
+    expect(m).toBeTruthy();
+    expect(m[1]).toContain('inline-flex');
+    expect(m[1]).not.toMatch(/\b(border|background)\s*:/);
+  });
+});
+
+describe('阶段 3B 模板化渲染契约', () => {
+  it('ContextBar 三段徽章与 .q-dock 三按钮结构正确', async () => {
+    const r = await mountView('/practice');
+    wrapper = r.app;
+    const ctx = document.getElementById('context');
+    expect(ctx.querySelector('.ctx-badge').textContent).toBe('全部题目');
+    expect(ctx.querySelector('.ctx-mode').textContent).toBe('刷题模式');
+    expect(ctx.querySelector('.ctx-filter').textContent).toBe('全部题型');
+    const dockBtns = document.querySelectorAll('#box .q-dock > button');
+    expect(dockBtns.length).toBe(3);
+    expect(dockBtns[0].dataset.a).toBe('prev');
+    expect(dockBtns[1].dataset.a).toBe('jump');
+    expect(dockBtns[2].dataset.a).toBe('next');
+  });
+
+  it('RichText 正确渲染内联代码与 Python/非 Python 代码块高亮', async () => {
+    env.restore();
+    const richQ = makeQuestion(1, {
+      stem: '运行 `x=1`：\n```python\n# hi\nif x == 1: print("ok")\n```\n```sql\nSELECT 1\n```',
+      options: [{ key: 'A', text: '返回 `ok`' }, { key: 'B', text: '报错' }],
+      answerLetters: 'A',
+      answer: '返回 `ok`',
+    });
+    env = setupApp({ questions: [richQ] });
+    wrapper = (await mountView('/practice')).app;
+    const stem = document.querySelector('#box .stem.rich-text');
+    expect(stem.querySelector('code.inline-code').textContent).toBe('x=1');
+    const pyPre = stem.querySelector('pre.code-block[data-lang="python"]');
+    expect(pyPre).toBeTruthy();
+    expect(pyPre.querySelector('.tok-com').textContent).toBe('# hi');
+    expect(pyPre.querySelector('.tok-kw').textContent).toBe('if');
+    expect(pyPre.querySelector('.tok-num').textContent).toBe('1');
+    expect(pyPre.querySelector('.tok-str').textContent).toBe('"ok"');
+    const sqlPre = stem.querySelector('pre.code-block[data-lang="sql"]');
+    expect(sqlPre).toBeTruthy();
+    expect(sqlPre.textContent).toBe('SELECT 1');
+    expect(sqlPre.querySelector('span')).toBeNull();
+    expect(document.querySelector('#box .opt-text code.inline-code').textContent).toBe('ok');
+  });
+
+  it('下一页加载失败时渲染 .card.pager-note 兄弟节点', async () => {
+    const r = await mountView('/practice');
+    wrapper = r.app;
+    r.quiz.bank.moreError = new Error('网络中断');
+    r.quiz.syncView();
+    await nextTick();
+    const boxChildren = Array.from(document.getElementById('box').children);
+    expect(boxChildren.map(el => el.className)).toEqual(['card', 'q-dock', 'card pager-note']);
+    expect(boxChildren[2].querySelector('[data-a="retry-more"]')).toBeTruthy();
+  });
+
+  it('模考选项点击、交卷与结果卡按钮均由模板事件驱动', async () => {
+    env.restore();
+    env = setupApp({ subject: { exam: { single: 3, multi: 1, judge: 1 } } });
+    const r = await mountView('/exam');
+    wrapper = r.app;
+    const quiz = r.quiz;
+    await whenIdle();
+    await nextTick();
+    expect(document.querySelector('#box .qhead-star')).toBeNull();
+    expect(document.querySelector('#box .card-meta')).toBeNull();
+    expect(document.querySelector('#box .exam-submit-btn')).toBeTruthy();
+    expect(document.querySelectorAll('#box .q-dock > button').length).toBe(3);
+    const firstOpt = document.querySelector('#box .opt[data-e-k]');
+    expect(firstOpt).toBeTruthy();
+    firstOpt.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+    expect(quiz.st.exam.no).toBe(1);
+    window.__setConfirm(true);
+    document.querySelector('#box [data-e="submit"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+    expect(quiz.st.exam.submit).toBe(true);
+    expect(document.querySelector('#box [data-e="again"]')).toBeTruthy();
+    expect(document.querySelector('#box [data-e="mem"]')).toBeTruthy();
+    expect(document.querySelector('#box [data-e="wrong"]')).toBeTruthy();
   });
 });

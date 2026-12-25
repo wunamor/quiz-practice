@@ -39,7 +39,7 @@
 │   ├── quiz_spa_template.html   ★旧版统一多科目单页模板（`--static-legacy` 应急回滚用，现行实现见 前端\）
 │   ├── local_preview_server.mjs  ★本地预发布预览服务（内存仓库 + 本地 questions.json，托管 _部署\quiz 构建产物并把 config.js 的 apiBase 改成同源）
 │   ├── quiz_server.py           旧单科离线页本地服务（兼容保留，不再作为启动入口）
-│   ├── 前端\                    ★统一 /quiz/ 的 Vue 3 + Vite 工程（layouts/views/components/stores/utils/apis/routers/styles/tests）；`stores\` = catalog/progress/filters/ui/cloud/quiz + 2026-12-24 拆出的 backup/exam/jump + 宿主桥 quizHost（详见 前端\README.md）
+│   ├── 前端\                    ★统一 /quiz/ 的 Vue 3 + Vite 工程（layouts/views/components/stores/utils/apis/routers/styles/tests）；`stores\` = 12 个 store（catalog/progress/filters/ui/cloud/quiz + 2026-12-24 起分阶段拆出的 bank/tags/backup/exam/jump/view）+ 宿主桥 quizHost（详见 前端\README.md）
 │   │   └── legacy\              旧单文件 SPA 的 6 个模块（bank / storage-core / storage-local / storage-cloud / storage-hybrid / cloud-ui），供 quiz_spa_template.html 内联
 │   ├── build_videos.py          JSON → 05-视频清单.md
 │   ├── 生成科目计划.py          批量生成各科目 00-复习计划.md
@@ -49,7 +49,7 @@
 │       ├── _ui_test.js          假 DOM 跑 刷题.html 的交互逻辑
 │       ├── _spa_test.js         假 DOM 跑**旧版**统一单页（`--static-legacy` 回滚路径）：分页、切科、模考、云同步、知识点胶囊/搜索、统计弹窗、筛选折叠、题号跳转、快捷键、备份
 │       ├── _cloud_test.js       前端存储模块单元测试（不启动浏览器）
-│       └── _local_preview_test.js 启动「启动刷题.cmd --port 0」校验本地预览页/构建产物/题库/标签/模考/隐藏云（31 checks）
+│       └── _local_preview_test.js 启动「启动刷题.cmd --port 0」校验本地预览页/构建产物/题库/标签/模考/隐藏云（33 checks）
 ├── 云端存储\                    ★云同步后端（VPS Node.js + OpenResty + MySQL，用法见 云端存储\说明.md）
 │   ├── index.js                 Node.js HTTP 服务入口；直接 `node index.js` 监听 HOST:PORT（默认 127.0.0.1:8787）
 │   ├── lib\                     errors / auth / db / repository / service / app（含 CORS 白名单与 OPTIONS 预检）
@@ -57,7 +57,7 @@
 │   ├── scripts\import_questions.mjs  把各科 数据\questions.json 导入 MySQL 并迁移旧中文科目记录
 │   ├── .env.example             环境变量名示例（不含真实值）
 │   └── 自测\                    memory-repository.js + api_test.js（不连 MySQL）
-├── _部署\index.html             ◇ 跳转页：保留 ?subject= / hash 跳转到 /quiz/
+├── _部署\index.html             ◇ 跳转页：保留 ?subject= / hash 跳转到 /quiz/；无参数时按本机 xxtquiz::last-subject 跳回上次科目，异常回退 /quiz/
 ├── _部署\quiz\                  ◇ `build_quiz.py --static` 跑 Vue 工程（`npm run build`）产出的统一单页应用：`index.html` + `assets\` + `config.js`（科目清单 / apiBase / 界面配置）
 ├── _部署仓库\                   发布脚本同步的目标 git 仓库（实际部署从这里 push）
 ├── 题目\                        ★各科题库统一放这里，一科一个目录
@@ -119,7 +119,7 @@
 node 自测\_ui_test.js                          # 单科模板交互回归：必须「全部通过」
 node 自测\_spa_test.js                         # 旧版统一单页（--static-legacy 路径）回归：必须 ALL PASSED
 node 自测\_cloud_test.js                       # 前端存储模块回归：必须「ALL PASSED」
-node 自测\_local_preview_test.js               # 本地预发布预览回归：真实启动 启动刷题.cmd --port 0，必须 ALL PASSED（31 checks）
+node 自测\_local_preview_test.js               # 本地预发布预览回归：真实启动 启动刷题.cmd --port 0，必须 ALL PASSED（33 checks）
 cd 前端; npm test                              # 统一 /quiz/ 的 Vue 工程回归（Vitest + jsdom + 假 /api/cloud）：必须全部 passed
 cd 前端; npm run build                         # 只构建前端（产物直接写 _部署\quiz\，config.js 仍由 build_quiz.py --static 写）
 cd ..\云端存储; node 自测\api_test.js          # 云端后端接口回归（内存仓库，不连 MySQL）
@@ -215,10 +215,11 @@ cd ..\云端存储; node scripts\import_questions.mjs  # 真实 MySQL 导入各�
 - **本地预发布预览（2026-12-22，2026-12-23 适配 Vue 产物）**：`启动刷题.cmd` 双击 → 无参数运行 `node _工具\local_preview_server.mjs --open`（有参数则原样透传，便于 `--port 0` 自测），控制台显示实际地址并自动开浏览器；找 Node 失败或服务退出非 0 时报错并 `pause`。服务复用 `云端存储\lib` 的 `createApp`/`createService` + `自测\memory-repository.js`，启动时用 `importBanks` 从本地 `题目\_科目索引.json`、各科 `questions.json`、`_考纲标签.json` 装载内存题库，不读 `.env`、不连 MySQL；`/quiz/` 起改为**多文件托管 `_部署\quiz\`**（`index.html` + `assets\*` + `config.js`，带 MIME 表与路径穿越防护），其中只把 `config.js` 里的 `apiBase` 改写成同源 `/api/cloud`，所以预览的是**当前工作区未发布版本**而非线上页面。`/` 与 `/quiz` 302 到 `/quiz/`（保留查询串），`/api/cloud/health` 返回 `{ok:false,local:true}` 让 SPA 隐藏云同步/登录入口，其余 `/api/cloud/*` 走内存后端；进度仍在 `localStorage`，默认 8765 被占用最多顺延 20 个端口，`--port 0` 取随机端口且不自动开浏览器。`quiz_server.py` 仅保留为旧单科离线页入口。
 - **统一 `/quiz/` 前端工程（2026-12-23 重构）**：现行实现是 `_工具\前端\` 的 Vue 3 + Vite + Vue Router + Pinia（Element Plus 按需引入，仅用于通用交互组件）；目录分层 `layouts/views/components/composables/stores/utils/apis/routers/styles/tests`，细节与约束见 `_工具\前端\README.md`。要点：
   - `build_quiz.py --static` 先隐藏执行 `npm run build`（Vite `base:'/quiz/'`，产物直接写 `_部署\quiz\`），再写 `_部署\quiz\config.js`（`window.__QUIZ_CONFIG__ = {subjects, apiBase, uiConfig}`，取自 `题目\_科目索引.json` + `_工具\ui_config.json`）；构建失败即报错退出，不产出半成品页面。`--static-legacy` 保留旧的单文件内联路径。**注意 `npm run build` 本身不写 `config.js`（那是 `public\config.js` 空科目占位），所以本地回归与发布都必须走 `build_quiz.py --static`（或内部调用它的 `发布.ps1`），否则 `_local_preview_test.js` 的 config.js 检查会误报。**
-  - **`stores\quiz.js` 渐进式拆分（2026-12-24）**：把四类职责从 quiz 巨型 store 拆出——自动云同步**下沉到 `cloud.js`**，备份/本地快照 → **`backup.js`**，全真模考 → **`exam.js`**，题号跳转 → **`jump.js`**，并新增**宿主桥 `quizHost.js`**。`quiz.js` 保留同名转发 getter/action 门面，组件与 `window.__api` 调用面**零改动**；`quiz.js` 约 2413 → 1886 行。依赖单向无静态环：`quiz → {cloud, backup, exam, jump}`、`backup/exam/jump → quizHost 运行时注入闭包`、`jump → exam`，子 store 绝不 import `quiz.js`；核心能力经 `ensureQuizHost()`（幂等、`bootstrap/switchSubject` 与每个转调门面都会调）注入，沿用既有 `setCloudHooks` 约定。渲染管线（`renderExamView`/`examClick`/`jumpView` 编排）仍在 `quiz.js`。模块级 `AbortController`/在途 Promise/定时器/`salt` 配 `resetExamForTest()/resetJumpForTest()` 与 `resetCloudForTest()` 清理，`pendingPromises()/whenIdle()` 聚合各子 store 的 `pendingList()`。每阶段全绿后 `stores\` 备份在 `_备份\refactor-phase{1,2,3,4}-stores\`（`_备份` 不发布）。详见 `_工具\前端\README.md` 三/四节。
+  - **`stores\quiz.js` 渐进式拆分**：2026-12-24 起分阶段把自动云同步下沉 `cloud.js`，备份/快照 → `backup.js`，模考 → `exam.js`，题号跳转 → `jump.js`，标签/统计 → `tags.js`，题库窗口/分页/锚定 → `bank.js`，视图渲染/填空聚焦 → `view.js`，并新增宿主桥 `quizHost.js`；`quiz.js` 保留同名转发 getter/action 门面（约 1,103 行），判题锁、导航、模式/重置编排与跨 store 渲染编排仍在核心，组件与 `window.__api` 调用面零改动。依赖单向无静态环：`quiz → {bank, tags, view, cloud, backup, exam, jump}`，子 store 之间只允许单向依赖（如 `view → {bank, tags, exam}`、`jump → {exam, cloud, ui}`、`backup → cloud`），需要核心状态机/保存/重绘时一律经 `quizHost.js` 运行时注入闭包，子 store 绝不 import `quiz.js`；核心能力经 `ensureQuizHost()`（幂等、`bootstrap/switchSubject` 与每个转调门面都会调）注入，沿用既有 `setCloudHooks` 约定。模块级 `AbortController`/在途 Promise/定时器/`salt` 配 `resetBankForTest()/resetTagsForTest()/resetExamForTest()/resetJumpForTest()` 与 `resetCloudForTest()` 清理，`resetQuizModuleForTest()` 统一调用并清空 `filters` 会话保留集；`pendingPromises()/whenIdle()` 聚合各子 store 的 `pendingList()`。阶段 1–4 的 `stores\` 备份在 `_备份\refactor-phase{1,2,3,4}-stores\`（`_备份` 不发布）。详见 `_工具\前端\README.md` 三/四节。
+  - **三项体验优化（2026-12-25）**：① 上次答题科目 `xxtquiz::last-subject` 仅存本机（不进入 `st` / 备份 / 云同步），`switchSubject()` 成功走同科分支或完成切换时写入；根 `_部署\index.html` 有 `location.search || location.hash` 时原样转发，否则按该键跳 `/quiz/?subject=<encodeURIComponent(key)>`，无记录/异常回退 `/quiz/`，保留 `meta refresh`。②「剩余题」手动加入错题集（`markStar` / `toggleWrongSet` / `S` / 星标）写 `filters.sessionKeptAdd`，当前会话翻页返回仍可见，刷新后按错题规则移出。③ 设置区 `#cfgAnswerMode` / `#cfgSyncEvery` 外层标签改 `label.filter-select`（无边框/无背景，单层边框），复选框仍用 `.chk`；桌面设置面板与移动端抽屉共用。回归：`npm test` 137/137、`_local_preview_test.js` 33/33、`build_quiz.py --static` 全绿。
   - 科目仍走 `?subject=<key>`；hash 路由 `/#/practice|memory|exam|wrong|wrong-book|hot|search` 只映射模式预设，旧链接照用。
   - **随机顺序题号口径（2026-12-24）**：随机顺序（仅 `all/remain/hot` 的 `order=rand`；`wrong/wrongRemain` 固定 `order=ids` 不受影响）下，当前随机结果列表 `retRanList` 就是题序——卡片头题号 `posNum`、题号弹窗网格、`jumpGotoNumber`、点击跳转统一取当前 `retRanList` 的下标（展示从 1 开始），进度条与 `showEndHint` 节流用出场位置 `orderPos`；刷新/重新进入时随机模式忽略 `lastId` 断点恢复（`startBankReload` 消费 `restoreLastIdPending` 时 `st.idx` 置 0），直接显示新 `retRanList` 第一题，顺序模式仍保留 `lastId` 恢复。`jump.items` 保留当前出场顺序索引（随机时与 `/questions` 同 seed），网格点击走 `data-jump-idx` → `jumpTo(idx)` 按出场下标 `ensureWindowAt` 锚定；不再额外请求 `order=seq` 的 `/question-index`（无 `seqItems/seqTotal/seqKey/seqError/seqLoading`、`ensureSeqIndex`、`jumpToId`）。详见 `_工具\前端\README.md` 三节。
-  - 题卡 / 选项 / 知识点胶囊 / 吸底栏 / 弹窗的 HTML 由 `utils\render.js` 生成 + `v-html` 渲染，事件走委托，**目的是逐字保留 `styles\legacy.css` 的 DOM 契约与「输入草稿不触发重绘」的行为**；`syncView()` 等价旧 `render()`。
+  - 题卡 / 模考卡 / 上下文栏 / 弹窗已全部模板化（无 `v-html`、无 HTML 字符串拼接）：`utils\rich.js` 返回结构化 AST 交由 `components\RichText.vue` 渲染并自动转义，`utils\render.js` 输出结构化视图模型，`ContextBar.vue` / `QuestionPanel.vue` / `ExamPanel.vue` 模板直绑事件（已移除 `boxClick / boxInput / examClick`）；草稿 `<textarea>` 绑定 `:value` 快照、`@input` 只写 `st.notes` 保持输入不重绘，**逐字保留 `styles\legacy.css` 的 DOM 契约**；`syncView()` 等价旧 `render()`，刷新 `boxView / statText / context / progWidth`。
   - 存储口径与旧版完全兼容（同 `localStorage` 键、同 `st` 结构、同快照/备份格式），后端与 MySQL 未改。
   - 回归改用 Vitest：`cd _工具\前端; npm test`（`tests\storage/render/quiz/flows/cloud/view/redo`.spec.js，假 `/api/cloud` 后端 + jsdom 挂载 QuizView）。
   - 阿里云 ESA Pages 使用部署仓库根目录的 `package.json` / `esa.jsonc` / `_工具\esa_build.mjs`：安装命令 `npm ci --prefix _工具/前端`，构建命令 `npm run build`，静态资源目录 `./`，Node 主版本 `26`。构建脚本先输出到 `_esa-build/quiz`，再只替换 `quiz/index.html` 与 `quiz/assets/`，保留 `quiz/config.js`，避免 Vite 的 `emptyOutDir` 清掉运行时配置。
@@ -289,4 +290,4 @@ cd ..\云端存储; node scripts\import_questions.mjs  # 真实 MySQL 导入各�
 - [ ] 移动端 `.q-dock` 吸底与安全区（`fixed` + `env(safe-area-inset-bottom)`）、题头一行与知识点标签换行、交卷二次确认的原生 `confirm()` 呈现（iOS Safari / 微信内置浏览器），均需**真机人工确认**；假 DOM 只能断言 CSS 文本与调用链。
 - [ ] **[TODO] 管理员改题的分层编辑**：需要把「人工编辑层」与「生成层」分离，扩展 `_人工校对.json` 的 stem/options/answer 覆盖并加 `manuallyEdited` 标记，避免构建覆盖管理员编辑。
 - [ ] **[TODO] 快照上云**：当前本地滚动快照只存浏览器 `localStorage`，未上传云端、也不跨设备同步，后续可评估接口与配额方案。
-- [ ] **[TODO] `/quiz/` 三项体验优化（待执行，方案见 [`TODO-临时计划.md`](TODO-临时计划.md)，2026-12-24）**：①根目录无参数访问时自动跳回上次答题科目（仅浏览器本地记录，不参与云同步）；②「剩余题」手动加入错题集后当前会话内不消失、刷新后按剩余题规则消失；③设置区「填空判定」「自动备份间隔」下拉框去掉外层 `.chk` 的双层边框。只改 Vue `/quiz/`，完成后删除临时文档。
+- [x] **`/quiz/` 三项体验优化完成**（2026-12-25）：① 根目录无参数访问时按本机 `xxtquiz::last-subject` 跳回上次答题科目（仅浏览器本地记录，不参与备份/云同步；显式 query/hash 原样保留）；②「剩余题」手动加入错题集后当前会话内不消失、刷新后按剩余题规则消失；③ 设置区「填空判定」「自动备份间隔」下拉框外层改 `.filter-select`，去掉 `.chk` 双层边框。`npm test` 137/137、`_local_preview_test.js` 33/33、`build_quiz.py --static` 全绿，已重建 `_部署\index.html` 与 `_部署\quiz\`。

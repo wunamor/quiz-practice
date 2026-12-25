@@ -8,14 +8,14 @@
             type="checkbox"
             class="type-cb"
             :value="value"
-            :checked="(quiz.st.types || []).includes(value)"
+            :checked="(progress.st.types || []).includes(value)"
             @change="quiz.setTypeChecked(value, $event.target.checked)"
-          ><span>{{ label }} <em data-type-count="value">{{ quiz.currentTypeCounts[value] || 0 }}</em></span>
+          ><span>{{ label }} <em data-type-count="value">{{ bank.currentTypeCounts[value] || 0 }}</em></span>
         </label>
       </div>
       <div class="right-ctls">
         <label data-ui="collection">题目集合
-          <select id="collection" aria-label="题目集合" :value="quiz.st.collection" @change="quiz.setCollection($event.target.value)">
+          <select id="collection" aria-label="题目集合" :value="progress.st.collection" @change="quiz.setCollection($event.target.value)">
             <option value="all">全部题目</option>
             <option value="remain">剩余题</option>
             <option value="wrong">错题</option>
@@ -24,20 +24,20 @@
           </select>
         </label>
         <label data-ui="mode">模式
-          <select id="mode" aria-label="刷题模式" :value="quiz.st.mode" @change="onModeChange">
+          <select id="mode" aria-label="刷题模式" :value="progress.st.mode" @change="onModeChange">
             <option value="mem">背题模式（只看答案）</option>
             <option value="quiz">刷题模式</option>
             <option value="exam">全真模考</option>
           </select>
         </label>
         <label data-ui="order">顺序
-          <select id="order" aria-label="题目顺序" :value="quiz.st.order" @change="quiz.setOrder($event.target.value)">
+          <select id="order" aria-label="题目顺序" :value="progress.st.order" @change="quiz.setOrder($event.target.value)">
             <option value="seq">按题库顺序</option>
             <option value="rand">随机顺序</option>
           </select>
         </label>
-        <label id="sortWrap" data-ui="sort" :hidden="!quiz.sortWrapVisible">排序
-          <select id="sort" aria-label="错题排序" :value="quiz.st.wrongSort" @change="quiz.setWrongSort($event.target.value)">
+        <label id="sortWrap" data-ui="sort" :hidden="!sortWrapVisible">排序
+          <select id="sort" aria-label="错题排序" :value="progress.st.wrongSort" @change="quiz.setWrongSort($event.target.value)">
             <option value="wrong">错误次数 ↓</option>
             <option value="rate">错误率 ↓</option>
             <option value="recent">最近做错</option>
@@ -49,11 +49,11 @@
           <button id="shuffle" type="button" title="重新随机排列" @click="onShuffle">重排</button>
         </div>
       </div>
-      <div id="tagFilter" class="tag-filter" :hidden="!quiz.tagFilterVisible">
+      <div id="tagFilter" class="tag-filter" :hidden="!tags.tagFilterVisible">
         <label class="chapter-select-wrap" title="按章节筛选（单选）">章节
-          <select id="chapter" aria-label="章节筛选" :value="quiz.st.chapter" @change="quiz.setChapter($event.target.value)">
+          <select id="chapter" aria-label="章节筛选" :value="progress.st.chapter" @change="tags.setChapter($event.target.value)">
             <option value="">全部章节</option>
-            <option v-for="c in quiz.chapters" :key="c.key" :value="c.key">{{ c.name }}</option>
+            <option v-for="c in tags.chapters" :key="c.key" :value="c.key">{{ c.name }}</option>
           </select>
         </label>
         <div class="point-picker">
@@ -82,7 +82,7 @@
                 :data-partial="g.part ? 'true' : undefined"
                 :aria-pressed="g.on ? 'true' : 'false'"
                 :title="pillTitle(g)"
-                @click="quiz.togglePointPill(g.keys.join(','))"
+                @click="tags.togglePointPill(g.keys.join(','))"
               >{{ g.name }}</button>
             </template>
             <span v-else class="stat point-empty">{{ filters.pointSearch ? '没有匹配的知识点' : '当前章节暂无知识点' }}</span>
@@ -100,7 +100,7 @@
         <span>答对后自动移出错题集</span>
       </label>
       <span class="filter-practice-note">关闭后答对仍计入「已掌握」，题目保留在错题集，可用 <kbd>S</kbd> 手动移出</span>
-      <label class="chk">填空判定
+      <label class="filter-select">填空判定
         <select id="cfgAnswerMode" aria-label="填空自动判定模式" :value="progress.answerMode" @change="quiz.setAnswerMode($event.target.value)">
           <option value="lenient">宽松（忽略大小写、标点和空白）</option>
           <option value="strict">严格（仅合并连续空白）</option>
@@ -111,7 +111,7 @@
         <input type="checkbox" id="cfgAutoSync" :checked="autoSyncOn" @change="quiz.setAutoSync($event.target.checked)">
         <span>自动备份（本地快照 + 云端同步）</span>
       </label>
-      <label class="chk">间隔
+      <label class="filter-select">间隔
         <select id="cfgSyncEvery" aria-label="自动云备份间隔" :value="syncEveryValue" @change="quiz.setSyncEvery(Number($event.target.value))">
           <option value="1">1 分钟</option>
           <option value="5">5 分钟</option>
@@ -124,35 +124,44 @@
       <button type="button" id="resetProgressBtn" class="link-btn" data-reset="open" @click="quiz.resetAction('open')">重新刷题…</button>
     </div>
     <div class="filter-actions">
-      <button type="button" id="filterDone" class="primary" data-f="close" @click="quiz.filterBarAction('close')">开始刷题 / 收起</button>
+      <button type="button" id="filterDone" class="primary" data-f="close" @click="ui.filterBarAction('close')">开始刷题 / 收起</button>
     </div>
   </div>
 </template>
 
 <script setup>
 // 筛选面板：题型胶囊、集合/模式/顺序/排序、考纲章节与知识点、刷题行为与自动备份设置。
+// 只读展示与筛选状态直连对应子 store；改题型/集合/顺序/模式切换/设置项等核心编排仍走 quiz。
 import { computed, ref, watch } from 'vue';
 import { TYPE_DEFS } from '../utils/constants.js';
 import { useQuizStore } from '../stores/quiz.js';
 import { useFiltersStore } from '../stores/filters.js';
 import { useProgressStore } from '../stores/progress.js';
 import { useCloudStore } from '../stores/cloud.js';
+import { useTagsStore } from '../stores/tags.js';
+import { useBankStore } from '../stores/bank.js';
+import { useUiStore } from '../stores/ui.js';
 
 const quiz = useQuizStore();
 const filters = useFiltersStore();
 const progress = useProgressStore();
 const cloud = useCloudStore();
+const tags = useTagsStore();
+const bank = useBankStore();
+const ui = useUiStore();
 
 const typeDefs = TYPE_DEFS;
-const groups = computed(() => quiz.pointGroups.groups);
-const autoSyncOn = computed(() => !(quiz.st.sync && quiz.st.sync.auto === false));
-const syncEveryValue = computed(() => String((quiz.st.sync && quiz.st.sync.everyMin) || 5));
+const groups = computed(() => tags.pointGroups.groups);
+const autoSyncOn = computed(() => !(progress.st.sync && progress.st.sync.auto === false));
+const syncEveryValue = computed(() => String((progress.st.sync && progress.st.sync.everyMin) || 5));
+// 错题排序只在错题集合下显示（剩余错题同样需要排序）。
+const sortWrapVisible = computed(() => ['wrong', 'wrongRemain'].includes(progress.st.collection));
 
 // 模式切换：确认弹窗打开时把下拉恢复到当前模式（与旧模板 openModeModal 里的回填一致）。
 function onModeChange(e) {
   const next = e.target.value;
   const ok = quiz.requestModeSwitch(next);
-  if (!ok) e.target.value = quiz.st.mode;
+  if (!ok) e.target.value = progress.st.mode;
 }
 function onShuffle(e) {
   const sel = document.getElementById('order');
@@ -168,7 +177,7 @@ function onPointSearch(e) {
   filters.pointSearch = String(e.target.value).trim();
 }
 function clearPointSearch() {
-  quiz.resetPointSearch();
+  tags.resetPointSearch();
   const el = document.getElementById('pointSearch');
   if (el) el.focus();
 }
@@ -179,7 +188,7 @@ function pillTitle(g) {
   return g.name + (g.chapterText ? ' · ' + g.chapterText : '') + state;
 }
 const listCountText = computed(() => {
-  const g = quiz.pointGroups;
+  const g = tags.pointGroups;
   if (g.merged) {
     return g.needle
       ? `匹配 ${g.groups.length} / ${g.allGroups.length} 类知识点（${g.candidates.length} 个）`
@@ -190,7 +199,7 @@ const listCountText = computed(() => {
     : `共 ${g.candidates.length} 个知识点`;
 });
 const selectedCountText = computed(() => {
-  const g = quiz.pointGroups;
+  const g = tags.pointGroups;
   return g.merged && g.selectedGroups
     ? `已选 ${g.selectedGroups} 类 / ${g.totalSelected} 个`
     : `已选 ${g.totalSelected} 个`;

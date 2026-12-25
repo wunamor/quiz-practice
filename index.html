@@ -5,7 +5,15 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="refresh" content="0; url=/quiz/">
 <title>期末刷题</title>
-<script>location.replace("/quiz/" + location.search + location.hash);</script>
+<script>
+(function () {
+  if (location.search || location.hash) { location.replace("/quiz/" + location.search + location.hash); return; }
+  var key = "";
+  try { key = localStorage.getItem("xxtquiz::last-subject") || ""; } catch (e) {}
+  if (key) { location.replace("/quiz/?subject=" + encodeURIComponent(key)); return; }
+  location.replace("/quiz/");
+})();
+</script>
 </head>
 <body>
 <p>正在前往 <a href="/quiz/">/quiz/</a> …</p>

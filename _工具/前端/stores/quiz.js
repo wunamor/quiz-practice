@@ -4,18 +4,16 @@ import {
   COLL_NAME, MODE_NAME, SORT_NAME, TYPE_DEFS,
 } from '../utils/constants.js';
 import {
-  answerMatches, answerModeName, answerNoteText, canonicalToDisplay,
+  answerMatches, answerModeName, answerNoteText,
   displayOptions, displayToCanonical, friendlyBankError, inAns,
   isShort, questionBadgeText, questionTypeLabel,
   rateText, wrongStat,
 } from '../utils/quiz.js';
-import { renderRichText, renderInlineText } from '../utils/rich.js';
 import { formatWrongBookText, downloadRecordText, downloadWrongBook } from '../utils/backup.js';
 import {
-  isNarrowViewport, readSubjectFromUrl, writeSubjectUrl, globalConfirm,
+  isNarrowViewport, readSubjectFromUrl, writeSubjectUrl, globalConfirm, writeLastSubjectKey,
 } from '../utils/runtime.js';
 import { QuizCore } from '../utils/storage/core.js';
-import { questionTagHtml } from '../utils/render.js';
 import { useCatalogStore } from './catalog.js';
 import { useProgressStore, setAfterSaveHook } from './progress.js';
 import { useFiltersStore } from './filters.js';
@@ -72,24 +70,21 @@ export const useQuizStore = defineStore('quiz', {
     bank() { return useBankStore().bank; },
     poolList() { return useBankStore().poolList; },
     isDynamicCollection() { return useBankStore().isDynamicCollection; },
-    currentTypeCounts() { return useBankStore().currentTypeCounts; },
     summaryTotal() { return useBankStore().summaryTotal; },
     // 标签目录与筛选已下沉到 tags store，这里只读转发保持 quiz.xxx 的读取契约不变。
     tagCatalogs() { return useTagsStore().tagCatalogs; },
     tagBusy() { return useTagsStore().tagBusy; },
     effectiveTags() { return useTagsStore().effectiveTags; },
-    chapters() { return useTagsStore().chapters; },
-    tagFilterVisible() { return useTagsStore().tagFilterVisible; },
     // 界面配置已下沉到 ui store，这里只读转发保持 quiz.effectiveUi 的读取契约不变。
     effectiveUi() { return this.ui.effectiveUi; },
     // 视图渲染产物与填空聚焦态已下沉到 view store，这里只读转发保持组件/测试的读取契约不变。
-    boxHtml() { return useViewStore().boxHtml; },
+    boxView() { return useViewStore().boxView; },
     statText() { return useViewStore().statText; },
-    contextHtml() { return useViewStore().contextHtml; },
+    contextView() { return useViewStore().context; },
     progWidth() { return useViewStore().progWidth; },
     focusTick() { return useViewStore().focusTick; },
     focusId() { return useViewStore().focusId; },
-    answerMode() { return this.st.opts && this.st.opts.answerMode === 'strict' ? 'strict' : 'lenient'; },
+    answerMode() { return useProgressStore().answerMode; },
     judgeSig(s) {
       const key = s.activeKey || '';
       const m = s.st.mode;
@@ -162,7 +157,6 @@ export const useQuizStore = defineStore('quiz', {
     // 章节统计 / 总览 / 知识点胶囊 / 统计 HTML 已下沉到 tags store，这里只读转发。
     chapterStats() { this.ensureQuizHost(); return useTagsStore().chapterStats; },
     statsOverview() { this.ensureQuizHost(); return useTagsStore().statsOverview; },
-    pointGroups() { return useTagsStore().pointGroups; },
     // 题号跳转（jump 态与网格计算）已下沉到 jump store，这里只读转发；需 poolList/bank 的计算在 jump 内经 quizHost 取。
     jump() { this.ensureQuizHost(); return useJumpStore().jump; },
     jumpEntries() { this.ensureQuizHost(); return useJumpStore().jumpEntries; },
@@ -173,7 +167,6 @@ export const useQuizStore = defineStore('quiz', {
     isWrongCollection() { return ['wrong', 'wrongRemain'].includes(this.st.collection); },
     // 顶栏交卷入口：只在「模考进行中（已组卷、未交卷）」时出现。
     examTopVisible() { return useExamStore().examTopVisible; },
-    sortWrapVisible() { return this.isWrongCollection; },
     wrongToolsVisible() { return this.isWrongCollection; },
     modeSwitchText(s) {
       const from = MODE_NAME[s.st.mode] || s.st.mode;
@@ -182,9 +175,6 @@ export const useQuizStore = defineStore('quiz', {
     },
     examRows() { return useExamStore().examRows; },
     examJumpEntries() { return useExamStore().examJumpEntries; },
-    // 题号跳转弹窗的整块 HTML：计算已下沉到 jump store，这里转发并确保宿主已绑定。
-    jumpView() { this.ensureQuizHost(); return useJumpStore().jumpView; },
-    statsHtml() { this.ensureQuizHost(); return useTagsStore().statsHtml; },
     // 云同步入口：桌面设置菜单里的「云同步（可选）」是否可用。
     pcCloudEntryVisible(s) {
       const cloud = useCloudStore();
@@ -197,11 +187,6 @@ export const useQuizStore = defineStore('quiz', {
     },
     // 自动同步运行态已下沉到 cloud，这里转发保持 `quiz.autoSync.on/.owner` 的读取契约不变。
     autoSync() { return useCloudStore().autoSync; },
-    // 备份/快照展示态已下沉到 backup，这里只读转发；写入走 setRecordText/recordAction 等 action（见下）。
-    recordText() { return useBackupStore().recordText; },
-    recordMsg() { return useBackupStore().recordMsg; },
-    recordMsgCls() { return useBackupStore().recordMsgCls; },
-    recordSnaps() { return useBackupStore().recordSnaps; },
   },
   actions: {
     // ---------- 宿主桥绑定 ----------
@@ -305,6 +290,7 @@ export const useQuizStore = defineStore('quiz', {
       if (!subject) return false;
       const same = catalog.activeKey === key && catalog.activeRuntime;
       if (same && !opts.force) {
+        writeLastSubjectKey(key);
         if (!opts.history) writeSubjectUrl(key, false);
         return true;
       }
@@ -326,6 +312,7 @@ export const useQuizStore = defineStore('quiz', {
       this.judgeReset();
       this.stopAutoSyncTimer();
       writeSubjectUrl(key, !!opts.history);
+      writeLastSubjectKey(key);
       this.applyUiDom();
       this.ui.setSaveHint('记录保存在本机浏览器', 'ok');
       try { document.title = subject.name + ' · 期末刷题'; } catch (e) {}
@@ -344,11 +331,8 @@ export const useQuizStore = defineStore('quiz', {
     sanitizeSubjectTagState(rt) { this.ensureQuizHost(); return useTagsStore().sanitizeSubjectTagState(rt); },
     sanitizeActiveTags() { this.ensureQuizHost(); return useTagsStore().sanitizeActiveTags(); },
     startTagLoad() { this.ensureQuizHost(); return useTagsStore().startTagLoad(); },
-    resetPointSearch() { this.ensureQuizHost(); return useTagsStore().resetPointSearch(); },
-    setChapter(value) { this.ensureQuizHost(); return useTagsStore().setChapter(value); },
     setPointsSelected(keys, add) { this.ensureQuizHost(); return useTagsStore().setPointsSelected(keys, add); },
     setPointSelected(key, add) { this.ensureQuizHost(); return useTagsStore().setPointSelected(key, add); },
-    togglePointPill(raw) { this.ensureQuizHost(); return useTagsStore().togglePointPill(raw); },
 
     // ---------- 保存与记录 ----------
     save() {
@@ -473,7 +457,7 @@ export const useQuizStore = defineStore('quiz', {
     renderEmptyView(m) { this.ensureQuizHost(); return useViewStore().renderEmptyView(m); },
     setStatusView(m, tag, pos, message) { this.ensureQuizHost(); return useViewStore().setStatusView(m, tag, pos, message); },
     renderExamView() { this.ensureQuizHost(); return useViewStore().renderExamView(); },
-    setExamStatus(message, buttons) { this.ensureQuizHost(); return useViewStore().setExamStatus(message, buttons); },
+    setExamStatus(message, actions) { this.ensureQuizHost(); return useViewStore().setExamStatus(message, actions); },
     syncView() {
       if (!this.active) return;
       const sig = this.judgeSig;
@@ -592,6 +576,8 @@ export const useQuizStore = defineStore('quiz', {
       const pickStr = (this.st.picks[q.id] || []).join('');
       this.st.wrong[q.id] = { pick: pickStr, at: Date.now() };
       delete this.st.right[q.id];
+      // 剩余题里手动标星（S / 星标 / toggleWrongSet）后当前会话仍留在列表，刷新后才按规则消失。
+      if (this.st.collection === 'remain') this.filters.sessionKeptAdd(this.activeKey, q.id);
       this.filters.verdict = null;
       this.filters.heldId = 0;
       this.save();
@@ -899,44 +885,18 @@ export const useQuizStore = defineStore('quiz', {
     afterExamAgain() { this.restartExam(); },
     afterExamMem() { this.requestModeSwitch('mem'); },
     afterExamWrong() { this.requestModeSwitch('quiz', () => { this.st.collection = 'wrong'; }); },
-    // 模考视图的按钮/选项分发（旧模板点击事件里 data-e / data-e-k 那一段）。
-    examClick(target) {
-      if (!target) return;
-      const k = target.dataset && target.dataset.eK;
-      if (k) {
-        const id = Number(target.dataset && target.dataset.eId);
-        this.examPick(this.examQuestions[id], k);
-        return;
-      }
-      const a = target.dataset && target.dataset.e;
-      if (!a) return;
-      if (a === 'jump') { this.openJumpModal(); return; }
-      if (a === 'prev') { this.examMove(-1); return; }
-      if (a === 'next') { this.examMove(1); return; }
-      if (a === 'submit') { this.requestExamSubmit(); return; }
-      if (a === 'again') { this.afterExamAgain(); return; }
-      if (a === 'retry-exam') { this.retryExam(); return; }
-      if (a === 'retry-restore') { this.retryExamRestore(); return; }
-      if (a === 'restart-exam') { this.restartExam(); return; }
-      if (a === 'mem') { this.afterExamMem(); return; }
-      if (a === 'wrong') { this.afterExamWrong(); return; }
-      this.save();
-      this.syncView();
-    },
 
     // ---------- 题号跳转（实现已下沉到 jump.js，这里保留同名薄门面） ----------
     // 转发前确保宿主已绑定：jump store 的网格计算 / 定位要靠 quizHost 取 poolList/bank/ensureWindowAt/save/syncView。
     invalidateJumpIndex() { this.ensureQuizHost(); return useJumpStore().invalidateJumpIndex(); },
     openJumpModal() { this.ensureQuizHost(); return useJumpStore().openJumpModal(); },
     focusJumpCurrent() { this.ensureQuizHost(); return useJumpStore().focusJumpCurrent(); },
-    closeJumpModal() { return useJumpStore().closeJumpModal(); },
     loadJumpIndex() { this.ensureQuizHost(); return useJumpStore().loadJumpIndex(); },
     jumpStatusOf(id) { this.ensureQuizHost(); return useJumpStore().jumpStatusOf(id); },
     jumpGridAction(action, gotoValue) { this.ensureQuizHost(); return useJumpStore().jumpGridAction(action, gotoValue); },
     jumpGotoNumber(raw) { this.ensureQuizHost(); return useJumpStore().jumpGotoNumber(raw); },
     jumpTo(idx) { this.ensureQuizHost(); return useJumpStore().jumpTo(idx); },
     jumpToLocalId(id) { this.ensureQuizHost(); return useJumpStore().jumpToLocalId(id); },
-    jumpClick(target, gotoValue) { this.ensureQuizHost(); return useJumpStore().jumpClick(target, gotoValue); },
 
     // ---------- 弹窗与面板开关（编排实现已下沉到 ui.js，这里保留同名薄门面） ----------
     // 云冲突弹窗状态依赖云 store，保留在 quiz 侧并经 quizHost 暴露给 ui.js。
@@ -945,10 +905,7 @@ export const useQuizStore = defineStore('quiz', {
       return !!this.ui.modal || !!cloud.pendingConflict;
     },
     openHelp() { return this.ui.openHelp(); },
-    closeHelp() { return this.ui.closeHelp(); },
     openStatsModal() { return this.ui.openStatsModal(); },
-    closeStatsModal() { return this.ui.closeStatsModal(); },
-    statsAction(action) { return this.ui.statsAction(action); },
     // 重置确认弹窗强耦合 resetHard/resetBackup/finalizeReset，保留在核心，复用 ui.focusEl 聚焦取消按钮。
     openResetModal() {
       if (!this.ui.openModal('reset')) return false;
@@ -957,10 +914,9 @@ export const useQuizStore = defineStore('quiz', {
       this.focusEl('resetCancel');
       return true;
     },
-    closeResetModal() { this.ui.closeModal('reset'); },
     resetAction(action) {
       if (action === 'open') return this.openResetModal();
-      if (action === 'cancel' || action === 'close') { this.closeResetModal(); return false; }
+      if (action === 'cancel' || action === 'close') { this.ui.closeModal('reset'); return false; }
       if (action !== 'confirm') return false;
       return this.finalizeReset(this.resetHard, this.resetBackup);
     },
@@ -1019,61 +975,19 @@ export const useQuizStore = defineStore('quiz', {
       return true;
     },
 
-    // ---------- 题卡事件委托入口 ----------
-    // #box 内点击：模考走 data-e / data-e-k，刷题走 .opt 与 data-a。
-    boxClick(target) {
-      if (!target) return;
-      if (this.st.mode === 'exam') { this.examClick(target); return; }
-      const opt = target.closest ? target.closest('.opt') : null;
-      if (opt) {
-        if (this.st.mode !== 'mem') this.chooseKey(opt.dataset.k);
-        return;
-      }
-      const b = target.closest ? target.closest('[data-a]') : null;
-      if (!b) return;
-      const a = b.dataset.a;
-      if (a === 'retry') { this.retryBank(); return; }
-      if (a === 'retry-more') { this.retryMore(); return; }
-      if (a === 'jump') { this.openJumpModal(); return; }
-      if (a === 'done-wrong') { this.setCollection('wrong'); return; }
-      if (a === 'done-all') { this.setCollection('all'); return; }
-      if (a === 'done-again') { this.restartRound(); this.syncView(); return; }
-      if (a === 'prev') { this.prev(); return; }
-      if (a === 'next') { this.next(); return; }
-      const q = this.currentQuestion;
-      if (!q) return;
-      if (a === 'reveal') this.toggleReveal(q);
-      else if (a === 'check-blank') this.judgeBlank(q, this.st.notes[q.id] || '');
-      else if (a === 'submit') { if (q.type === 'multi') this.judge(this.st.picks[q.id] || []); }
-      else if (a === 'self-ok') this.markByKey(true);
-      else if (a === 'self-no') this.markByKey(false);
-      else if (a === 'master') this.markMastered(q);
-      else if (a === 'star') this.markStar(q);
-    },
-    // 草稿输入：只落盘不重绘（与旧模板 input 事件同语义）。
-    boxInput(target) {
-      if (!target || target.tagName !== 'TEXTAREA') return;
-      if (!target.dataset || !target.dataset.note) return;
-      useProgressStore().syncNoteInput(target);
-    },
+    // ---------- 草稿输入与填空自动聚焦（题卡事件已迁入模板） ----------
     syncNoteInput(target) { return useProgressStore().syncNoteInput(target); },
     saveNoteDraft(id, value) { return useProgressStore().saveNoteDraft(id, value); },
     // 填空题换题自动聚焦（实现已下沉到 view.js，这里保留同名薄门面）。
     noteInputFor(q) { this.ensureQuizHost(); return useViewStore().noteInputFor(q); },
-    focusNoteInput(q) { this.ensureQuizHost(); return useViewStore().focusNoteInput(q); },
-    applyAutoFocus() { this.ensureQuizHost(); return useViewStore().applyAutoFocus(); },
+    focusNoteInput(q, el) { this.ensureQuizHost(); return useViewStore().focusNoteInput(q, el); },
+    applyAutoFocus(noteEl) { this.ensureQuizHost(); return useViewStore().applyAutoFocus(noteEl); },
 
-    // ---------- 记录备份与本地快照（实现已下沉到 backup.js，这里保留同名门面） ----------
+    // ---------- 记录备份与本地快照（实现已下沉到 backup.js，这里保留仍被调用的门面） ----------
     buildRecordText() { return useBackupStore().buildRecordText(); },
     parseRecordText(text) { return useBackupStore().parseRecordText(text); },
-    // RecordDialog 的双向绑定改走此 setter（不再允许对 quiz.recordText 直接赋值——它现在是只读 getter）。
-    setRecordText(v) { return useBackupStore().setRecordText(v); },
-    setRecordMsg(text, cls) { return useBackupStore().setRecordMsg(text, cls); },
-    refreshRecordSnaps() { return useBackupStore().refreshRecordSnaps(); },
-    // 下面三个动作可能经 quizHost 回灌核心（applyImportedState），转发前先确保宿主已绑定。
+    // 下面两个动作可能经 quizHost 回灌核心（applyImportedState），转发前先确保宿主已绑定。
     openRecordModal() { this.ensureQuizHost(); return useBackupStore().openRecordModal(); },
-    recordAction(action, text) { this.ensureQuizHost(); return useBackupStore().recordAction(action, text); },
-    restoreSnapshot(slot) { this.ensureQuizHost(); return useBackupStore().restoreSnapshot(slot); },
     // applyImportedState 属核心状态重放（清 bank/exam/视图 + 落盘 + 重绘），保留在 quiz，供 backup 经宿主回调。
     applyImportedState(nextState) {
       const progress = useProgressStore();
@@ -1092,70 +1006,21 @@ export const useQuizStore = defineStore('quiz', {
 
     // ---------- 渲染辅助（模板可直接调用的纯函数） ----------
     answerModeLabel(mode) { return answerModeName(mode); },
-    renderRich(t) { return renderRichText(t); },
-    renderInline(t) { return renderInlineText(t); },
     displayOptionsOf(q) { return displayOptions(q, this.activeKey); },
-    answerText(q) {
-      if (q.type === 'judge') return ({ A: '正确 √', B: '错误 ×' }[q.answerLetters]) || renderInlineText(q.answer || (q.answerSource === '原页无答案' ? '（原页未提供答案）' : '（未标注，以课本为准）'));
-      if (q.answerLetters) {
-        const disp = canonicalToDisplay(q, q.answerLetters, this.activeKey) || q.answerLetters;
-        return disp + '　' + displayOptions(q, this.activeKey).filter(o => q.answerLetters.includes(o.canon)).map(o => renderInlineText(o.text)).join(' / ');
-      }
-      return renderInlineText(q.answer || (q.answerSource === '原页无答案' ? '（原页未提供答案）' : '（未标注，以课本为准）'));
-    },
     answerNote(q) { return answerNoteText(q); },
     badgeText(q) { return questionBadgeText(q); },
-    questionTag(q) { return questionTagHtml(q, this.effectiveTags); },
     questionLabel(q) { return questionTypeLabel(q); },
     inAnswer(q, canon) { return inAns(q, canon); },
     rateTextOf(s) { return rateText(s); },
     wrongOf(q) { return wrongStat(q, this.st); },
     judgeModeLocked(sig) { return this.judgedLock.sig === sig; },
-
-    // ---------- 自动化测试辅助（对应旧模板 window.__api 的探针） ----------
-    autoSyncTick() { return useCloudStore().autoSyncTick(); },
-    autoSyncStateInfo() { return useCloudStore().autoSyncStateInfo(); },
-    bankState() { return useBankStore().bankState(); },
-    pendingPromises() {
-      const list = [];
-      // 题库窗口在途 Promise 已迁到 bank store，聚合其 pendingList（first/more/window）。
-      useBankStore().pendingList().forEach(p => list.push(p));
-      // 模考在途 Promise 已迁到 exam store，聚合其 pendingList（examPromise）。
-      useExamStore().pendingList().forEach(p => list.push(p));
-      // 题号索引在途 Promise 已迁到 jump store，聚合其 pendingList（jumpPromise）。
-      useJumpStore().pendingList().forEach(p => list.push(p));
-      // 标签目录在途 Promise 已迁到 tags store，聚合其 pendingList（tagPending）。
-      useTagsStore().pendingList().forEach(p => list.push(p));
-      return list;
-    },
-    // 等异步题库/组卷/标签请求与自动跳题定时器收尾（假 DOM 回归用）。
-    async whenIdle() {
-      for (let i = 0; i < 100; i++) {
-        const pending = this.pendingPromises();
-        if (pending.length) await Promise.all(pending.map(p => Promise.resolve(p).catch(() => {})));
-        if (!this.bank.loading && !this.bank.loadingMore && !this.examMeta.loading && this.tagBusy === 0) {
-          await new Promise(r => setTimeout(r, 0));
-          if (!this.bank.loading && !this.bank.loadingMore && !this.examMeta.loading && this.tagBusy === 0) break;
-        } else {
-          await new Promise(r => setTimeout(r, 0));
-        }
-      }
-    },
-    setKeywordRaw(value) { this.filters.kw = String(value == null ? '' : value); },
-    setState(next) {
-      const progress = useProgressStore();
-      progress.setSt(QuizCore.normalizeState(next));
-      this.resetTransientForReload({ keepPointSearch: true, keepPrepared: true, clearTransient: true });
-      this.cancelExamLoad();
-      this.resetExamState();
-      this.applyUiDom();
-      this.syncView();
-    },
   },
 });
 
 export function resetQuizModuleForTest() {
   clearAutoNextTimer();
+  // 会话保留集是 filters.js 的模块级 Set，不随 Pinia 重建，跨用例必须手动清空。
+  useFiltersStore().clearAllSessionKept();
   // 题库窗口的随机排序盐 / AbortController / 在途 Promise 已迁到 bank.js，统一由 resetBankForTest() 清理。
   resetBankForTest();
   // 模考的 AbortController / 在途 Promise / 题号缓存 / 组卷盐已迁到 exam.js，统一由 resetExamForTest() 清理。

@@ -93,7 +93,7 @@ export const useBankStore = defineStore('bank', {
     },
     // 供 quiz 的 next() / advanceAfterMore() 等待在途分页请求。
     getPendingLoadPromise() { return bankMorePromise || bankFirstPromise; },
-    // 在途题库 Promise，供 quiz.pendingPromises 聚合、whenIdle 等待。
+    // 在途题库 Promise，供测试探针 pendingPromises 聚合、whenIdle 等待。
     pendingList() { return [bankFirstPromise, bankMorePromise, bankWindowPromise].filter(Boolean); },
     // 测试探针：当前题库窗口快照。
     bankState() {

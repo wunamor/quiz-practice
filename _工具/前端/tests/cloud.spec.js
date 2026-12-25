@@ -1,6 +1,7 @@
 // 云同步回归：健康探测门禁、登录态、同步/冲突三选一、管理员操作、自动备份。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setupApp } from './helpers/harness.js';
+import { whenIdle } from './helpers/quizTestProbes.js';
 import { useQuizStore, resetQuizModuleForTest } from '../stores/quiz.js';
 import { useCloudStore, resetCloudForTest } from '../stores/cloud.js';
 import { useProgressStore } from '../stores/progress.js';
@@ -17,7 +18,7 @@ async function boot(opts) {
   cloud = useCloudStore();
   ui = useUiStore();
   await quiz.bootstrap();
-  await quiz.whenIdle();
+  await whenIdle();
 }
 
 beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
@@ -257,7 +258,7 @@ describe('自动备份', () => {
     await cloud.doAuth('tester', 'password123');
     expect(quiz.autoSync.on).toBe(true);
     expect(quiz.autoSync.owner).toBe('test');
-    expect(quiz.autoSyncStateInfo().on).toBe(true);
+    expect(cloud.autoSyncStateInfo().on).toBe(true);
   });
 
   it('关闭自动备份后定时器停掉且不上传', async () => {
@@ -280,11 +281,11 @@ describe('自动备份', () => {
     quiz = useQuizStore();
     cloud = useCloudStore();
     await quiz.bootstrap();
-    await quiz.whenIdle();
+    await whenIdle();
     await cloud.doAuth('tester', 'password123');
     expect(quiz.autoSync.owner).toBe('a');
     quiz.switchSubject('b', { history: false });
-    await quiz.whenIdle();
+    await whenIdle();
     expect(quiz.autoSync.owner).toBe('b');
     expect(quiz.activeKey).toBe('b');
   });

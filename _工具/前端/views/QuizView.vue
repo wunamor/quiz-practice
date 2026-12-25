@@ -40,14 +40,10 @@ import { isNarrowViewport, readSubjectFromUrl } from '../utils/runtime.js';
 import { useQuizStore } from '../stores/quiz.js';
 import { useCatalogStore } from '../stores/catalog.js';
 import { useUiStore } from '../stores/ui.js';
-import { useFiltersStore } from '../stores/filters.js';
-import { useCloudStore } from '../stores/cloud.js';
 
 const quiz = useQuizStore();
 const catalog = useCatalogStore();
 const ui = useUiStore();
-const filters = useFiltersStore();
-const cloud = useCloudStore();
 const route = useRoute();
 
 const onKeydown = createShortcutHandler();
@@ -84,7 +80,6 @@ function onVisibilityChange() {
   if (hidden) quiz.triggerAutoSyncNow();
 }
 
-watch(() => quiz.focusTick, () => { nextTick(() => quiz.applyAutoFocus()); });
 watch(() => route.params.preset, preset => {
   const conf = ROUTE_PRESETS[preset];
   if (conf) quiz.applyRoutePreset(conf);
@@ -124,83 +119,4 @@ onBeforeUnmount(() => {
     window.removeEventListener('popstate', onPopState);
   }
 });
-
-// 暴露给假 DOM 回归与本地调试：接口形态尽量沿用旧模板 window.__api。
-if (typeof window !== 'undefined') {
-  window.__api = {
-    subjects: catalog.subjects,
-    subject: () => quiz.subject,
-    subjectKey: () => quiz.activeKey,
-    switchSubject: key => quiz.switchSubject(key, { history: true }),
-    st: () => quiz.st,
-    bank: () => quiz.bank.items.slice(),
-    bankState: () => quiz.bankState(),
-    pool: () => quiz.poolList.slice(),
-    render: () => quiz.syncView(),
-    whenIdle: () => quiz.whenIdle(),
-    setKeyword: v => quiz.setKeyword(v),
-    setCollection: c => quiz.setCollection(c),
-    chooseKey: k => quiz.chooseKey(k),
-    judge: p => quiz.judge(p),
-    judgeBlank: (q, t) => quiz.judgeBlank(q, t),
-    next: () => quiz.next(),
-    prev: () => quiz.prev(),
-    reveal: q => quiz.reveal(q),
-    markByKey: ok => quiz.markByKey(ok),
-    isJudgeLocked: q => quiz.isJudgeLocked(q),
-    syncNoteInput: el => quiz.syncNoteInput(el),
-    focusNoteInput: q => quiz.focusNoteInput(q),
-    saveNoteDraft: (id, v) => quiz.saveNoteDraft(id, v),
-    roundFinished: () => quiz.roundFinished,
-    endReached: () => quiz.endReached,
-    startExam: () => quiz.startExam(),
-    requestExamSubmit: () => quiz.requestExamSubmit(),
-    requestModeSwitch: (m, run) => quiz.requestModeSwitch(m, run),
-    modeModalAction: a => quiz.modeModalAction(a),
-    openJumpModal: () => quiz.openJumpModal(),
-    jumpTo: i => quiz.jumpTo(i),
-    resetProgress: hard => quiz.resetProgress(hard),
-    resetAction: a => quiz.resetAction(a),
-    buildRecordText: () => quiz.buildRecordText(),
-    parseRecordText: t => quiz.parseRecordText(t),
-    applyImportedState: s => quiz.applyImportedState(s),
-    openRecordModal: () => quiz.openRecordModal(),
-    recordAction: a => quiz.recordAction(a, quiz.recordText),
-    restoreSnapshot: slot => quiz.restoreSnapshot(slot),
-    exportBook: () => quiz.exportBook(),
-    wrongAction: a => quiz.wrongAction(a),
-    syncNowAction: () => quiz.syncNowAction(),
-    applyAutoSync: () => quiz.applyAutoSync(),
-    autoSyncTick: () => quiz.autoSyncTick(),
-    autoSyncState: () => quiz.autoSyncStateInfo(),
-    triggerAutoSyncNow: () => quiz.triggerAutoSyncNow(),
-    effectiveUi: () => quiz.effectiveUi,
-    applyUi: () => quiz.applyUiDom(),
-    setUiCompact: v => quiz.setUiCompact(v),
-    setUiModule: (k, v) => quiz.setUiModule(k, v),
-    openPanel: () => quiz.openPanel(),
-    closePanel: () => quiz.closePanel(),
-    panelIsOpen: () => ui.panelOpen,
-    openPcSettings: () => quiz.openPcSettings(),
-    closePcSettings: () => quiz.closePcSettings(),
-    pcSettingsOpen: () => ui.pcSettingsOpen,
-    openPcCloud: () => quiz.openPcCloud(),
-    closePcCloud: () => quiz.closePcCloud(),
-    pcCloudOpen: () => ui.pcCloudOpen,
-    positionPcCloud: () => quiz.positionPcCloud(),
-    filterOpen: () => filters.filterOpen,
-    setFilterOpen: v => filters.setFilterOpen(v),
-    filterBarAction: a => quiz.filterBarAction(a),
-    filterSummary: () => quiz.filterSummaryText,
-    questionTagHtml: q => quiz.questionTag(q),
-    pointGroups: () => quiz.pointGroups,
-    togglePointPill: k => quiz.togglePointPill(k),
-    cloudState: () => ({ available: cloud.available, me: cloud.me }),
-    cloudConflictAction: a => cloud.conflictAction(a),
-    toast: () => (ui.toastVisible ? ui.toast : null),
-    boxHtml: () => quiz.boxHtml,
-    statText: () => quiz.statText,
-    stores: { quiz, catalog, ui, filters, cloud },
-  };
-}
 </script>

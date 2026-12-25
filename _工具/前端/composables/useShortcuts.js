@@ -4,6 +4,7 @@ import { KEYMAP } from '../utils/constants.js';
 import { displayOptions, isShort } from '../utils/quiz.js';
 import { useQuizStore } from '../stores/quiz.js';
 import { useUiStore } from '../stores/ui.js';
+import { useJumpStore } from '../stores/jump.js';
 import { useFiltersStore } from '../stores/filters.js';
 import { useCloudStore } from '../stores/cloud.js';
 
@@ -18,6 +19,7 @@ export function createShortcutHandler() {
   return function onKeydown(e) {
     const quiz = useQuizStore();
     const ui = useUiStore();
+    const jump = useJumpStore();
     const filters = useFiltersStore();
     const cloud = useCloudStore();
     const isCtrlEnter = !e.altKey && (e.ctrlKey || e.metaKey) && String(e.key || '').toLowerCase() === 'enter';
@@ -28,7 +30,7 @@ export function createShortcutHandler() {
       return;
     }
     if (modal === 'help') {
-      if (e.key === 'Escape' || e.key === '?') { e.preventDefault(); quiz.closeHelp(); }
+      if (e.key === 'Escape' || e.key === '?') { e.preventDefault(); ui.closeHelp(); }
       return;
     }
     if (modal === 'record') {
@@ -36,7 +38,7 @@ export function createShortcutHandler() {
       return;
     }
     if (modal === 'reset') {
-      if (e.key === 'Escape') { e.preventDefault(); quiz.closeResetModal(); }
+      if (e.key === 'Escape') { e.preventDefault(); ui.closeModal('reset'); }
       return;
     }
     if (modal === 'ui') {
@@ -44,11 +46,11 @@ export function createShortcutHandler() {
       return;
     }
     if (modal === 'stats') {
-      if (e.key === 'Escape') { e.preventDefault(); quiz.closeStatsModal(); }
+      if (e.key === 'Escape') { e.preventDefault(); ui.closeStatsModal(); }
       return;
     }
     if (modal === 'jump') {
-      if (e.key === 'Escape') { e.preventDefault(); quiz.closeJumpModal(); return; }
+      if (e.key === 'Escape') { e.preventDefault(); jump.closeJumpModal(); return; }
       const t = e.target;
       const inGoto = t && (t.id === 'jumpGoto' || (t.closest && t.closest('#jumpGoto')));
       if (inGoto && e.key === 'Enter') {

@@ -10,6 +10,8 @@ export const JUMP_PAGE_SIZE = 100;
 export const ANCHOR_LEAD = 15;
 export const NOTE_SAVE_DEBOUNCE = 600;
 export const LS_PREFIX = 'xxtquiz::';
+// 最近一次实际答题的科目 key：仅本机 localStorage 记录，不进 st / 备份 / 云同步。
+export const LAST_SUBJECT_KEY = LS_PREFIX + 'last-subject';
 export const LEGACY_SHARED_KEY = 'xxtquiz::期末考试 · 期末刷题';
 export const RECORD_APP = 'xxtquiz-record';
 

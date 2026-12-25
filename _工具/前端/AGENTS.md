@@ -13,8 +13,9 @@
 ## 二、必须守住的行为契约
 
 1. **存储兼容优先于代码整洁**：`localStorage` 键名（`xxtquiz::<key>`、`::cloud`、`::snap::<slot>`、
-   `::snapIndex`、`::filter-open::<key>`）、`st` 字段结构、旧中文键「只复制不删除」的迁移、
-   备份 JSON 的 `app/subjectKey/state` 格式都不能变——线上已有用户存档。
+   `::snapIndex`、`::filter-open::<key>`、`xxtquiz::last-subject`）、`st` 字段结构、旧中文键「只复制不删除」的迁移、
+   备份 JSON 的 `app/subjectKey/state` 格式都不能变——线上已有用户存档。`xxtquiz::last-subject` 只存本机，
+   **不进入 `st` / 备份 / 云同步**。
 2. **`?subject=<key>` 链接不能变**；hash 路由只用于模式预设。
 3. **`styles\legacy.css` 的 DOM 契约**：
    - `.settings-panel` 是 `display:contents`，`.search-wrap` / `.save-wrap` / `#filterFold` /
@@ -24,15 +25,21 @@
      `data-ui` 属性要留在旧位置。
    - `.q-dock .nav-btn[data-a="next"]`、`.card-footer [data-a="star"]` 等按属性选择，题卡 HTML
      里的 `data-a` / `data-e` / `data-k` / `data-id` / `data-note` 一个都不能少。
-4. **题卡走 `utils\render.js` + `v-html`，不要改成模板渲染**：既为 CSS 保真，也为「输入草稿不触发重绘、
-   光标不被打断」。状态变更后必须调用 `quiz.syncView()`（等价旧 `render()`）才会刷新
-   `boxHtml / statText / contextHtml / progWidth`。
+4. **题卡、模考卡与上下文栏走结构化视图模型 + Vue 模板渲染（无 `v-html`）**：`utils\rich.js` 返回结构化 AST 交由 `components\RichText.vue` 渲染并自动转义，`utils\render.js` 只产出纯视图模型，`ContextBar / ExamPanel / QuestionPanel` 模板直绑事件（已无 `boxClick / boxInput / examClick`）。草稿输入框使用 `:value` 快照 + `@input` 只写 `st.notes`，确保「输入草稿不触发重绘、光标不被打断」。状态变更后必须调用 `quiz.syncView()`（等价旧 `render()`）才会刷新 `boxView / statText / context / progWidth`。
 5. **非响应式缓存要配 tick**：模块级 `Map`/`Set`（catalog `runtimes`、filters `sessionKept`、
    cloud 同步元数据、quiz `tagPending`）不会让 Pinia getter 失效。已有 `runtimeTick` / `keptTick` /
    `metaTick` / `tagBusy`；再加这类缓存请照做，否则会出现「getter 返回旧结果」的假象。
 6. **已处理题重做清理**：刷题模式进入题目时，若该题有 `done` 或 `revealed`，只清该题当前轮的
    `picks / done / revealed / notes`，不得清 `attempts / right / wrong`。同一题连续 `syncView()` 不能重复清理；
    只有翻题、刷新重进、切科/导入回到该题才清理。未提交草稿和半截选择必须保留。
+7. **三项体验契约（2026-12-25）**：
+   - `switchSubject()` 的同科分支与完成切换都写 `xxtquiz::last-subject`（`writeLastSubjectKey`）；根跳转页
+     `_部署\index.html`（由 `build_quiz.py` 生成）有 `location.search || location.hash` 时原样转发 `/quiz/ + search + hash`，
+     否则按该键跳 `/quiz/?subject=<encodeURIComponent(key)>`，无记录/异常回退 `/quiz/`，保留 `meta refresh`。
+   - 「剩余题」手动加错题集经 `markStar(q)` 写 `filters.sessionKeptAdd(activeKey, q.id)`，当前会话内翻页返回仍可见，
+     刷新后移出；`sessionKept` 不持久化，`resetQuizModuleForTest()` 清空它保证测试隔离。
+   - 设置区 `#cfgAnswerMode` / `#cfgSyncEvery` 外层标签用 `.filter-select`（无边框/无背景），复选框
+     `#cfgDropWrong` / `#cfgAutoSync` 保持 `.chk`；不要为下拉框重新套回 `.chk`。
 
 ## 三、命令（在本目录执行，全部隐藏窗口运行）
 

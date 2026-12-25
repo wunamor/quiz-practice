@@ -290,7 +290,7 @@ export const useCloudStore = defineStore('cloud', {
       const mgr = this.getManager();
       return mgr && typeof mgr.autoSyncTick === 'function' ? mgr.autoSyncTick() : Promise.resolve(null);
     },
-    // 自动同步运行态快照（保留原 quiz.autoSyncStateInfo() 语义，供假 DOM 回归断言）。
+    // 自动同步运行态快照（保留原 quiz.autoSyncStateInfo() 语义，供测试探针/回归断言）。
     autoSyncStateInfo() { return { on: this.autoSync.on, owner: this.autoSync.owner }; },
     setAuthMode(mode) { this.authMode = mode === 'register' ? 'register' : 'login'; this.setAuthMsg('', ''); },
     // 登录 / 注册；成功返回 true（供组件清空密码框）。

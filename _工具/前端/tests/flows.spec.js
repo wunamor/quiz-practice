@@ -2,10 +2,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setupApp } from './helpers/harness.js';
 import { makeQuestion } from './helpers/fakeApi.js';
+import { whenIdle } from './helpers/quizTestProbes.js';
 import { useQuizStore, resetQuizModuleForTest } from '../stores/quiz.js';
 import { useExamStore } from '../stores/exam.js';
 import { useProgressStore } from '../stores/progress.js';
 import { useUiStore } from '../stores/ui.js';
+import { useJumpStore } from '../stores/jump.js';
+import { useBackupStore } from '../stores/backup.js';
 import { ANCHOR_LEAD } from '../utils/constants.js';
 
 let env = null;
@@ -17,9 +20,9 @@ async function boot(opts) {
   quiz = useQuizStore();
   ui = useUiStore();
   await quiz.bootstrap();
-  await quiz.whenIdle();
+  await whenIdle();
   quiz.applyModeSwitch('quiz');
-  await quiz.whenIdle();
+  await whenIdle();
 }
 
 beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
@@ -72,17 +75,68 @@ describe('题号跳转', () => {
 
   it('打开弹窗拉全量索引并渲染网格', async () => {
     expect(quiz.openJumpModal()).toBe(true);
-    await quiz.whenIdle();
+    await whenIdle();
     expect(env.api.calls.some(c => c.path.endsWith('/question-index'))).toBe(true);
-    const view = quiz.jumpView;
-    expect(view.grid).toContain('jump-item');
+    const view = useJumpStore().jumpView;
+    expect(view.items.length).toBe(70);
+    expect(view.items[0]).toMatchObject({ idx: 0, pos: 1, current: true });
     expect(view.note).toContain('当前筛选共 70 题');
     expect(quiz.jump.items.length).toBe(70);
   });
 
+  it('题号网格按每屏 100 个分页并带本屏说明与筛选摘要', async () => {
+    env.restore();
+    env = setupApp({ questions: Array.from({ length: 120 }, (_, i) => makeQuestion(i + 1)) });
+    quiz = useQuizStore();
+    ui = useUiStore();
+    await quiz.bootstrap();
+    await whenIdle();
+    quiz.applyModeSwitch('quiz');
+    await whenIdle();
+    const progress = useProgressStore();
+    progress.recordAttempt(quiz.poolList[1], true, 'A');
+    progress.recordAttempt(quiz.poolList[2], false, 'B');
+    quiz.openJumpModal();
+    await whenIdle();
+    const jump = useJumpStore();
+    let view = jump.jumpView;
+    expect(view.items.length).toBe(100);
+    expect(view.items[0]).toMatchObject({ idx: 0, pos: 1, state: 'todo', current: true });
+    expect(view.items[1].state).toBe('right');
+    expect(view.items[2].state).toBe('wrong');
+    expect(view.items.some(it => it.idx === 100)).toBe(false);
+    expect(view.pagerVisible).toBe(true);
+    expect(view.pages).toBe(2);
+    expect(view.legend).toEqual([
+      { key: 'todo', label: '未做', count: 98 },
+      { key: 'right', label: '正确', count: 1 },
+      { key: 'wrong', label: '错误', count: 1 },
+      { key: 'current', label: '当前题', count: null },
+    ]);
+    expect(view.note).toContain('本屏显示题号 1–100');
+    // 第二屏从 101 号开始，并把当前关键词/章节筛选写进说明行。
+    jump.jump.page = 1;
+    quiz.filters.kw = '代码';
+    quiz.st.chapter = 'c01';
+    view = jump.jumpView;
+    expect(view.items.length).toBe(20);
+    expect(view.items[0]).toMatchObject({ idx: 100, pos: 101 });
+    expect(view.note).toContain('本屏显示题号 101–120');
+    expect(view.note).toContain('关键词「代码」');
+    expect(view.note).toContain('章节：c01');
+  });
+
+  it('索引未就绪与失败时说明行给降级文案', () => {
+    const jump = useJumpStore();
+    jump.jump = { key: '', items: [], total: 0, error: '', loading: true, types: [], page: 0 };
+    expect(jump.jumpView.note).toContain('正在按当前筛选加载全量题号索引');
+    jump.jump = { key: '', items: [], total: 0, error: '网络不可用', loading: false, types: [], page: 0 };
+    expect(jump.jumpView.note).toContain('题号索引加载失败');
+  });
+
   it('跳未载入的题号触发锚定加载并保持真实题号', async () => {
     quiz.openJumpModal();
-    await quiz.whenIdle();
+    await whenIdle();
     const ok = await quiz.jumpTo(45);
     expect(ok).toBe(true);
     expect(ui.modal).toBe('');
@@ -92,15 +146,16 @@ describe('题号跳转', () => {
     expect(Number(last.query.offset)).toBe(45 - ANCHOR_LEAD);
     expect(quiz.currentQuestion.id).toBe(46);
     expect(quiz.posNum).toBe(46);
-    expect(quiz.boxHtml).toContain('46 / 70 题');
+    expect(quiz.boxView.pos).toBe(46);
+    expect(quiz.boxView.total).toBe(70);
   });
 
   it('题型胶囊过滤网格但不改集合筛选', async () => {
     quiz.openJumpModal();
-    await quiz.whenIdle();
+    await whenIdle();
     quiz.jumpGridAction('type:blank');
     expect(quiz.jump.types).toEqual(['blank']);
-    expect(quiz.jumpView.grid).not.toContain('data-jump-idx="0"');
+    expect(useJumpStore().jumpView.items.some(it => it.idx === 0)).toBe(false);
     expect(quiz.st.types).toEqual([]);
     quiz.jumpGridAction('type:blank');
     expect(quiz.jump.types).toEqual([]);
@@ -108,7 +163,7 @@ describe('题号跳转', () => {
 
   it('定位输入超出列表时轻提示', async () => {
     quiz.openJumpModal();
-    await quiz.whenIdle();
+    await whenIdle();
     expect(quiz.jumpGotoNumber(999)).toBe(false);
     expect(ui.toastVisible).toBe(true);
     expect(ui.toast.text).toContain('超出当前列表');
@@ -120,20 +175,20 @@ describe('全真模考', () => {
 
   it('按科目配比组卷并渲染模考卡', async () => {
     quiz.requestModeSwitch('exam');
-    await quiz.whenIdle();
+    await whenIdle();
     const call = env.api.calls.filter(c => c.path.endsWith('/exam')).slice(-1)[0];
     expect(call.body.ratio).toEqual({ single: 3, multi: 1, judge: 1 });
     expect(quiz.st.exam.ids.length).toBe(3);
     expect(quiz.examTopVisible).toBe(true);
     expect(quiz.statText).toContain('全真模考');
-    expect(quiz.boxHtml).toContain('data-e-k');
-    expect(quiz.boxHtml).toContain('交卷并批改');
+    expect(quiz.boxView.kind).toBe('exam');
+    expect(quiz.boxView.options.length).toBeGreaterThan(0);
     expect(Number(quiz.progWidth.replace('%', ''))).toBeCloseTo(100 / 3, 6);
   });
 
   it('单选选完自动下一题，交卷二次确认后才判分', () => {
     quiz.requestModeSwitch('exam');
-    return quiz.whenIdle().then(() => {
+    return whenIdle().then(() => {
       const list = quiz.examList;
       const q0 = list[0];
       const disp = quiz.displayOptionsOf(q0);
@@ -148,8 +203,9 @@ describe('全真模考', () => {
       expect(quiz.st.exam.submit).toBe(true);
       expect(quiz.st.exam.counted).toBe(true);
       expect(quiz.statText).toContain('得分');
-      expect(quiz.boxHtml).toContain('模考得分');
-      expect(quiz.boxHtml).toContain('data-e="again"');
+      expect(quiz.boxView.kind).toBe('examResult');
+      expect(quiz.boxView.headText).toContain('模考得分');
+      expect(quiz.boxView.rows.length).toBe(3);
       expect(quiz.examTopVisible).toBe(false);
       expect(quiz.progWidth).toBe('100%');
     });
@@ -157,7 +213,7 @@ describe('全真模考', () => {
 
   it('交卷后「去看错题集合」先过模式确认，确认后切集合', () => {
     quiz.requestModeSwitch('exam');
-    return quiz.whenIdle().then(() => {
+    return whenIdle().then(() => {
       quiz.st.exam.submit = true;
       quiz.afterExamWrong();
       expect(ui.modal).toBe('mode');
@@ -169,15 +225,35 @@ describe('全真模考', () => {
 
   it('刷新后按存档题号补拉试卷题目', async () => {
     quiz.requestModeSwitch('exam');
-    await quiz.whenIdle();
+    await whenIdle();
     const ids = quiz.st.exam.ids.slice();
     // examQuestions 已迁到 exam store：清空它模拟「存档题号需补拉」，再触发重绘。
     useExamStore().examQuestions = {};
     quiz.syncView();
-    await quiz.whenIdle();
+    await whenIdle();
     expect(env.api.calls.filter(c => c.path.endsWith('/questions')).slice(-1)[0].query.order).toBe('ids');
     expect(quiz.examList.map(q => q.id)).toEqual(ids);
-    expect(quiz.boxHtml).toContain('data-e-k');
+    expect(quiz.boxView.kind).toBe('exam');
+    expect(quiz.boxView.options.length).toBeGreaterThan(0);
+  });
+
+  it('模考题号弹窗只区分已做 / 未做', async () => {
+    quiz.requestModeSwitch('exam');
+    await whenIdle();
+    quiz.openJumpModal();
+    const jump = useJumpStore();
+    let view = jump.jumpView;
+    expect(view.modeIsExam).toBe(true);
+    expect(view.items.length).toBe(3);
+    expect(view.items[0]).toMatchObject({ idx: 0, pos: 1, state: 'todo', current: true });
+    expect(view.pillsVisible).toBe(false);
+    expect(view.pagerVisible).toBe(false);
+    expect(view.legend.map(l => l.label)).toEqual(['未做', '已做', '当前题']);
+    expect(view.note).toContain('本场模考共 3 题');
+    // 选中该题后，网格对应题号立即变为「已做」。
+    quiz.st.exam.picks[view.items[0].id] = ['A'];
+    view = jump.jumpView;
+    expect(view.items[0].state).toBe('done');
   });
 });
 
@@ -198,8 +274,8 @@ describe('记录备份与重新刷题', () => {
   it('导入覆盖当前记录并按 lastId 恢复位置', () => {
     quiz.openRecordModal();
     expect(ui.modal).toBe('record');
-    expect(quiz.recordText).toContain('"app": "xxtquiz-record"');
-    quiz.recordAction('import', JSON.stringify({ app: 'xxtquiz-record', subjectKey: 'test', state: { idx: 5, kw: '题目', notes: { 1: '草稿' } } }));
+    expect(useBackupStore().recordText).toContain('"app": "xxtquiz-record"');
+    useBackupStore().recordAction('import', JSON.stringify({ app: 'xxtquiz-record', subjectKey: 'test', state: { idx: 5, kw: '题目', notes: { 1: '草稿' } } }));
     expect(quiz.st.idx).toBe(5);
     expect(quiz.st.notes[1]).toBe('草稿');
     expect(quiz.filters.kw).toBe('题目');
@@ -209,9 +285,9 @@ describe('记录备份与重新刷题', () => {
   it('本地快照列在备份弹窗里', () => {
     quiz.save();
     quiz.openRecordModal();
-    expect(quiz.recordSnaps.length).toBeGreaterThan(0);
-    const slot = quiz.recordSnaps[0].slot;
-    expect(quiz.restoreSnapshot(slot)).toBe(true);
+    expect(useBackupStore().recordSnaps.length).toBeGreaterThan(0);
+    const slot = useBackupStore().recordSnaps[0].slot;
+    expect(useBackupStore().restoreSnapshot(slot)).toBe(true);
   });
 
   it('温和重置保留统计，彻底重置清空', () => {
@@ -247,7 +323,7 @@ describe('随机顺序题号', () => {
   beforeEach(async () => {
     await boot();
     quiz.shuffle();
-    await quiz.whenIdle();
+    await whenIdle();
   });
 
   it('题号按当前随机列表 retRanList 的下标（1 起），进度条同步推进', () => {
@@ -263,26 +339,29 @@ describe('随机顺序题号', () => {
     expect(q.id).toBe(quiz.bank.items[d].id);
     expect(quiz.orderPos).toBe(d + 1);
     expect(quiz.posNum).toBe(d + 1);
-    expect(quiz.boxHtml).toContain(`${d + 1} / 70 题`);
+    expect(quiz.boxView.pos).toBe(d + 1);
+    expect(quiz.boxView.total).toBe(70);
     expect(Number(quiz.progWidth.replace('%', ''))).toBeCloseTo(100 * (d + 1) / 70, 6);
     // 下一题：题号按当前随机列表下标 +1。
     quiz.next();
     expect(quiz.currentQuestion.id).toBe(quiz.bank.items[d + 1].id);
     expect(quiz.orderPos).toBe(d + 2);
     expect(quiz.posNum).toBe(d + 2);
-    expect(quiz.boxHtml).toContain(`${d + 2} / 70 题`);
+    expect(quiz.boxView.pos).toBe(d + 2);
+    expect(quiz.boxView.total).toBe(70);
     expect(Number(quiz.progWidth.replace('%', ''))).toBeCloseTo(100 * (d + 2) / 70, 6);
   });
 
   it('重排后回到新随机列表的第 1 题，题号重新从 1 开始', async () => {
     const seedBefore = quiz.bank.queryParams.seed;
     quiz.shuffle();
-    await quiz.whenIdle();
+    await whenIdle();
     expect(quiz.bank.queryParams.seed).not.toBe(seedBefore);
     expect(quiz.st.idx).toBe(0);
     expect(quiz.currentQuestion.id).toBe(quiz.bank.items[0].id);
     expect(quiz.posNum).toBe(1);
-    expect(quiz.boxHtml).toContain('1 / 70 题');
+    expect(quiz.boxView.pos).toBe(1);
+    expect(quiz.boxView.total).toBe(70);
     expect(env.api.methodOf('/question-index').length).toBe(0);
   });
 
@@ -304,7 +383,7 @@ describe('随机顺序题号', () => {
     quiz = useQuizStore();
     ui = useUiStore();
     await quiz.bootstrap();
-    await quiz.whenIdle();
+    await whenIdle();
 
     const call = env.api.methodOf('/questions').slice(-1)[0];
     expect(call.query.order).toBe('rand');
@@ -313,28 +392,29 @@ describe('随机顺序题号', () => {
     expect(quiz.st.idx).toBe(0);
     expect(quiz.currentQuestion.id).toBe(quiz.bank.items[0].id);
     expect(quiz.posNum).toBe(1);
-    expect(quiz.boxHtml).toContain('1 / 70 题');
+    expect(quiz.boxView.pos).toBe(1);
+    expect(quiz.boxView.total).toBe(70);
     expect(env.api.methodOf('/question-index').length).toBe(0);
   });
 
   it('题号弹窗按当前随机列表 1..N 排列，点击按 retRanList 下标锚定跳转', async () => {
     quiz.openJumpModal();
-    await quiz.whenIdle();
+    await whenIdle();
     const idxCalls = env.api.methodOf('/question-index');
     expect(idxCalls.length).toBe(1);
     expect(idxCalls[0].query.order).toBe('rand');
     expect(idxCalls[0].query.seed).toBe(quiz.bank.queryParams.seed);
-    const view = quiz.jumpView;
-    const ids = Array.from(view.grid.matchAll(/data-jump-id="(\d+)"/g)).map(m => Number(m[1]));
-    expect(ids.length).toBe(70);
-    expect(ids).toEqual(quiz.jump.items.map(it => it.id));
-    expect(view.grid).toMatch(/data-jump-idx="0"[^>]*>1<\/button>/);
-    expect(view.grid).toMatch(/data-jump-idx="29"[^>]*>30<\/button>/);
+    const view = useJumpStore().jumpView;
+    const items = view.items;
+    expect(items.length).toBe(70);
+    expect(items.map(it => it.id)).toEqual(quiz.jump.items.map(it => it.id));
+    expect(items[0]).toMatchObject({ idx: 0, pos: 1 });
+    expect(items[29]).toMatchObject({ idx: 29, pos: 30 });
     // 点击随机列表最后一题（下标 69），应按出场下标 69 锚定拉窗（offset 40）。
     const targetId = quiz.jump.items[69].id;
     const before = env.api.methodOf('/questions').length;
-    await quiz.jumpClick({ dataset: { jumpIdx: '69' } });
-    await quiz.whenIdle();
+    await useJumpStore().jumpTo(69);
+    await whenIdle();
     expect(ui.modal).toBe('');
     expect(env.api.methodOf('/questions').length).toBeGreaterThan(before);
     const last = env.api.methodOf('/questions').slice(-1)[0];
@@ -343,7 +423,8 @@ describe('随机顺序题号', () => {
     expect(quiz.st.idx).toBe(29);
     expect(quiz.currentQuestion.id).toBe(targetId);
     expect(quiz.posNum).toBe(70);
-    expect(quiz.boxHtml).toContain('70 / 70 题');
+    expect(quiz.boxView.pos).toBe(70);
+    expect(quiz.boxView.total).toBe(70);
   });
 
   it('定位题号按当前随机列表下标找屏（超过一屏）且越界提示', async () => {
@@ -352,20 +433,21 @@ describe('随机顺序题号', () => {
     quiz = useQuizStore();
     ui = useUiStore();
     await quiz.bootstrap();
-    await quiz.whenIdle();
+    await whenIdle();
     quiz.applyModeSwitch('quiz');
-    await quiz.whenIdle();
+    await whenIdle();
     quiz.shuffle();
-    await quiz.whenIdle();
+    await whenIdle();
     quiz.openJumpModal();
-    await quiz.whenIdle();
+    await whenIdle();
     expect(quiz.jumpGotoNumber(105)).toBe(true);
     expect(quiz.jump.page).toBe(1);
-    const view = quiz.jumpView;
+    const view = useJumpStore().jumpView;
     const entries = quiz.jump.items;
-    expect(view.grid).toContain(`data-jump-idx="100" data-jump-id="${entries[100].id}"`);
-    expect(view.grid).toContain(`data-jump-idx="119" data-jump-id="${entries[119].id}"`);
-    expect(view.grid).not.toContain('data-jump-idx="0"');
+    expect(view.items.length).toBe(20);
+    expect(view.items[0]).toMatchObject({ idx: 100, pos: 101, id: entries[100].id });
+    expect(view.items[19]).toMatchObject({ idx: 119, pos: 120, id: entries[119].id });
+    expect(view.items.some(it => it.idx === 0)).toBe(false);
     expect(quiz.jumpGotoNumber(999)).toBe(false);
     expect(ui.toastVisible).toBe(true);
     expect(ui.toast.text).toContain('超出当前列表');
@@ -375,19 +457,20 @@ describe('随机顺序题号', () => {
     const progress = useProgressStore();
     progress.recordAttempt(quiz.currentQuestion, false, 'B');
     quiz.setCollection('wrong');
-    await quiz.whenIdle();
+    await whenIdle();
     expect(env.api.methodOf('/questions').slice(-1)[0].query.order).toBe('ids');
     expect(quiz.posNum).toBe(1);
-    expect(quiz.boxHtml).toContain('1 / 1 题');
+    expect(quiz.boxView.pos).toBe(1);
+    expect(quiz.boxView.total).toBe(1);
   });
 
   it('剩余题随机模式下的题号按剩余结果 retRanList 的下标计算', async () => {
     const progress = useProgressStore();
     progress.recordAttempt({ id: 5 }, true, 'A');
     quiz.setCollection('remain');
-    await quiz.whenIdle();
+    await whenIdle();
     quiz.shuffle();
-    await quiz.whenIdle();
+    await whenIdle();
     const call = env.api.methodOf('/questions').slice(-1)[0];
     expect(call.query.order).toBe('rand');
     expect(call.query.exclude).toContain('test:5');
@@ -401,7 +484,8 @@ describe('随机顺序题号', () => {
     const cur = quiz.currentQuestion;
     expect(cur.id).toBe(ids[d]);
     expect(quiz.posNum).toBe(d + 1);
-    expect(quiz.boxHtml).toContain(`${d + 1} / 69 题`);
+    expect(quiz.boxView.pos).toBe(d + 1);
+    expect(quiz.boxView.total).toBe(69);
     expect(Number(quiz.progWidth.replace('%', ''))).toBeCloseTo(100 * (d + 1) / 69, 6);
     expect(env.api.methodOf('/question-index').length).toBe(0);
   });

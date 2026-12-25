@@ -6,12 +6,12 @@
     aria-modal="true"
     aria-labelledby="helpTitle"
     :hidden="ui.modal !== 'help'"
-    @click.self="quiz.closeHelp()"
+    @click.self="ui.closeHelp()"
   >
     <div class="modal help">
       <div class="modal-head">
         <h2 id="helpTitle">快捷键说明大全</h2>
-        <button type="button" id="helpClose" data-h="close" title="关闭" aria-label="关闭快捷键说明" @click="quiz.closeHelp()">×</button>
+        <button type="button" id="helpClose" data-h="close" title="关闭" aria-label="关闭快捷键说明" @click="ui.closeHelp()">×</button>
       </div>
       <p class="help-note">选项字母按选项乱序后的当前显示顺序计算；搜索框、简答作答框等输入框里打字时不会触发快捷键。点击题卡顶部「1 / N 题」可打开题号网格快速跳题。</p>
       <h3 class="help-sec">通用</h3>
@@ -46,17 +46,15 @@
         <li>模考交卷后快捷键暂停；背题模式不支持选答和判题。</li>
       </ul>
       <div class="modal-bar">
-        <button type="button" class="primary" data-h="close" @click="quiz.closeHelp()">知道了</button>
+        <button type="button" class="primary" data-h="close" @click="ui.closeHelp()">知道了</button>
       </div>
     </div>
   </div>
 </template>
 
 <script setup>
-// 快捷键大全：纯静态文案，打开时由 store 负责焦点。
-import { useQuizStore } from '../stores/quiz.js';
+// 快捷键大全：纯静态文案，弹窗开关直连 ui store。
 import { useUiStore } from '../stores/ui.js';
 
-const quiz = useQuizStore();
 const ui = useUiStore();
 </script>

@@ -8,6 +8,7 @@ const path = require('path');
 const TOOL_DIR = path.resolve(__dirname, '..');
 const COURSE_ROOT = path.resolve(TOOL_DIR, '..');
 const SPA_FILE = path.join(COURSE_ROOT, '_部署', 'quiz', 'index.html');
+const ROOT_INDEX = path.join(COURSE_ROOT, '_部署', 'index.html');
 const DATA_DIR = path.join(COURSE_ROOT, '题目', '习近平经济思想概论', '数据');
 const QUESTIONS = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'questions.json'), 'utf8')).questions;
 const TAG_FILE = JSON.parse(fs.readFileSync(path.join(DATA_DIR, '_考纲标签.json'), 'utf8'));
@@ -56,6 +57,16 @@ async function checkPage(base) {
   ok(r.status === 302 && r.headers.get('location') === '/quiz/?subject=xi-econ', 'root keeps query and redirects to /quiz/');
   r = await httpReq(base, '/quiz?subject=xi-econ');
   ok(r.status === 302 && r.headers.get('location') === '/quiz/?subject=xi-econ', '/quiz adds trailing slash and keeps query');
+
+  // 本地预览服务对 / 走 302，不执行根静态页，因此对生成的根跳转页做静态断言。
+  const rootHtml = fs.readFileSync(ROOT_INDEX, 'utf8');
+  ok(rootHtml.includes('location.search || location.hash')
+    && rootHtml.includes('location.replace("/quiz/" + location.search + location.hash)'),
+    'root redirect page keeps explicit query/hash forwarding to /quiz/');
+  ok(rootHtml.includes('xxtquiz::last-subject') && rootHtml.includes('/quiz/?subject=')
+    && rootHtml.includes('encodeURIComponent') && rootHtml.includes('location.replace("/quiz/")')
+    && rootHtml.includes('http-equiv="refresh"'),
+    'root redirect page falls back to last subject or /quiz/ with meta refresh fallback');
 
   const rawSpa = fs.readFileSync(SPA_FILE, 'utf8');
   r = await httpReq(base, '/quiz/?subject=xi-econ');

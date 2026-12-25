@@ -1,9 +1,9 @@
 // 全真模考：组卷、恢复试卷、逐题作答、交卷计分。从 quiz.js 拆出的 Phase 3。
 //
 // 边界：本 store 只持有「模考数据」（state + getters）与「模考操作」（actions）。
-// 渲染管线里 exam 模式的两段编排（renderExamView / setExamStatus）与「交卷后切模式 / 跳题」的分发
-// （examClick / afterExam*）仍留在 quiz 核心——因为它们要写核心的 boxHtml/contextHtml 并调用 openJumpModal、
-// requestModeSwitch 等核心能力。需要落盘 / 重绘 / 取题库集合口径时，本 store 通过 quizHost 回调核心，
+// 模考视图编排（renderExamView / setExamStatus）在 view store 输出结构化模型，由 ExamPanel.vue 模板渲染
+// 并直接绑定事件；「交卷后切模式 / 跳题」入口（afterExam*）仍在 quiz 核心编排。
+// 需要落盘 / 重绘 / 取题库集合口径时，本 store 通过 quizHost 回调核心，
 // 保持「quiz → exam」单向静态依赖，不出现反向 import。
 import { defineStore } from 'pinia';
 import { getApiAdapter } from '../apis/index.js';
@@ -64,7 +64,7 @@ export const useExamStore = defineStore('exam', {
     examJumpEntries() { return this.examList.map((q, i) => ({ pos: i, id: q.id, type: q.type })); },
   },
   actions: {
-    // 组卷 / 补拉在途 Promise，供 quiz.pendingPromises 聚合、whenIdle 等待。
+    // 组卷 / 补拉在途 Promise，供测试探针 pendingPromises 聚合、whenIdle 等待。
     pendingList() { return examPromise ? [examPromise] : []; },
     // 终止在途组卷 / 补拉请求并复位 loading / restoring（reqId 递增让旧回调作废）。
     cancelExamLoad() {

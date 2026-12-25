@@ -8,7 +8,6 @@ import { getApiAdapter } from '../apis/index.js';
 import {
   effectiveTagCatalog, groupTagPoints, normalizeTagCatalog, sanitizeTagState,
 } from '../utils/quiz.js';
-import { statsBodyHtml } from '../utils/render.js';
 import { useCatalogStore } from './catalog.js';
 import { useProgressStore } from './progress.js';
 import { useFiltersStore } from './filters.js';
@@ -127,11 +126,9 @@ export const useTagsStore = defineStore('tags', {
         wrong: Object.keys(s.st.wrong || {}).length,
       };
     },
-    // 统计弹窗正文 HTML。
-    statsHtml(s) { return statsBodyHtml(s.statsOverview, s.chapterStats, s.st.chapter); },
   },
   actions: {
-    // 在途标签 Promise，供 quiz.pendingPromises 聚合、whenIdle 等待。
+    // 在途标签 Promise，供测试探针 pendingPromises 聚合、whenIdle 等待。
     pendingList() { return Array.from(tagPending.values()); },
     // 终止在途标签请求并作废旧回调（换科目 / 测试复位前调用）。
     cancelTagLoad() {

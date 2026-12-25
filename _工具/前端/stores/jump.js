@@ -11,7 +11,6 @@ import { defineStore } from 'pinia';
 import { getApiAdapter, getQuestionIndexPage } from '../apis/index.js';
 import { INDEX_LIMIT, JUMP_PAGE_SIZE, TYPE_DEFS } from '../utils/constants.js';
 import { friendlyBankError, normalizeIndexItem, typeGroup } from '../utils/quiz.js';
-import { jumpHtml } from '../utils/render.js';
 import { useCatalogStore } from './catalog.js';
 import { useProgressStore } from './progress.js';
 import { useFiltersStore } from './filters.js';
@@ -28,6 +27,33 @@ let jumpRequestedKey = '';
 // 一份空的 jump 网格态（换科目 / 筛选变化 / 重拉前都会复位到这里）。
 function freshJump() {
   return { key: '', items: [], total: 0, error: '', loading: false, types: [], page: 0 };
+}
+
+// 题型分组 key → 中文名（题型胶囊与说明行文案）。
+function jumpTypeLabel(g) { return (TYPE_DEFS.find(x => x[0] === g) || [g, g])[1]; }
+
+// 拼题号弹窗说明行：索引失败 / 加载中降级 / 本屏范围 / 生效筛选，口径与旧 jumpHtml 一致。
+function jumpNoteText(ctx) {
+  if (ctx.error) {
+    return `题号索引加载失败：${ctx.error}。暂时只列出已载入的 ${ctx.entries.length} 个题号，关闭后重开可重试，不影响继续刷题。`;
+  }
+  if (!ctx.hasIndex && ctx.loading) {
+    return `正在按当前筛选加载全量题号索引，暂时显示已载入的 ${ctx.entries.length} 个题号…`;
+  }
+  if (!ctx.hasIndex) return `当前列表共 ${ctx.entries.length} 题，点击题号直接跳转。`;
+  let note;
+  if (!ctx.entries.length) note = `当前筛选共 ${ctx.total} 题，没有可跳转的题号。`;
+  else {
+    const start = ctx.page * JUMP_PAGE_SIZE;
+    const end = Math.min(start + JUMP_PAGE_SIZE, ctx.entries.length) - 1;
+    note = `当前筛选共 ${ctx.total} 题，本屏显示题号 ${ctx.entries[start].pos + 1}–${ctx.entries[end].pos + 1}（第 ${ctx.page + 1}/${ctx.pages} 屏），点击题号直接跳转。`;
+  }
+  const parts = [];
+  if (ctx.kw) parts.push(`关键词「${ctx.kw}」`);
+  if (ctx.chapter) parts.push('章节：' + ctx.chapter);
+  if (ctx.types.length) parts.push('题型：' + ctx.types.map(jumpTypeLabel).join('/'));
+  if (parts.length) note += ' 生效筛选：' + parts.join(' · ') + '。';
+  return note;
 }
 
 export const useJumpStore = defineStore('jump', {
@@ -61,7 +87,8 @@ export const useJumpStore = defineStore('jump', {
       const extra = Array.from(counts.keys()).filter(k => !TYPE_DEFS.some(x => x[0] === k));
       return known.concat(extra).map(v => [v, counts.get(v)]);
     },
-    // 整块网格 HTML：模考用本地试卷、刷题用窗口/索引；颜色取自 jumpStatusOf。
+    // 题号弹窗的结构化视图数据（不含 HTML 字符串，由 JumpDialog.vue 模板渲染）：
+    // 模考用本地试卷、刷题用窗口/索引；状态色取自 jumpStatusOf。
     jumpView() {
       const host = getQuizHost();
       const exam = useExamStore();
@@ -71,27 +98,73 @@ export const useJumpStore = defineStore('jump', {
         ? (st.exam ? st.exam.no : -1)
         : ((poolList[st.idx] || {}).id || 0);
       const j = this.jump;
-      return jumpHtml({
-        modeIsExam: exam.modeIsExam,
-        entries: exam.modeIsExam ? exam.examJumpEntries : this.jumpEntries,
-        filtered: this.jumpFiltered,
-        types: j.types,
-        page: j.page,
-        loading: j.loading,
-        error: j.error,
-        hasIndex: !!(j.key && j.items.length),
-        total: j.total,
-        typeCounts: this.jumpTypeCounts,
-        statusOf: id => this.jumpStatusOf(id).state,
-        currentIdx: current,
-        currentId: current,
-        kw: (this.filters.kw || '').trim(),
-        chapter: st.chapter,
+      // 模考分支：仅按已做/未做着色，无题型胶囊与分页。
+      if (exam.modeIsExam) {
+        const entries = exam.examJumpEntries || [];
+        const items = entries.map((e, i) => ({
+          idx: i, pos: i + 1, id: e.id, state: this.jumpStatusOf(e.id).state, current: i === current,
+        }));
+        return {
+          modeIsExam: true,
+          items,
+          pills: [],
+          pillsVisible: false,
+          legend: [
+            { key: 'todo', label: '未做', count: null },
+            { key: 'done', label: '已做', count: null },
+            { key: 'current', label: '当前题', count: null },
+          ],
+          pagerVisible: false,
+          page: 0,
+          pages: 1,
+          note: `本场模考共 ${entries.length} 题，点击题号直接跳转。`,
+        };
+      }
+      // 刷题分支：按每屏 JUMP_PAGE_SIZE 分页，并对本屏条目统计图例数量。
+      const entries = this.jumpFiltered;
+      const pages = Math.max(1, Math.ceil(entries.length / JUMP_PAGE_SIZE));
+      const page = Math.max(0, Math.min(j.page, pages - 1));
+      const slice = entries.slice(page * JUMP_PAGE_SIZE, (page + 1) * JUMP_PAGE_SIZE);
+      const counts = { todo: 0, right: 0, wrong: 0 };
+      const items = slice.map(e => {
+        const state = this.jumpStatusOf(e.id).state;
+        counts[state] = (counts[state] || 0) + 1;
+        return { idx: e.pos, pos: e.pos + 1, id: e.id, state, current: e.id === current };
       });
+      const hasIndex = !!(j.key && j.items.length);
+      const typeCounts = this.jumpTypeCounts;
+      const pills = (hasIndex && typeCounts.length)
+        ? typeCounts.map(([g, n]) => {
+            const label = jumpTypeLabel(g);
+            const pressed = j.types.includes(g);
+            return { g, n, label, pressed, title: `${label}（共 ${n} 题，点击${pressed ? '取消' : '筛选'}）` };
+          })
+        : [];
+      const filters = this.filters;
+      const note = jumpNoteText({
+        error: j.error, hasIndex, loading: j.loading, total: j.total, entries, page, pages,
+        kw: (filters.kw || '').trim(), chapter: st.chapter, types: j.types,
+      });
+      return {
+        modeIsExam: false,
+        items,
+        pills,
+        pillsVisible: !!pills.length,
+        legend: [
+          { key: 'todo', label: '未做', count: counts.todo },
+          { key: 'right', label: '正确', count: counts.right },
+          { key: 'wrong', label: '错误', count: counts.wrong },
+          { key: 'current', label: '当前题', count: null },
+        ],
+        pagerVisible: pages > 1,
+        page,
+        pages,
+        note,
+      };
     },
   },
   actions: {
-    // 在途索引 Promise，供 quiz.pendingPromises 聚合、whenIdle 等待。
+    // 在途索引 Promise，供测试探针 pendingPromises 聚合、whenIdle 等待。
     pendingList() { return jumpPromise ? [jumpPromise] : []; },
     // 复位网格态并作废旧的在途索引请求（换科目 / 筛选变化 / 重拉前调用）。
     invalidateJumpIndex() {
@@ -264,15 +337,6 @@ export const useJumpStore = defineStore('jump', {
       if (host) { host.save(); host.syncView(); }
       ui.closeModal('jump');
       return true;
-    },
-    // 题号弹窗内部的委托点击：网格题号（当前出场下标）/ 题型胶囊 / 分页与定位按钮。
-    jumpClick(target, gotoValue) {
-      if (!target) return;
-      const d = target.dataset || {};
-      if (d.jumpIdx != null && d.jumpIdx !== '') { this.jumpTo(Number(d.jumpIdx)); return; }
-      if (d.jt) { this.jumpGridAction('type:' + d.jt); return; }
-      if (d.jp === 'goto') { this.jumpGridAction('goto', gotoValue); return; }
-      if (d.jp) this.jumpGridAction(d.jp);
     },
   },
 });

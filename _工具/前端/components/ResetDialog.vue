@@ -6,7 +6,7 @@
     aria-modal="true"
     aria-labelledby="resetTitle"
     :hidden="ui.modal !== 'reset'"
-    @click.self="quiz.closeResetModal()"
+    @click.self="ui.closeModal('reset')"
   >
     <div class="modal">
       <h2 id="resetTitle">重新刷题</h2>
@@ -22,7 +22,8 @@
 </template>
 
 <script setup>
-// 重新刷题确认框：温和 / 彻底两档 + 重置前自动下载备份。
+// 重新刷题确认框：温和 / 彻底两档 + 重置前自动下载备份；关闭动作直连 ui store，
+// 重置确认/取消仍走 quiz 核心编排（强耦合 resetHard/resetBackup 与 finalizeReset）。
 import { useQuizStore } from '../stores/quiz.js';
 import { useUiStore } from '../stores/ui.js';
 

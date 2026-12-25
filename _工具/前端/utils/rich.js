@@ -1,51 +1,75 @@
-// 富文本渲染：HTML 转义、内联 code、围栏代码块与 Python 轻量高亮。
-export function esc(s) {
-  return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-}
+// 富文本语法解析：内联代码、围栏代码块与 Python 轻量语法高亮（返回结构化 AST 节点供 Vue 模板渲染）。
 
-export function highlightCode(src) {
-  const code = String(src == null ? '' : src);
-  const re = /(#[^\n]*)|("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(\b\d+(?:\.\d+)?\b)|(\b(?:def|class|return|if|elif|else|for|while|in|not|and|or|is|import|from|as|with|try|except|finally|raise|lambda|None|True|False|pass|break|continue|global|nonlocal|assert|yield|async|await|print|len|range|list|dict|set|tuple|int|str|float|bool|input|open|enumerate|zip|map|filter|sum|min|max|sorted|any|all|isinstance|type|self|super|match|case)\b)/g;
-  let out = '', last = 0, m;
-  while ((m = re.exec(code))) {
-    out += esc(code.slice(last, m.index));
-    const tok = m[0];
-    if (m[1]) out += `<span class="tok-com">${esc(tok)}</span>`;
-    else if (m[2]) out += `<span class="tok-str">${esc(tok)}</span>`;
-    else if (m[3]) out += `<span class="tok-num">${esc(tok)}</span>`;
-    else out += `<span class="tok-kw">${esc(tok)}</span>`;
-    last = m.index + tok.length;
-  }
-  out += esc(code.slice(last));
-  return out;
-}
-
-export function renderInlineText(text) {
+// 解析内联反引号代码：`code` -> { type: 'code', text }；其余为 { type: 'text', text }。
+export function parseInline(text) {
   const s = String(text == null ? '' : text);
-  let out = '', last = 0, m;
+  const out = [];
+  let last = 0;
   const re = /`([^`\n]+)`/g;
+  let m;
   while ((m = re.exec(s))) {
-    out += esc(s.slice(last, m.index));
-    out += `<code class="inline-code">${esc(m[1])}</code>`;
+    if (m.index > last) {
+      out.push({ type: 'text', text: s.slice(last, m.index) });
+    }
+    out.push({ type: 'code', text: m[1] });
     last = m.index + m[0].length;
   }
-  out += esc(s.slice(last));
+  if (last < s.length) {
+    out.push({ type: 'text', text: s.slice(last) });
+  }
   return out;
 }
 
-export function renderRichText(text) {
+// Python 轻量分词：支持注释、字符串、数字、关键字/内建函数。
+export function tokenizeCode(src) {
+  const code = String(src == null ? '' : src);
+  const re = /(#[^\n]*)|("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(\b\d+(?:\.\d+)?\b)|(\b(?:def|class|return|if|elif|else|for|while|in|not|and|or|is|import|from|as|with|try|except|finally|raise|lambda|None|True|False|pass|break|continue|global|nonlocal|assert|yield|async|await|print|len|range|list|dict|set|tuple|int|str|float|bool|input|open|enumerate|zip|map|filter|sum|min|max|sorted|any|all|isinstance|type|self|super|match|case)\b)/g;
+  const tokens = [];
+  let last = 0;
+  let m;
+  while ((m = re.exec(code))) {
+    if (m.index > last) {
+      tokens.push({ kind: '', text: code.slice(last, m.index) });
+    }
+    const tok = m[0];
+    if (m[1]) tokens.push({ kind: 'com', text: tok });
+    else if (m[2]) tokens.push({ kind: 'str', text: tok });
+    else if (m[3]) tokens.push({ kind: 'num', text: tok });
+    else tokens.push({ kind: 'kw', text: tok });
+    last = m.index + tok.length;
+  }
+  if (last < code.length) {
+    tokens.push({ kind: '', text: code.slice(last) });
+  }
+  return tokens;
+}
+
+// 解析富文本（题干、解析等）：提取 ```lang ... ``` 代码块与内联文本节点。
+export function parseRich(text) {
   const s = String(text == null ? '' : text);
-  let out = '', last = 0, m;
+  const blocks = [];
+  let last = 0;
   const re = /```[ \t]*([a-zA-Z0-9_+-]*)[ \t]*\r?\n?([\s\S]*?)```/g;
+  let m;
   while ((m = re.exec(s))) {
-    out += renderInlineText(s.slice(last, m.index));
+    const textPart = s.slice(last, m.index);
+    if (textPart) {
+      blocks.push({ type: 'text', nodes: parseInline(textPart) });
+    }
     const lang = String(m[1] || '').toLowerCase();
     const code = m[2].replace(/\r\n?/g, '\n').replace(/\n$/, '');
     const isPy = !lang || lang === 'python' || lang === 'py';
-    const body = isPy ? highlightCode(code) : esc(code);
-    out += `<pre class="code-block"${lang ? ` data-lang="${esc(lang)}"` : ''}><code>${body}</code></pre>`;
+    blocks.push({
+      type: 'code',
+      lang,
+      tokens: isPy ? tokenizeCode(code) : null,
+      raw: code,
+    });
     last = m.index + m[0].length;
   }
-  out += renderInlineText(s.slice(last));
-  return out;
+  const tail = s.slice(last);
+  if (tail || !blocks.length) {
+    blocks.push({ type: 'text', nodes: parseInline(tail) });
+  }
+  return blocks;
 }

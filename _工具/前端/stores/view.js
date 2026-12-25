@@ -1,15 +1,15 @@
 // 视图渲染管线与填空自动聚焦：从 quiz.js 拆出的 Phase 8。
 //
-// 边界：本 store 只持有四处渲染产物（boxHtml / statText / contextHtml / progWidth）与填空聚焦态
-// （focusTick / focusId），负责把各 store 的状态拼成视图 HTML。依赖核心状态机与计算口径的部分
-// （重做清理、判题锁、题号/总数、本轮完成、当前题、落盘）一律经 quizHost 回调核心，保持
-// 「quiz → view」单向静态依赖，绝不反向 import quiz.js。
+// 边界：本 store 只持有四处渲染产物（boxView / statText / context / progWidth）与填空聚焦态
+// （focusTick / focusId），负责把各 store 的状态转成结构化视图模型供 Vue 模板渲染。
+// 依赖核心状态机与计算口径的部分（重做清理、判题锁、题号/总数、本轮完成、当前题、落盘）
+// 一律经 quizHost 回调核心，保持「quiz → view」单向静态依赖，绝不反向 import quiz.js。
 import { defineStore } from 'pinia';
 import { COLL_NAME, MODE_NAME } from '../utils/constants.js';
 import {
-  bankErrorCardHtml, cardHtml, contextHtml, doneCardWithNote, emptyCardHtml,
-  emptyPoolMessageHtml, examCardHtml, examResultHtml, examStatusHtml,
-  moreErrorCardHtml, statusCardHtml,
+  bankErrorCardView, contextView, doneCardView, emptyCardView,
+  examQuestionView, examResultView, examStatusView,
+  moreErrorCardView, questionView, statusCardView,
 } from '../utils/render.js';
 import { hasPhysicalKeyboard } from '../utils/runtime.js';
 import { useCatalogStore } from './catalog.js';
@@ -23,28 +23,31 @@ import { getQuizHost } from './quizHost.js';
 // 模考未组卷：按组卷状态机（失败 / 空池 / 进行中）驱动 startExam 并渲染对应状态卡。
 function renderExamPending(view, meta) {
   if (meta.error) {
-    view.setExamStatus(meta.error, '<button type="button" data-e="retry-exam">重试组卷</button>');
+    view.setExamStatus(meta.error, [{ action: 'retry-exam', label: '重试组卷' }]);
     return;
   }
   if (meta.empty) {
-    view.setExamStatus('当前筛选条件下没有可用于模考的客观题（单选/多选/判断）。');
+    view.setExamStatus('当前筛选条件下没有可用于模考的客观题（单选/多选/判断）。', []);
     return;
   }
   if (!meta.loading) useExamStore().startExam();
   if (meta.error) { view.renderExamView(); return; }
   if (meta.empty) { view.renderExamView(); return; }
-  view.setExamStatus('正在按当前筛选条件组卷…');
+  view.setExamStatus('正在按当前筛选条件组卷…', []);
 }
 
 // 试卷题目缺失：按恢复状态机（失败重试 / 正在补拉）渲染对应状态卡。
 function renderExamRestore(view, meta, missing) {
   if (meta.error) {
-    view.setExamStatus(meta.error, '<button type="button" data-e="retry-restore">重试加载试卷</button><button type="button" data-e="restart-exam">重新开始模考</button>');
+    view.setExamStatus(meta.error, [
+      { action: 'retry-restore', label: '重试加载试卷' },
+      { action: 'restart-exam', label: '重新开始模考' },
+    ]);
     return;
   }
   if (!meta.loading) useExamStore().restoreExamQuestions(missing);
   if (!meta.loading && meta.error) { view.renderExamView(); return; }
-  view.setExamStatus('正在恢复本场模考试卷…');
+  view.setExamStatus('正在恢复本场模考试卷…', []);
 }
 
 // 模考已交卷：一次性计分后渲染得分卡与逐题统计。
@@ -54,10 +57,10 @@ function renderExamFinished(view, st, list) {
   const rows = exam.examRows;
   let sc = 0, full = 0;
   rows.forEach(r => { full += r.score; if (r.ok) sc += r.score; });
-  view.contextHtml = contextHtml(st, 'exam', `已交卷 · ${list.length} 题`, useTagsStore().effectiveTags);
+  view.context = contextView(st, 'exam', `已交卷 · ${list.length} 题`, useTagsStore().effectiveTags);
   view.statText = `${COLL_NAME[st.collection]} · 全真模考 · 得分 ${sc} / ${full}`;
   view.progWidth = '100%';
-  view.boxHtml = examResultHtml({
+  view.boxView = examResultView({
     collName: COLL_NAME[st.collection], count: list.length, full, score: sc,
     minutes: Math.round((Date.now() - (st.exam.start || Date.now())) / 60000),
   }, rows);
@@ -74,19 +77,19 @@ function renderExamQuestion(view, st, list) {
     return;
   }
   const answered = list.filter(item => (st.exam.picks[item.id] || []).length).length;
-  view.contextHtml = contextHtml(st, 'exam', '', useTagsStore().effectiveTags);
+  view.context = contextView(st, 'exam', '', useTagsStore().effectiveTags);
   view.statText = `${COLL_NAME[st.collection]} · 全真模考 · 已作答 ${answered} 题`;
   view.progWidth = (100 * (st.exam.no + 1) / list.length) + '%';
-  view.boxHtml = examCardHtml(q, view.viewCtx({ pos: st.exam.no + 1, total: list.length }));
+  view.boxView = examQuestionView(q, view.viewCtx({ pos: st.exam.no + 1, total: list.length }));
 }
 
 export const useViewStore = defineStore('view', {
   state: () => ({
     // 视图渲染产物（与旧模板 render() 写的四处 DOM 一一对应）：草稿输入只在 input 事件里落盘，
-    // 不触发这里的字符串重算，避免打字时光标被 v-html 重建打断。
-    boxHtml: '',
+    // 不更新 boxView，避免打字时触发模板重绘、打断光标。
+    boxView: { kind: 'none' },
     statText: '',
-    contextHtml: '',
+    context: null,
     progWidth: '0',
     // 填空自动聚焦：换题自增 focusTick，并记下应聚焦的题号；同一题重绘不抢光标。
     focusTick: 0,
@@ -111,7 +114,7 @@ export const useViewStore = defineStore('view', {
       }, extra || {});
     },
     // 与旧模板 render() 等价：算出 #box / #stat / #context / #prog 四处内容写回状态。
-    // 注意：这里读到的草稿是渲染那一刻的快照，输入事件不再触发重算（旧模板同样只 save 不 render）。
+    // 注意：这里读到的草稿是渲染那一刻的快照，输入事件不再触发重算（模板只绑定快照 :value）。
     renderView() {
       const st = useProgressStore().st;
       const m = st.mode;
@@ -124,10 +127,10 @@ export const useViewStore = defineStore('view', {
       if (b.loading && !b.loadedOnce) { this.setStatusView(m, '正在加载题库…', '加载中…', '正在加载题库…'); return; }
       if (b.error && !b.items.length) {
         const msg = b.error.message || '题库加载失败';
-        this.contextHtml = contextHtml(st, m, '加载失败', eff);
+        this.context = contextView(st, m, '加载失败', eff);
         this.statText = `${COLL_NAME[st.collection]} · ${MODE_NAME[m]} · 加载失败`;
         this.progWidth = '0';
-        this.boxHtml = bankErrorCardHtml(msg);
+        this.boxView = bankErrorCardView(msg);
         return;
       }
       const a = bank.poolList;
@@ -148,7 +151,7 @@ export const useViewStore = defineStore('view', {
         this.focusTick += 1;
         this.focusId = cur.id;
       }
-      this.contextHtml = contextHtml(st, m, b.loadingMore ? '正在预取下一页…' : '', eff);
+      this.context = contextView(st, m, b.loadingMore ? '正在预取下一页…' : '', eff);
       let stat = `${COLL_NAME[st.collection]} · ${MODE_NAME[m]} · 错题 ${Object.keys(st.wrong || {}).length}`;
       if (b.hasMore) stat += ` · 已载入 ${b.items.length} 题`;
       this.statText = stat;
@@ -157,9 +160,9 @@ export const useViewStore = defineStore('view', {
       this.progWidth = (100 * orderPos / Math.max(1, totalCount)) + '%';
       const q = cur || {};
       const locked = host && typeof host.isJudgeLocked === 'function' ? host.isJudgeLocked(cur) : false;
-      let html = cardHtml(cur, m, this.viewCtx({ locked, draft: (st.notes || {})[q.id] || '' }));
-      if (b.moreError) html += moreErrorCardHtml(b.moreError.message || '请重试');
-      this.boxHtml = html;
+      const vm = questionView(cur, m, this.viewCtx({ locked, draft: (st.notes || {})[q.id] || '' }));
+      if (b.moreError) vm.moreError = moreErrorCardView(b.moreError.message || '请重试');
+      this.boxView = vm;
       bank.maybePrefetch();
     },
     // 空池视图：区分「本轮已刷完」与普通无题目状态。
@@ -169,22 +172,20 @@ export const useViewStore = defineStore('view', {
       const finished = m === 'quiz' && !!(host && typeof host.isRoundFinished === 'function' && host.isRoundFinished());
       const eff = useTagsStore().effectiveTags;
       const kw = (useFiltersStore().kw || '').trim();
-      this.contextHtml = contextHtml(st, m, finished ? '本轮已刷完' : '', eff);
+      this.context = contextView(st, m, finished ? '本轮已刷完' : '', eff);
       this.statText = finished
         ? `${COLL_NAME[st.collection]} · ${MODE_NAME[m]} · 本轮已刷完 · 错题 ${Object.keys(st.wrong || {}).length}`
         : `${COLL_NAME[st.collection]} · ${MODE_NAME[m]} · 0 题`;
       this.progWidth = finished ? '100%' : '0';
-      this.boxHtml = finished
-        ? doneCardWithNote(st, kw)
-        : emptyCardHtml(emptyPoolMessageHtml(st, kw));
+      this.boxView = finished ? doneCardView(st, kw) : emptyCardView(st, kw);
     },
     // 通用状态卡（加载中 / 恢复存档进度等）。
     setStatusView(m, tag, pos, message) {
       const st = useProgressStore().st;
-      this.contextHtml = contextHtml(st, m, pos, useTagsStore().effectiveTags);
+      this.context = contextView(st, m, pos, useTagsStore().effectiveTags);
       this.statText = `${COLL_NAME[st.collection]} · ${MODE_NAME[m]} · ${tag}`;
       this.progWidth = '0';
-      this.boxHtml = statusCardHtml(message);
+      this.boxView = statusCardView(message);
     },
     // 与旧模板 renderExam() 等价：状态卡 / 恢复中 / 进行中 / 已交卷四种视图。
     renderExamView() {
@@ -194,28 +195,28 @@ export const useViewStore = defineStore('view', {
       if (!st.exam) { renderExamPending(this, meta); return; }
       const ids = Array.isArray(st.exam.ids) ? st.exam.ids.map(Number).filter(id => Number.isInteger(id) && id > 0) : [];
       if (!ids.length) {
-        this.setExamStatus('本场模考没有可用题目，请重新开始。', '<button type="button" data-e="restart-exam">重新开始模考</button>');
+        this.setExamStatus('本场模考没有可用题目，请重新开始。', [{ action: 'restart-exam', label: '重新开始模考' }]);
         return;
       }
       const missing = ids.filter(id => !exam.examQuestions[Number(id)]);
       if (missing.length) { renderExamRestore(this, meta, missing); return; }
       const list = exam.examList;
       if (!list.length) {
-        this.setExamStatus('本场模考没有可用题目，请重新开始。', '<button type="button" data-e="restart-exam">重新开始模考</button>');
+        this.setExamStatus('本场模考没有可用题目，请重新开始。', [{ action: 'restart-exam', label: '重新开始模考' }]);
         return;
       }
       if (st.exam.submit) { renderExamFinished(this, st, list); return; }
       renderExamQuestion(this, st, list);
     },
     // 模考状态卡（组卷中 / 恢复中 / 失败重试 / 重新开始）。
-    setExamStatus(message, buttons) {
+    setExamStatus(message, actions) {
       const st = useProgressStore().st;
-      this.contextHtml = contextHtml(st, 'exam', '全真模考', useTagsStore().effectiveTags);
+      this.context = contextView(st, 'exam', '全真模考', useTagsStore().effectiveTags);
       this.statText = `${COLL_NAME[st.collection]} · 全真模考 · ${message}`;
       this.progWidth = '0';
-      this.boxHtml = examStatusHtml(message, buttons);
+      this.boxView = examStatusView(message, actions);
     },
-    // 填空题换题自动聚焦：找到 #box 内与题号匹配的作答草稿框。
+    // 填空题换题自动聚焦：找到 #box 内与题号匹配的作答草稿框（供未传模板 ref 时回退）。
     noteInputFor(q) {
       if (typeof document === 'undefined' || !q) return null;
       const box = document.getElementById('box');
@@ -224,7 +225,8 @@ export const useViewStore = defineStore('view', {
       return el;
     },
     // 填空题换题自动聚焦：桌面实体键盘、非背题/模考、未判定、焦点不在别的输入框。
-    focusNoteInput(q) {
+    // 优先使用 QuestionPanel 传入的模板 ref，缺省回退 DOM 查询。
+    focusNoteInput(q, el) {
       if (!q || q.type !== 'blank' || !hasPhysicalKeyboard()) return false;
       const m = useProgressStore().st.mode;
       if (m === 'mem' || m === 'exam') return false;
@@ -232,16 +234,17 @@ export const useViewStore = defineStore('view', {
       if (!host || typeof host.isJudgeLocked !== 'function' || host.isJudgeLocked(q)) return false;
       const ae = typeof document !== 'undefined' ? document.activeElement : null;
       if (ae && ae.tagName === 'INPUT') return false;
-      const el = this.noteInputFor(q);
-      if (!el || typeof el.focus !== 'function') return false;
-      el.focus();
+      const target = el || this.noteInputFor(q);
+      if (!target || !target.dataset || String(target.dataset.note) !== String(q.id)) return false;
+      if (typeof target.focus !== 'function') return false;
+      target.focus();
       return true;
     },
     // 换题后按 focusTick 触发聚焦（同一题重绘不抢光标）。
-    applyAutoFocus() {
+    applyAutoFocus(noteEl) {
       const host = getQuizHost();
       const q = host && typeof host.getCurrentQuestion === 'function' ? host.getCurrentQuestion() : null;
-      if (q && this.focusId === q.id) return this.focusNoteInput(q);
+      if (q && this.focusId === q.id) return this.focusNoteInput(q, noteEl);
       return false;
     },
   },
