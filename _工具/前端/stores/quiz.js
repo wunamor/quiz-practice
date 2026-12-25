@@ -1,29 +1,21 @@
-// 刷题主流程：题库分页窗口、锚定恢复、判题与导航、模考、题号跳转、备份与重置。
-import { nextTick } from 'vue';
+// 刷题主流程与各子 store 门面：判题与导航、视图渲染、模式切换与重置、备份与恢复。
 import { defineStore } from 'pinia';
-import { getApiAdapter, getQuestionIndexPage } from '../apis/index.js';
 import {
-  ANCHOR_LEAD, COLL_NAME, DEFAULT_EXAM_RATIO, INDEX_LIMIT, MAX_FILTER_IDS,
-  MODE_NAME, PAGE_SIZE, SORT_NAME, TYPE_DEFS,
+  COLL_NAME, MODE_NAME, SORT_NAME, TYPE_DEFS,
 } from '../utils/constants.js';
 import {
-  anchorOffsetFor, answerMatches, answerModeName, answerNoteText, canonicalToDisplay, currentTypeCountsOf,
-  displayOptions, displayToCanonical, effectiveTagCatalog, friendlyBankError, groupTagPoints, inAns,
-  isShort, normalizeIndexItem, normalizeQuestion, normalizeTagCatalog, questionBadgeText, questionTypeLabel,
-  rateLabel, rateText, sanitizeTagState, typeGroup, wrongSortList, wrongStat,
+  answerMatches, answerModeName, answerNoteText, canonicalToDisplay,
+  displayOptions, displayToCanonical, friendlyBankError, inAns,
+  isShort, questionBadgeText, questionTypeLabel,
+  rateText, wrongStat,
 } from '../utils/quiz.js';
 import { renderRichText, renderInlineText } from '../utils/rich.js';
 import { formatWrongBookText, downloadRecordText, downloadWrongBook } from '../utils/backup.js';
 import {
-  isNarrowViewport, readSubjectFromUrl, writeSubjectUrl, globalConfirm, hasPhysicalKeyboard,
+  isNarrowViewport, readSubjectFromUrl, writeSubjectUrl, globalConfirm,
 } from '../utils/runtime.js';
-import { effectiveUiOf } from '../utils/uiConfig.js';
 import { QuizCore } from '../utils/storage/core.js';
-import {
-  bankErrorCardHtml, cardHtml, contextHtml, doneCardHtml, doneCardWithNote, emptyCardHtml,
-  emptyPoolMessageHtml, examCardHtml, examFooterHtml, examResultHtml, examStatusHtml,
-  moreErrorCardHtml, questionTagHtml, statsBodyHtml, statusCardHtml,
-} from '../utils/render.js';
+import { questionTagHtml } from '../utils/render.js';
 import { useCatalogStore } from './catalog.js';
 import { useProgressStore, setAfterSaveHook } from './progress.js';
 import { useFiltersStore } from './filters.js';
@@ -33,33 +25,23 @@ import { setQuizHost, getQuizHost, resetQuizHost } from './quizHost.js';
 import { useBackupStore } from './backup.js';
 import { useExamStore, resetExamForTest } from './exam.js';
 import { useJumpStore, resetJumpForTest } from './jump.js';
+import { useTagsStore, resetTagsForTest } from './tags.js';
+import { useBankStore, resetBankForTest } from './bank.js';
+import { useViewStore } from './view.js';
 
-let sessionSalt = Date.now().toString(36) + Math.random().toString(36).slice(2);
-
-function freshBank() {
-  return {
-    items: [], total: 0, nextOffset: 0, hasMore: false, baseOffset: 0, bankVersion: 0,
-    typeCounts: null, loadedOnce: false, loading: false, loadingMore: false, error: null, moreError: null,
-    querySig: null, queryDesc: null, queryParams: null, needReload: true, reqId: 0,
-  };
-}
-
-// 非响应式资源：AbortController、在途 Promise、定时器与标签请求序号。
-let bankController = null;
-let bankFirstPromise = null;
-let bankMorePromise = null;
-let bankWindowPromise = null;
-let tagReqSeq = 0;
-const tagAborts = new Map();
-const tagPending = new Map();
+// 非响应式资源：定时器与题面缓存。
 let endHint = { sig: '', at: 0 };
 // 当前已经“进入”过的题（科目 + 题号）。用来区分“同一题重绘”和“翻走再回来/刷新重进”。
 let preparedQuestionKey = '';
 // 模式切换确认弹窗里待执行的闭包（与旧模板 pendingModeRun 同语义，不进响应式状态）。
 let pendingModeRun = null;
+// 判对后 650ms 自动跳下一题的定时器：切科/重置/重判前统一清理，避免旧回调跳到新题。
+let autoNextTimer = null;
 
-function setBank(store, patch) { Object.assign(store.bank, patch); }
-function cloneParams(p) { return p ? Object.assign({}, p) : null; }
+function clearAutoNextTimer() {
+  if (autoNextTimer !== null) clearTimeout(autoNextTimer);
+  autoNextTimer = null;
+}
 
 // 取一道题「当前展示态」的答案文本：选择题用已选字母，填空/简答用输入框草稿。
 function currentAnswerText(q, st) {
@@ -70,24 +52,12 @@ function currentAnswerText(q, st) {
 
 export const useQuizStore = defineStore('quiz', {
   state: () => ({
-    bank: freshBank(),
-    tagCatalogs: {},
     judgedLock: { sig: '', id: 0 },
     resetHard: false,
     resetBackup: true,
     pendingMode: '',
     modeTipNo: false,
-    focusTick: 0,
-    focusId: 0,
     initialized: false,
-    // 标签请求在途计数：tagPending/tagAborts 是模块级非响应式资源，用它顶住 getter 失效（见 AGENTS 约定 5）。
-    tagBusy: 0,
-    // 视图渲染产物（与旧模板 render() 写的四处 DOM 一一对应）：草稿输入只在 input 事件里落盘，
-    // 不触发这里的字符串重算，避免打字时光标被 v-html 重建打断。
-    boxHtml: '',
-    statText: '',
-    contextHtml: '',
-    progWidth: '0',
   }),
   getters: {
     catalog() { return useCatalogStore(); },
@@ -98,11 +68,27 @@ export const useQuizStore = defineStore('quiz', {
     subject() { return this.catalog.activeSubject; },
     st() { return this.progress.st; },
     activeKey() { return this.catalog.activeKey; },
-    effectiveTags(s) {
-      const data = s.tagCatalogs[s.activeKey];
-      return data ? effectiveTagCatalog(data) : null;
-    },
-    effectiveUi() { return effectiveUiOf(this.ui.uiConfig, this.st.ui); },
+    // 题库窗口与集合口径已下沉到 bank store，这里只读转发保持 quiz.xxx 的读取契约不变。
+    bank() { return useBankStore().bank; },
+    poolList() { return useBankStore().poolList; },
+    isDynamicCollection() { return useBankStore().isDynamicCollection; },
+    currentTypeCounts() { return useBankStore().currentTypeCounts; },
+    summaryTotal() { return useBankStore().summaryTotal; },
+    // 标签目录与筛选已下沉到 tags store，这里只读转发保持 quiz.xxx 的读取契约不变。
+    tagCatalogs() { return useTagsStore().tagCatalogs; },
+    tagBusy() { return useTagsStore().tagBusy; },
+    effectiveTags() { return useTagsStore().effectiveTags; },
+    chapters() { return useTagsStore().chapters; },
+    tagFilterVisible() { return useTagsStore().tagFilterVisible; },
+    // 界面配置已下沉到 ui store，这里只读转发保持 quiz.effectiveUi 的读取契约不变。
+    effectiveUi() { return this.ui.effectiveUi; },
+    // 视图渲染产物与填空聚焦态已下沉到 view store，这里只读转发保持组件/测试的读取契约不变。
+    boxHtml() { return useViewStore().boxHtml; },
+    statText() { return useViewStore().statText; },
+    contextHtml() { return useViewStore().contextHtml; },
+    progWidth() { return useViewStore().progWidth; },
+    focusTick() { return useViewStore().focusTick; },
+    focusId() { return useViewStore().focusId; },
     answerMode() { return this.st.opts && this.st.opts.answerMode === 'strict' ? 'strict' : 'lenient'; },
     judgeSig(s) {
       const key = s.activeKey || '';
@@ -115,34 +101,7 @@ export const useQuizStore = defineStore('quiz', {
       const q = this.poolList[s.st.idx];
       return `quiz:${key}:${s.st.idx}:${q ? q.id : 0}`;
     },
-    poolList(s) {
-      const st = s.st;
-      let a = s.bank.items.slice();
-      if (st.types.length) a = a.filter(q => st.types.includes(typeGroup(q)));
-      if (st.chapter) a = a.filter(q => q.chapter === st.chapter);
-      if (st.points && st.points.length) {
-        const sel = st.points;
-        a = a.filter(q => Array.isArray(q.points) && q.points.some(k => sel.includes(k)));
-      }
-      if (st.collection !== 'all') {
-        const coll = st.collection;
-        const dynamic = coll === 'remain' || coll === 'wrong' || coll === 'wrongRemain';
-        a = a.filter(q => {
-          let hit;
-          if (coll === 'remain') hit = s.filters.sessionKeptHas(s.activeKey, q.id) || (!st.right[q.id] && !st.wrong[q.id]);
-          else if (coll === 'wrong') hit = !!st.wrong[q.id];
-          else if (coll === 'wrongRemain') hit = !!st.wrong[q.id] && !st.right[q.id];
-          else if (coll === 'hot') hit = q.count > 1;
-          else hit = true;
-          return hit || (dynamic && q.id === s.filters.heldId);
-        });
-      }
-      const kw = (s.filters.kw || '').trim().toLowerCase();
-      if (kw) a = a.filter(q => (q.stem || '').toLowerCase().includes(kw));
-      return a;
-    },
     currentQuestion() { return this.poolList[this.st.idx] || null; },
-    isDynamicCollection() { return ['remain', 'wrong', 'wrongRemain'].includes(this.st.collection); },
     // 当前出场位置（1 起）：非动态集合为已加载窗口起点 + 窗口内下标 + 1；
     // 随机顺序下这就是当前 retRanList 中的位置，也是卡片题号、进度条与到达末尾提示的统一口径。
     orderPos(s) {
@@ -181,7 +140,6 @@ export const useQuizStore = defineStore('quiz', {
     currentExamQuestion() { return useExamStore().currentExamQuestion; },
     examQuestions() { return useExamStore().examQuestions; },
     examMeta() { return useExamStore().examMeta; },
-    currentTypeCounts(s) { return currentTypeCountsOf(s.bank, s.subject); },
     filterSummaryText(s) {
       if (!s.subject) return '';
       const st = s.st;
@@ -201,87 +159,10 @@ export const useQuizStore = defineStore('quiz', {
       parts.push('共' + s.summaryTotal + '题');
       return parts.join(' · ');
     },
-    summaryTotal(s) {
-      if (s.bank.loadedOnce) return Math.max(0, Number(s.bank.total) || 0);
-      if (s.filters.summaryTotal > 0) return s.filters.summaryTotal;
-      return Math.max(0, Number(s.subject && s.subject.questionCount) || 0);
-    },
-    chapterStats(s) {
-      const eff = s.effectiveTags;
-      if (!eff) return [];
-      const attempts = s.st.attempts || {};
-      const right = s.st.right || {};
-      const counts = new Map();
-      eff.chapters.forEach(ch => counts.set(ch.key, { total: 0, practiced: 0, correct: 0 }));
-      Object.keys(eff.questions).forEach(id => {
-        const q = eff.questions[id];
-        const c = counts.get(q.chapter);
-        if (!c) return;
-        c.total += 1;
-        const a = attempts[id];
-        if (a && +a.total > 0) {
-          c.practiced += 1;
-          if (right[id]) c.correct += 1;
-        }
-      });
-      return eff.chapters.map(ch => {
-        const c = counts.get(ch.key) || { total: 0, practiced: 0, correct: 0 };
-        return {
-          key: ch.key, name: ch.name || ch.key, total: c.total, practiced: c.practiced, correct: c.correct,
-          rate: c.practiced > 0 ? Math.round(c.correct / c.practiced * 100) : null,
-        };
-      });
-    },
-    statsOverview(s) {
-      const stats = s.chapterStats;
-      const attempts = s.st.attempts || {};
-      const right = s.st.right || {};
-      let total = 0, practiced = 0, correct = 0;
-      if (stats.length) {
-        stats.forEach(x => { total += x.total; practiced += x.practiced; correct += x.correct; });
-      } else {
-        total = Math.max(Number(s.bank.total) || 0, Number(s.subject && s.subject.questionCount) || 0);
-        const eff = s.effectiveTags;
-        const validIds = eff ? new Set(Object.keys(eff.questions)) : null;
-        Object.keys(attempts).forEach(id => {
-          const a = attempts[id];
-          if (!(a && +a.total > 0)) return;
-          if (validIds && validIds.size && !validIds.has(id)) return;
-          practiced += 1;
-          if (right[id]) correct += 1;
-        });
-      }
-      return {
-        total, practiced, correct,
-        rate: practiced > 0 ? Math.round(correct / practiced * 100) : null,
-        wrong: Object.keys(s.st.wrong || {}).length,
-      };
-    },
-    // 知识点胶囊分组与计数，供筛选面板直接渲染。
-    pointGroups(s) {
-      const eff = s.effectiveTags;
-      if (!eff) return { groups: [], allGroups: [], candidates: [], merged: false, totalSelected: 0, selectedGroups: 0, chByKey: new Map() };
-      const chByKey = new Map(eff.chapters.map(c => [c.key, c.name || c.key]));
-      const needle = (s.filters.pointSearch || '').trim().toLowerCase();
-      const selected = new Set(Array.isArray(s.st.points) ? s.st.points : []);
-      const candidates = eff.points.filter(p => !s.st.chapter || p.chapter === s.st.chapter);
-      const allGroups = groupTagPoints(candidates);
-      const merged = allGroups.some(g => g.keys.length > 1);
-      const groups = (needle ? allGroups.filter(g => g.name.toLowerCase().includes(needle)
-        || g.chapters.some(ch => String(chByKey.get(ch) || ch || '').toLowerCase().includes(needle))) : allGroups)
-        .map(g => {
-          const keys = g.keys.filter(k => candidates.some(p => p.key === k));
-          const picked = keys.filter(k => selected.has(k)).length;
-          return {
-            name: g.name, keys, chapters: g.chapters, count: keys.length, picked,
-            on: picked === keys.length, part: picked > 0 && picked < keys.length,
-            chapterText: g.chapters.map(ch => chByKey.get(ch) || ch).filter(Boolean).join(' / '),
-          };
-        });
-      const totalSelected = candidates.filter(p => selected.has(p.key)).length;
-      const selectedGroups = groups.filter(g => g.on).length;
-      return { groups, allGroups, candidates, merged, totalSelected, selectedGroups, chByKey, needle };
-    },
+    // 章节统计 / 总览 / 知识点胶囊 / 统计 HTML 已下沉到 tags store，这里只读转发。
+    chapterStats() { this.ensureQuizHost(); return useTagsStore().chapterStats; },
+    statsOverview() { this.ensureQuizHost(); return useTagsStore().statsOverview; },
+    pointGroups() { return useTagsStore().pointGroups; },
     // 题号跳转（jump 态与网格计算）已下沉到 jump store，这里只读转发；需 poolList/bank 的计算在 jump 内经 quizHost 取。
     jump() { this.ensureQuizHost(); return useJumpStore().jump; },
     jumpEntries() { this.ensureQuizHost(); return useJumpStore().jumpEntries; },
@@ -303,7 +184,7 @@ export const useQuizStore = defineStore('quiz', {
     examJumpEntries() { return useExamStore().examJumpEntries; },
     // 题号跳转弹窗的整块 HTML：计算已下沉到 jump store，这里转发并确保宿主已绑定。
     jumpView() { this.ensureQuizHost(); return useJumpStore().jumpView; },
-    statsHtml(s) { return statsBodyHtml(s.statsOverview, s.chapterStats, s.st.chapter); },
+    statsHtml() { this.ensureQuizHost(); return useTagsStore().statsHtml; },
     // 云同步入口：桌面设置菜单里的「云同步（可选）」是否可用。
     pcCloudEntryVisible(s) {
       const cloud = useCloudStore();
@@ -313,14 +194,6 @@ export const useQuizStore = defineStore('quiz', {
       const cloud = useCloudStore();
       if (cloud.available && !s.effectiveUi.modules.cloud) return '云同步已在界面显示中关闭';
       return '云同步暂不可用';
-    },
-    tagFilterVisible(s) {
-      const eff = s.effectiveTags;
-      return !!(s.active && eff && eff.chapters.length);
-    },
-    chapters(s) {
-      const eff = s.effectiveTags;
-      return eff ? eff.chapters.map(c => ({ key: c.key, name: c.name || c.key })) : [];
     },
     // 自动同步运行态已下沉到 cloud，这里转发保持 `quiz.autoSync.on/.owner` 的读取契约不变。
     autoSync() { return useCloudStore().autoSync; },
@@ -357,15 +230,37 @@ export const useQuizStore = defineStore('quiz', {
         getPoolList: () => this.poolList,
         getBank: () => this.bank,
         focusEl: (id) => this.focusEl(id),
+        // 界面编排（ui.js）读取云同步入口可见性与弹窗互斥状态；云 store 留在 quiz 侧，避免 ui ↔ cloud 循环。
+        isPcCloudEntryVisible: () => this.pcCloudEntryVisible,
+        anyModalOpen: () => this.anyModalOpen(),
+        // 视图渲染（view.js）依赖的核心状态机与计算口径。
+        prepareQuestionForRedo: (q) => this.prepareQuestionForRedo(q),
+        isJudgeLocked: (q) => this.isJudgeLocked(q),
+        getOrderPos: () => this.orderPos,
+        getPosNum: () => this.posNum,
+        getTotalCount: () => this.totalCount,
+        isRoundFinished: () => this.roundFinished,
+        getCurrentQuestion: () => this.currentQuestion,
       });
+    },
+    // 切科 / 云同步覆盖 / 备份导入 / setState 共用的会话瞬态复位：
+    // 同步关键词、清判题反馈与待恢复标记并标记题库重载；pointSearch / summaryTotal / preparedQuestionKey 按调用方语义保留。
+    resetTransientForReload(opts) {
+      opts = opts || {};
+      clearAutoNextTimer();
+      const filters = useFiltersStore();
+      filters.kw = this.st.kw || '';
+      if (!opts.keepPointSearch) filters.pointSearch = '';
+      if (opts.clearTransient !== false) filters.clearTransient();
+      if (!opts.keepSummaryTotal) filters.summaryTotal = 0;
+      filters.restoreLastIdPending = true;
+      if (!opts.keepPrepared) preparedQuestionKey = '';
+      useBankStore().markNeedReload();
     },
     // ---------- 初始化与科目 ----------
     async bootstrap() {
       this.ensureQuizHost();
       const catalog = useCatalogStore();
-      const progress = useProgressStore();
-      const filters = useFiltersStore();
-      const ui = useUiStore();
       const cloud = useCloudStore();
       catalog.init();
       setAfterSaveHook(() => {
@@ -376,11 +271,7 @@ export const useQuizStore = defineStore('quiz', {
         onSyncDone: () => { cloud.refreshSyncInfo(); },
         onApplied: () => {
           this.sanitizeActiveTags();
-          filters.kw = this.st.kw || '';
-          filters.clearTransient();
-          filters.restoreLastIdPending = true;
-          preparedQuestionKey = '';
-          this.bank.needReload = true;
+          this.resetTransientForReload({ keepPointSearch: true, keepSummaryTotal: true, clearTransient: true });
           this.resetExamState();
           this.applyUiDom();
           this.syncView();
@@ -423,18 +314,11 @@ export const useQuizStore = defineStore('quiz', {
       catalog.setActiveKey(key);
       const rt = catalog.ensureRuntime(subject);
       progress.loadFor(rt);
-      preparedQuestionKey = '';
       this.sanitizeSubjectTagState(rt);
-      filters.kw = this.st.kw || '';
-      filters.pointSearch = '';
-      filters.heldId = 0;
-      filters.answerHiddenId = 0;
-      filters.summaryTotal = 0;
-      filters.verdict = null;
-      filters.restoreLastIdPending = true;
+      this.resetTransientForReload({ clearTransient: true });
       filters.anchorRestore = 0;
       filters.setFilterOpen(filters.loadFilterOpen(key), { key, persist: false });
-      this.bank = freshBank();
+      useBankStore().resetBankForSwitch();
       // 换科目：模考数据与元状态整体归零（round 重新计数），走 exam store。
       useExamStore().resetExamForSwitch();
       // 换科目复位题号跳转缓存（jump state + 在途索引请求），走 jump store。
@@ -454,100 +338,17 @@ export const useQuizStore = defineStore('quiz', {
       this.ensureBankLoaded();
       return true;
     },
-    // ---------- 标签目录 ----------
-    cancelTagLoad() {
-      tagAborts.forEach(c => { try { c.abort(); } catch (e) {} });
-      tagAborts.clear();
-      tagPending.clear();
-      tagReqSeq += 1;
-      this.tagBusy = 0;
-    },
-    sanitizeSubjectTagState(rt) {
-      if (!rt) return false;
-      const data = this.tagCatalogs[rt.key];
-      if (!data) return false;
-      const eff = effectiveTagCatalog(data);
-      if (!eff) return false;
-      const s = rt.st || this.st;
-      const changed = sanitizeTagState(s, eff);
-      if (changed) { try { rt.adapter.save(s); } catch (e) {} }
-      return changed;
-    },
-    sanitizeActiveTags() { return this.sanitizeSubjectTagState(this.active); },
-    startTagLoad() {
-      const rt = this.active;
-      if (!rt || this.tagCatalogs[rt.key]) return Promise.resolve();
-      const api = getApiAdapter();
-      if (!api || typeof fetch !== 'function') return Promise.resolve();
-      if (tagPending.has(rt.key)) return tagPending.get(rt.key);
-      const reqId = ++tagReqSeq;
-      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      if (ctrl) tagAborts.set(rt.key, ctrl);
-      this.tagBusy += 1;
-      const p = api.getTags(rt.key, ctrl ? { signal: ctrl.signal } : undefined).then(data => {
-        tagAborts.delete(rt.key);
-        tagPending.delete(rt.key);
-        this.tagBusy = Math.max(0, this.tagBusy - 1);
-        if (reqId !== tagReqSeq || rt !== this.active) return;
-        this.tagCatalogs[rt.key] = normalizeTagCatalog(data);
-        const changed = this.sanitizeSubjectTagState(rt);
-        if (changed && rt === this.active) {
-          this.progress.setSt(rt.st);
-          this.resetView();
-          this.save();
-        }
-        // 标签目录到位后重绘：章节名、知识点胶囊与统计口径都依赖它。
-        if (rt === this.active) this.syncView();
-      }, () => {
-        tagAborts.delete(rt.key);
-        tagPending.delete(rt.key);
-        this.tagBusy = Math.max(0, this.tagBusy - 1);
-      });
-      tagPending.set(rt.key, p);
-      return p;
-    },
-    resetPointSearch() {
-      this.filters.pointSearch = '';
-    },
-    setChapter(value) {
-      const eff = this.effectiveTags;
-      this.st.chapter = value || '';
-      this.resetPointSearch();
-      if (eff && this.st.chapter) {
-        const pointChapter = new Map(eff.points.map(p => [p.key, p.chapter]));
-        this.st.points = (this.st.points || []).filter(k => pointChapter.get(k) === this.st.chapter);
-      }
-      this.resetView();
-      this.save();
-      this.syncView();
-    },
-    setPointsSelected(keys, add) {
-      const eff = this.effectiveTags;
-      const list = Array.isArray(keys) ? keys : [];
-      if (!eff || !list.length) return false;
-      const byKey = new Map(eff.points.map(p => [p.key, p]));
-      const targets = list.filter(k => {
-        const p = byKey.get(k);
-        return !!p && (!this.st.chapter || p.chapter === this.st.chapter);
-      });
-      if (!targets.length) return false;
-      const cur = Array.isArray(this.st.points) ? this.st.points.slice() : [];
-      const next = add ? cur.concat(targets.filter(k => cur.indexOf(k) < 0)) : cur.filter(k => targets.indexOf(k) < 0);
-      if (next.join(',') === cur.join(',')) return false;
-      this.st.points = next;
-      this.resetView();
-      this.save();
-      this.syncView();
-      return true;
-    },
-    setPointSelected(key, add) { return this.setPointsSelected([key], add); },
-    togglePointPill(raw) {
-      const keys = String(raw == null ? '' : raw).split(',').map(s => s.trim()).filter(Boolean);
-      if (!keys.length) return false;
-      const selected = new Set(Array.isArray(this.st.points) ? this.st.points : []);
-      const allOn = keys.every(k => selected.has(k));
-      return this.setPointsSelected(keys, !allOn);
-    },
+    // ---------- 标签目录（实现已下沉到 tags.js，这里保留同名薄门面） ----------
+    // 转发前确保宿主已绑定：tags store 的加载 / 筛选动作要靠 quizHost 回调 resetView/save/syncView。
+    cancelTagLoad() { this.ensureQuizHost(); return useTagsStore().cancelTagLoad(); },
+    sanitizeSubjectTagState(rt) { this.ensureQuizHost(); return useTagsStore().sanitizeSubjectTagState(rt); },
+    sanitizeActiveTags() { this.ensureQuizHost(); return useTagsStore().sanitizeActiveTags(); },
+    startTagLoad() { this.ensureQuizHost(); return useTagsStore().startTagLoad(); },
+    resetPointSearch() { this.ensureQuizHost(); return useTagsStore().resetPointSearch(); },
+    setChapter(value) { this.ensureQuizHost(); return useTagsStore().setChapter(value); },
+    setPointsSelected(keys, add) { this.ensureQuizHost(); return useTagsStore().setPointsSelected(keys, add); },
+    setPointSelected(key, add) { this.ensureQuizHost(); return useTagsStore().setPointSelected(key, add); },
+    togglePointPill(raw) { this.ensureQuizHost(); return useTagsStore().togglePointPill(raw); },
 
     // ---------- 保存与记录 ----------
     save() {
@@ -555,7 +356,6 @@ export const useQuizStore = defineStore('quiz', {
       const catalog = useCatalogStore();
       progress.save();
       if (catalog.activeRuntime) catalog.activeRuntime.st = progress.st;
-      this.ui.setSaveHint('已保存到本机浏览器', 'ok');
     },
     saveLocalOnly() {
       const progress = useProgressStore();
@@ -564,39 +364,18 @@ export const useQuizStore = defineStore('quiz', {
       if (catalog.activeRuntime) catalog.activeRuntime.st = progress.st;
     },
     recordAttempt(q, ok, pickStr) { useProgressStore().recordAttempt(q, ok, pickStr); },
-    applyUiDom() {
-      const eff = this.effectiveUi;
-      const hide = Object.keys(eff.modules).filter(k => !eff.modules[k]);
-      if (typeof document !== 'undefined' && document.body) {
-        document.body.classList.toggle('ui-compact', eff.compact && !isNarrowViewport());
-        document.body.setAttribute('data-ui-hide', hide.join(' '));
-      }
-      // 云同步入口被界面配置隐藏时收起浮层，避免留下悬空的 fixed 面板。
-      if (!this.pcCloudEntryVisible) this.ui.closePcCloud();
-    },
-    setUiCompact(checked) {
-      const base = this.ui.presetUi(!!checked);
-      this.st.ui = { compact: !!checked, modules: base.modules, updatedAt: Date.now() };
-      this.save();
-      this.applyUiDom();
-    },
-    setUiModule(key, checked) {
-      const eff = this.effectiveUi;
-      this.st.ui = { compact: eff.compact, modules: Object.assign({}, eff.modules, { [key]: !!checked }), updatedAt: Date.now() };
-      this.save();
-      this.applyUiDom();
-    },
-    resetUi() {
-      this.st.ui = null;
-      this.save();
-      this.applyUiDom();
-    },
+    // ---------- 界面显示配置与弹窗/抽屉/桌面浮层编排（实现已下沉到 ui.js，这里保留同名薄门面） ----------
+    // 转发前确保宿主已绑定：ui store 经 quizHost 读取云入口可见性/弹窗互斥状态并落盘。
+    applyUiDom() { this.ensureQuizHost(); return this.ui.applyUiDom(); },
+    setUiCompact(checked) { this.ensureQuizHost(); return this.ui.setUiCompact(checked); },
+    setUiModule(key, checked) { this.ensureQuizHost(); return this.ui.setUiModule(key, checked); },
+    resetUi() { this.ensureQuizHost(); return this.ui.resetUi(); },
     // ---- 刷题行为设置（st.opts / st.sync，跨设备按 optsAt / syncAt 新者胜） ----
     setDropWrongOnCorrect(checked) {
       this.st.opts = Object.assign({}, this.st.opts, { dropWrongOnCorrect: !!checked, optsAt: Date.now() });
       this.save();
       // 剩余题/错题集合的成员会随开关变化，必须重拉。
-      this.bank.needReload = true;
+      useBankStore().markNeedReload();
       this.syncView();
     },
     setAnswerMode(mode) {
@@ -617,337 +396,34 @@ export const useQuizStore = defineStore('quiz', {
       this.applyAutoSync();
     },
 
-    // ---------- 题库查询与分页窗口 ----------
-    masteredIds() {
-      return Object.keys(this.st.right || {}).map(Number).filter(id => Number.isInteger(id) && id > 0 && this.st.right[id]);
-    },
-    remainExcludeIds() {
-      const ids = new Set(this.masteredIds());
-      Object.keys(this.st.wrong || {}).forEach(k => {
-        const id = Number(k);
-        if (Number.isInteger(id) && id > 0 && this.st.wrong[k]) ids.add(id);
-      });
-      return Array.from(ids).sort((a, b) => a - b);
-    },
-    remainExcludeForQuery() {
-      const key = this.activeKey;
-      return this.remainExcludeIds().filter(id => !this.filters.sessionKeptHas(key, id));
-    },
-    wrongIdsFor(collection) {
-      const ids = Object.keys(this.st.wrong || {}).map(Number).filter(id => {
-        if (!Number.isInteger(id) || id <= 0 || !this.st.wrong[id]) return false;
-        if (collection === 'wrongRemain') return !this.st.right[id];
-        return true;
-      });
-      return wrongSortList(ids.map(id => ({ id })), this.st.wrongSort, this.st).map(q => q.id);
-    },
-    sortWrongIds(ids) { return wrongSortList(ids.map(id => ({ id })), this.st.wrongSort, this.st).map(q => q.id); },
-    buildBankQuery() {
-      const key = this.activeKey;
-      const st = this.st;
-      const coll = st.collection;
-      const chapter = st.chapter || '';
-      const points = Array.isArray(st.points) ? st.points.slice().sort() : [];
-      const desc = {
-        subjectKey: key, collection: coll, types: (st.types || []).slice().sort(),
-        kw: this.filters.kw || '', chapter, points,
-        order: st.order === 'rand' ? 'rand' : 'seq', seed: '', ids: [], exclude: [], hot: coll === 'hot',
-        empty: false, emptyReason: '', limit: PAGE_SIZE,
-      };
-      const params = { limit: PAGE_SIZE };
-      if (desc.types.length) params.types = desc.types.join(',');
-      if (desc.kw) params.kw = desc.kw;
-      if (desc.chapter) params.chapter = desc.chapter;
-      if (desc.points.length) params.points = desc.points.join(',');
-      if (coll === 'wrong' || coll === 'wrongRemain') {
-        const ids = this.wrongIdsFor(coll);
-        desc.ids = ids;
-        if (!ids.length) {
-          desc.empty = true; desc.emptyReason = coll;
-          desc.sig = JSON.stringify([key, coll, desc.types, desc.kw, desc.chapter, desc.points, 'empty', ids, PAGE_SIZE]);
-          return { params: null, desc };
-        }
-        desc.order = 'ids'; params.order = 'ids';
-        params.ids = ids.slice(0, MAX_FILTER_IDS).map(id => `${key}:${id}`).join(',');
-      } else {
-        if (coll === 'remain') {
-          const excl = this.remainExcludeForQuery();
-          desc.exclude = excl;
-          if (excl.length) params.exclude = excl.slice(0, MAX_FILTER_IDS).map(id => `${key}:${id}`).join(',');
-        }
-        if (coll === 'hot') params.hot = 1;
-        if (desc.order === 'rand') {
-          desc.seed = `${key}:${st.shuffleNonce || 0}:${sessionSalt}`;
-          params.order = 'rand'; params.seed = desc.seed;
-        } else params.order = 'seq';
-      }
-      desc.sig = JSON.stringify([key, coll, desc.types, desc.kw, desc.chapter, desc.points, desc.order, desc.seed, desc.ids, desc.exclude, desc.hot, PAGE_SIZE]);
-      return { params, desc };
-    },
-    cancelBankLoad() {
-      this.bank.reqId += 1;
-      if (bankController) { try { bankController.abort(); } catch (e) {} bankController = null; }
-      bankFirstPromise = null; bankMorePromise = null; bankWindowPromise = null;
-      setBank(this, { loading: false, loadingMore: false });
-    },
-    ensureBankLoaded() {
-      if (!this.active) return;
-      if (this.bank.needReload || !this.bank.querySig) this.startBankReload();
-    },
-    // 消费「首次加载需按 lastId 恢复」标记：随机顺序每次重载都是新的 retRanList，
-    // 刷新/切回时直接回到第 1 题（下标 0）；顺序模式仍允许按 lastId 恢复。
-    consumeRestoreLastId(desc) {
-      const pending = this.filters.restoreLastIdPending;
-      this.filters.restoreLastIdPending = false;
-      if (!pending) return false;
-      if (desc && desc.order === 'rand') {
-        this.st.idx = 0;
-        return false;
-      }
-      return true;
-    },
-    startBankReload() {
-      this.cancelBankLoad();
-      this.filters.anchorRestore = 0;
-      this.invalidateJumpIndex();
-      const rt = this.active;
-      if (!rt) return Promise.resolve();
-      const built = this.buildBankQuery();
-      const myReq = this.bank.reqId;
-      const wantLastId = this.consumeRestoreLastId(built.desc);
-      const bank = this.bank;
-      bank.needReload = false;
-      bank.queryDesc = built.desc;
-      bank.querySig = built.desc.sig;
-      bank.queryParams = built.params;
-      Object.assign(bank, {
-        items: [], total: 0, nextOffset: 0, hasMore: false, baseOffset: 0,
-        typeCounts: null, error: null, moreError: null, loadedOnce: false, loading: false, loadingMore: false,
-      });
-      bankFirstPromise = null; bankMorePromise = null;
-      if (built.desc.empty || !built.params) {
-        bank.typeCounts = { single: 0, multi: 0, judge: 0, short: 0 };
-        bank.loadedOnce = true;
-        this.filters.summaryTotal = 0;
-        this.syncView();
-        return Promise.resolve();
-      }
-      const api = getApiAdapter();
-      if (!api || typeof fetch !== 'function') {
-        bank.loadedOnce = true;
-        bank.error = { message: '当前环境无法访问题库接口' };
-        this.syncView();
-        return Promise.resolve();
-      }
-      bank.loading = true;
-      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      bankController = ctrl;
-      const query = Object.assign({}, built.params, { offset: 0 });
-      const p = api.getQuestions(rt.key, query, ctrl ? { signal: ctrl.signal } : undefined).then(async data => {
-        if (myReq !== this.bank.reqId || rt !== this.active) return;
-        this.applyBankPage(data, true, query);
-        await this.restoreStoredIdx(rt, wantLastId);
-        if (rt !== this.active) return;
-        this.syncView();
-        this.maybePrefetch();
-      }, err => {
-        if (myReq !== this.bank.reqId || rt !== this.active) return;
-        if (err && err.name === 'AbortError') return;
-        if (wantLastId) this.filters.restoreLastIdPending = true;
-        setBank(this, { loading: false, loadedOnce: true, error: { message: friendlyBankError(err) } });
-        this.syncView();
-      });
-      bankFirstPromise = p;
-      return p;
-    },
-    applyBankPage(data, replace, query) {
-      const key = this.activeKey;
-      const items = (data && Array.isArray(data.items) ? data.items : [])
-        .map(q => normalizeQuestion(q, key)).filter(q => Number.isInteger(q.id));
-      const ver = Number(data && data.version);
-      if (Number.isFinite(ver)) this.bank.bankVersion = ver;
-      const tc = data && data.typeCounts;
-      if (tc && typeof tc === 'object' && !Array.isArray(tc)) {
-        this.bank.typeCounts = {
-          single: Math.max(0, Number(tc.single) || 0), multi: Math.max(0, Number(tc.multi) || 0),
-          judge: Math.max(0, Number(tc.judge) || 0), short: Math.max(0, Number(tc.short) || 0),
-        };
-      }
-      if (replace) {
-        this.bank.baseOffset = Math.max(0, Number(query && query.offset) || 0);
-        this.bank.items = [];
-      }
-      const seen = new Set(this.bank.items.map(q => q.id));
-      items.forEach(q => { if (!seen.has(q.id)) { seen.add(q.id); this.bank.items.push(q); } });
-      const total = Number(data && data.total);
-      this.bank.total = Number.isFinite(total) ? Math.max(0, total) : this.bank.items.length;
-      const appendedEnd = this.bank.baseOffset + this.bank.items.length;
-      const nextOffset = Number(data && data.nextOffset);
-      this.bank.nextOffset = Number.isFinite(nextOffset) ? Math.max(0, nextOffset) : appendedEnd;
-      this.bank.hasMore = data && data.hasMore !== undefined ? !!data.hasMore : (appendedEnd < this.bank.total);
-      this.filters.summaryTotal = this.bank.total;
-      this.bank.loading = false;
-      this.bank.loadingMore = false;
-      this.bank.loadedOnce = true;
-      this.bank.error = null;
-      this.bank.moreError = null;
-    },
-    loadMore() {
-      const rt = this.active;
-      const api = getApiAdapter();
-      const bank = this.bank;
-      if (!rt || !api || typeof fetch !== 'function') return Promise.resolve();
-      if (bank.loading || bank.loadingMore || !bank.hasMore || !bank.loadedOnce || bank.error || bank.moreError) {
-        return bankMorePromise || bankFirstPromise || Promise.resolve();
-      }
-      if (!bank.queryParams) return Promise.resolve();
-      const myReq = bank.reqId;
-      const query = Object.assign({}, bank.queryParams, { offset: bank.baseOffset + bank.items.length });
-      bank.loadingMore = true;
-      bank.moreError = null;
-      const p = api.getQuestions(rt.key, query, bankController ? { signal: bankController.signal } : undefined).then(data => {
-        if (myReq !== this.bank.reqId || rt !== this.active) return;
-        this.applyBankPage(data, false, query);
-        this.syncView();
-        this.maybePrefetch();
-      }, err => {
-        if (myReq !== this.bank.reqId || rt !== this.active) return;
-        if (err && err.name === 'AbortError') return;
-        setBank(this, { loadingMore: false, moreError: { message: friendlyBankError(err) } });
-      });
-      bankMorePromise = p;
-      return p;
-    },
-    maybePrefetch() {
-      const b = this.bank;
-      if (!this.active || !b.hasMore || b.loading || b.loadingMore || b.moreError || !b.loadedOnce) return false;
-      if (this.st.mode === 'exam') return false;
-      const a = this.poolList;
-      if (!a.length) return false;
-      const threshold = Math.floor(a.length * 0.65);
-      const remaining = a.length - 1 - this.st.idx;
-      if (this.st.idx >= threshold || remaining <= 8) { this.loadMore(); return true; }
-      return false;
-    },
-    async ensureWindowAt(globalIdx, totalHint) {
-      const rt = this.active;
-      const api = getApiAdapter();
-      const bank = this.bank;
-      if (!rt || !api || typeof fetch !== 'function' || !bank.queryParams) return false;
-      if (globalIdx >= bank.baseOffset && globalIdx < bank.baseOffset + bank.items.length) return true;
-      if (bankWindowPromise) return bankWindowPromise;
-      const myReq = ++bank.reqId;
-      if (bankController) { try { bankController.abort(); } catch (e) {} }
-      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      bankController = ctrl;
-      bank.loading = true;
-      const query = Object.assign({}, bank.queryParams, { offset: anchorOffsetFor(globalIdx, totalHint || bank.total) });
-      const p = (async () => {
-        try {
-          const data = await api.getQuestions(rt.key, query, ctrl ? { signal: ctrl.signal } : undefined);
-          if (myReq !== this.bank.reqId || rt !== this.active) return false;
-          this.applyBankPage(data, true, query);
-          this.syncView();
-          return globalIdx >= this.bank.baseOffset && globalIdx < this.bank.baseOffset + this.bank.items.length;
-        } catch (err) {
-          if (myReq !== this.bank.reqId || rt !== this.active) return false;
-          if (err && err.name === 'AbortError') return false;
-          this.bank.loading = false;
-          return false;
-        } finally {
-          if (myReq === this.bank.reqId) bankWindowPromise = null;
-        }
-      })();
-      bankWindowPromise = p;
-      return p;
-    },
-    async findIndexEntry(rt, params, targetId, keepItems) {
-      const out = [];
-      let total = 0;
-      for (let offset = 0; ; offset += INDEX_LIMIT) {
-        const data = await getQuestionIndexPage(rt.key, Object.assign({}, params, { offset, limit: INDEX_LIMIT }));
-        if (rt !== this.active) return null;
-        const items = (data && Array.isArray(data.items) ? data.items : [])
-          .map(normalizeIndexItem).filter(it => Number.isInteger(it.id) && it.id > 0);
-        const t = Number(data && data.total);
-        if (Number.isFinite(t)) total = t;
-        if (keepItems) items.forEach(it => out.push(it));
-        const at = items.findIndex(it => it.id === targetId);
-        if (at >= 0) return { found: true, index: offset + at, total: Math.max(total, offset + items.length), items: out };
-        if (!data || !data.hasMore || !items.length) break;
-      }
-      return { found: false, index: -1, total: Math.max(total, out.length), items: out };
-    },
-    async focusIndexEntry(rt, hit) {
-      if (hit.index >= this.bank.baseOffset && hit.index < this.bank.baseOffset + this.bank.items.length) {
-        this.st.idx = hit.index - this.bank.baseOffset;
-        this.saveLocalOnly();
-        return true;
-      }
-      const loaded = await this.ensureWindowAt(hit.index, hit.total);
-      if (!loaded || rt !== this.active) return false;
-      this.st.idx = Math.max(0, Math.min(hit.index - this.bank.baseOffset, this.poolList.length - 1));
-      this.saveLocalOnly();
-      return true;
-    },
-    async restoreRemainAfterGone(rt, lastId, params) {
-      const baseParams = Object.assign({}, params);
-      delete baseParams.exclude; delete baseParams.seed;
-      baseParams.order = 'seq';
-      const base = await this.findIndexEntry(rt, baseParams, lastId, true);
-      if (!base || !base.found || rt !== this.active) return false;
-      const posOf = new Map(base.items.map((it, i) => [it.id, i]));
-      const lastPos = posOf.get(lastId);
-      const cur = await this.findIndexEntry(rt, params, -1, true);
-      if (!cur || rt !== this.active) return false;
-      const targetAt = cur.items.findIndex(it => (posOf.get(it.id) || -1) > lastPos);
-      const target = targetAt >= 0 ? targetAt : Math.max(0, cur.items.length - 1);
-      if (!cur.items.length) return false;
-      const ok = await this.focusIndexEntry(rt, { found: true, index: target, total: cur.total });
-      if (ok) this.ui.showToast('上次题目已离开「剩余题」，已定位到其后一题', 'ok');
-      return ok;
-    },
-    async restoreFromLastId(rt, lastId) {
-      const params = cloneParams(this.bank.queryParams);
-      delete params.limit; delete params.offset;
-      try {
-        const hit = await this.findIndexEntry(rt, params, lastId, false);
-        if (!hit || rt !== this.active) return false;
-        if (hit.found) return await this.focusIndexEntry(rt, hit);
-        if (this.st.collection === 'remain') return await this.restoreRemainAfterGone(rt, lastId, params);
-      } catch (e) { return false; }
-      return false;
-    },
-    async restoreLegacyIdx(rt) {
-      if (rt !== this.active || this.bank.error || this.isDynamicCollection || !this.bank.queryParams) return;
-      const g = this.st.idx;
-      if (g < this.bank.items.length) return;
-      const shrunk = g >= this.bank.total;
-      const target = shrunk ? this.bank.total - 1 : g;
-      if (target < 0) return;
-      if (!shrunk && !this.bank.hasMore) return;
-      this.filters.anchorRestore = g;
-      const loaded = await this.ensureWindowAt(target);
-      if (this.filters.anchorRestore !== g) return;
-      this.filters.anchorRestore = 0;
-      if (loaded) {
-        this.st.idx = Math.max(0, Math.min(target - this.bank.baseOffset, this.poolList.length - 1));
-        this.save();
-        if (shrunk) this.ui.showToast('存档题号超出当前题库（题目已删减），已跳到列表末尾', 'warn');
-      } else if (!shrunk) {
-        this.st.idx = Math.max(0, this.poolList.length - 1);
-        this.save();
-        this.ui.showToast('存档位置对应的题目暂时取不到，已跳到当前可载入的末尾', 'warn');
-      }
-    },
-    async restoreStoredIdx(rt, allowLastId) {
-      if (rt !== this.active || this.bank.error || !this.bank.queryParams) return;
-      if (allowLastId !== false && this.st.lastId > 0) {
-        const ok = await this.restoreFromLastId(rt, this.st.lastId);
-        if (rt !== this.active || ok || this.bank.error || !this.bank.queryParams) return;
-      }
-      await this.restoreLegacyIdx(rt);
-    },
+    // ---------- 题库查询、分页窗口与锚定恢复（实现已下沉到 bank.js，这里保留同名薄门面） ----------
+    // 转发前确保宿主已绑定：bank store 的分页 / 锚定恢复 / 重试会经 quizHost 回调核心 save/syncView/invalidateJumpIndex。
+    masteredIds() { return useBankStore().masteredIds(); },
+    remainExcludeIds() { return useBankStore().remainExcludeIds(); },
+    remainExcludeForQuery() { return useBankStore().remainExcludeForQuery(); },
+    wrongIdsFor(collection) { return useBankStore().wrongIdsFor(collection); },
+    sortWrongIds(ids) { return useBankStore().sortWrongIds(ids); },
+    buildBankQuery() { return useBankStore().buildBankQuery(); },
+    cancelBankLoad() { return useBankStore().cancelBankLoad(); },
+    ensureBankLoaded() { this.ensureQuizHost(); return useBankStore().ensureBankLoaded(); },
+    consumeRestoreLastId(desc) { return useBankStore().consumeRestoreLastId(desc); },
+    startBankReload() { this.ensureQuizHost(); return useBankStore().startBankReload(); },
+    applyBankPage(data, replace, query) { return useBankStore().applyBankPage(data, replace, query); },
+    loadMore() { this.ensureQuizHost(); return useBankStore().loadMore(); },
+    maybePrefetch() { this.ensureQuizHost(); return useBankStore().maybePrefetch(); },
+    ensureWindowAt(globalIdx, totalHint) { this.ensureQuizHost(); return useBankStore().ensureWindowAt(globalIdx, totalHint); },
+    retryBank() { this.ensureQuizHost(); return useBankStore().retryBank(); },
+    retryMore() { this.ensureQuizHost(); return useBankStore().retryMore(); },
+    fetchQuestionsByIds(ids) { return useBankStore().fetchQuestionsByIds(ids); },
+    findIndexEntry(rt, params, targetId, keepItems) { this.ensureQuizHost(); return useBankStore().findIndexEntry(rt, params, targetId, keepItems); },
+    focusIndexEntry(rt, hit) { this.ensureQuizHost(); return useBankStore().focusIndexEntry(rt, hit); },
+    restoreRemainAfterGone(rt, lastId, params) { this.ensureQuizHost(); return useBankStore().restoreRemainAfterGone(rt, lastId, params); },
+    restoreFromLastId(rt, lastId) { this.ensureQuizHost(); return useBankStore().restoreFromLastId(rt, lastId); },
+    restoreLegacyIdx(rt) { this.ensureQuizHost(); return useBankStore().restoreLegacyIdx(rt); },
+    restoreStoredIdx(rt, allowLastId) { this.ensureQuizHost(); return useBankStore().restoreStoredIdx(rt, allowLastId); },
+    markNeedReload() { return useBankStore().markNeedReload(); },
+    resetBankForSwitch() { return useBankStore().resetBankForSwitch(); },
+    getPendingLoadPromise() { return useBankStore().getPendingLoadPromise(); },
 
     // ---------- 视图状态、判题锁与导航 ----------
     // 是否已处理：做过判定、自评，或按过显示答案/空格揭示答案。只按 done/revealed 判断，
@@ -990,154 +466,14 @@ export const useQuizStore = defineStore('quiz', {
       this.save();
       return true;
     },
-    // 渲染上下文：把散在各 store 的会话态打包给 utils/render.js 的纯函数。
-    viewCtx(extra) {
-      return Object.assign({
-        st: this.st,
-        eff: this.effectiveTags,
-        subjectKey: this.activeKey,
-        verdict: this.filters.verdict,
-        answerHiddenId: this.filters.answerHiddenId,
-        dropWrongOnCorrect: this.progress.dropWrongOnCorrect,
-        answerMode: this.answerMode,
-        pos: this.posNum,
-        total: this.totalCount,
-      }, extra || {});
-    },
-    // 与旧模板 render() 等价：算出 #box / #stat / #context / #prog 四处内容写回状态。
-    // 注意：这里读到的草稿是渲染那一刻的快照，输入事件不再触发重算（旧模板同样只 save 不 render）。
-    renderView() {
-      const st = this.st;
-      const m = st.mode;
-      if (m === 'exam') { this.renderExamView(); return; }
-      this.ensureBankLoaded();
-      const b = this.bank;
-      if (b.loading && !b.loadedOnce) { this.setStatusView(m, '正在加载题库…', '加载中…', '正在加载题库…'); return; }
-      if (b.error && !b.items.length) {
-        const msg = b.error.message || '题库加载失败';
-        this.contextHtml = contextHtml(st, m, '加载失败', this.effectiveTags);
-        this.statText = `${COLL_NAME[st.collection]} · ${MODE_NAME[m]} · 加载失败`;
-        this.progWidth = '0';
-        this.boxHtml = bankErrorCardHtml(msg);
-        return;
-      }
-      const a = this.poolList;
-      if (!a.length) { this.renderEmptyView(m); return; }
-      if (this.filters.anchorRestore > 0 && st.idx >= a.length) {
-        this.setStatusView(m, '正在恢复存档进度…', '正在恢复存档进度…', '正在恢复存档进度…');
-        return;
-      }
-      if (st.idx >= a.length) st.idx = a.length - 1;
-      if (st.idx < 0) st.idx = 0;
-      const cur = a[st.idx];
-      // 进入题目先执行一次性重做清理；之后才更新 lastId / 聚焦，避免把刚判完的当前题也清掉。
-      this.prepareQuestionForRedo(cur);
-      // 换题判定：写 lastId（只落本地，不制造快照脏数据）+ 触发填空题自动聚焦。
-      if (cur && st.lastId !== cur.id) {
-        st.lastId = cur.id;
-        this.saveLocalOnly();
-        this.focusTick += 1;
-        this.focusId = cur.id;
-      }
-      this.contextHtml = contextHtml(st, m, b.loadingMore ? '正在预取下一页…' : '', this.effectiveTags);
-      let stat = `${COLL_NAME[st.collection]} · ${MODE_NAME[m]} · 错题 ${Object.keys(st.wrong || {}).length}`;
-      if (b.hasMore) stat += ` · 已载入 ${b.items.length} 题`;
-      this.statText = stat;
-      this.progWidth = (100 * this.orderPos / Math.max(1, this.totalCount)) + '%';
-      const q = cur || {};
-      let html = cardHtml(cur, m, this.viewCtx({ locked: this.isJudgeLocked(cur), draft: (st.notes || {})[q.id] || '' }));
-      if (b.moreError) html += moreErrorCardHtml(b.moreError.message || '请重试');
-      this.boxHtml = html;
-      this.maybePrefetch();
-    },
-    renderEmptyView(m) {
-      const st = this.st;
-      const finished = m === 'quiz' && this.roundFinished;
-      this.contextHtml = contextHtml(st, m, finished ? '本轮已刷完' : '', this.effectiveTags);
-      this.statText = finished
-        ? `${COLL_NAME[st.collection]} · ${MODE_NAME[m]} · 本轮已刷完 · 错题 ${Object.keys(st.wrong || {}).length}`
-        : `${COLL_NAME[st.collection]} · ${MODE_NAME[m]} · 0 题`;
-      this.progWidth = finished ? '100%' : '0';
-      this.boxHtml = finished
-        ? doneCardWithNote(st, this.kwTrimmed)
-        : emptyCardHtml(emptyPoolMessageHtml(st, this.kwTrimmed));
-    },
-    setStatusView(m, tag, pos, message) {
-      const st = this.st;
-      this.contextHtml = contextHtml(st, m, pos, this.effectiveTags);
-      this.statText = `${COLL_NAME[st.collection]} · ${MODE_NAME[m]} · ${tag}`;
-      this.progWidth = '0';
-      this.boxHtml = statusCardHtml(message);
-    },
-    // 与旧模板 renderExam() 等价：状态卡 / 恢复中 / 进行中 / 已交卷四种视图。
-    renderExamView() {
-      const st = this.st;
-      const meta = this.examMeta;
-      if (!st.exam) {
-        if (meta.error) {
-          this.setExamStatus(meta.error, '<button type="button" data-e="retry-exam">重试组卷</button>');
-          return;
-        }
-        if (meta.empty) {
-          this.setExamStatus('当前筛选条件下没有可用于模考的客观题（单选/多选/判断）。');
-          return;
-        }
-        if (!meta.loading) this.startExam();
-        if (meta.error) { this.renderExamView(); return; }
-        if (meta.empty) { this.renderExamView(); return; }
-        this.setExamStatus('正在按当前筛选条件组卷…');
-        return;
-      }
-      const ids = Array.isArray(st.exam.ids) ? st.exam.ids.map(Number).filter(id => Number.isInteger(id) && id > 0) : [];
-      if (!ids.length) {
-        this.setExamStatus('本场模考没有可用题目，请重新开始。', '<button type="button" data-e="restart-exam">重新开始模考</button>');
-        return;
-      }
-      const missing = ids.filter(id => !this.examQuestions[Number(id)]);
-      if (missing.length) {
-        if (meta.error) {
-          this.setExamStatus(meta.error, '<button type="button" data-e="retry-restore">重试加载试卷</button><button type="button" data-e="restart-exam">重新开始模考</button>');
-          return;
-        }
-        if (!meta.loading) this.restoreExamQuestions(missing);
-        if (!meta.loading && meta.error) { this.renderExamView(); return; }
-        this.setExamStatus('正在恢复本场模考试卷…');
-        return;
-      }
-      const list = this.examList;
-      if (!list.length) {
-        this.setExamStatus('本场模考没有可用题目，请重新开始。', '<button type="button" data-e="restart-exam">重新开始模考</button>');
-        return;
-      }
-      if (st.exam.submit) {
-        this.scoreExamIfNeeded();
-        const rows = this.examRows;
-        let sc = 0, full = 0;
-        rows.forEach(r => { full += r.score; if (r.ok) sc += r.score; });
-        this.contextHtml = contextHtml(st, 'exam', `已交卷 · ${list.length} 题`, this.effectiveTags);
-        this.statText = `${COLL_NAME[st.collection]} · 全真模考 · 得分 ${sc} / ${full}`;
-        this.progWidth = '100%';
-        this.boxHtml = examResultHtml({
-          collName: COLL_NAME[st.collection], count: list.length, full, score: sc,
-          minutes: Math.round((Date.now() - (st.exam.start || Date.now())) / 60000),
-        }, rows);
-        return;
-      }
-      const q = list[st.exam.no];
-      if (!q) { st.exam.submit = true; this.save(); this.renderExamView(); return; }
-      const answered = list.filter(item => (st.exam.picks[item.id] || []).length).length;
-      this.contextHtml = contextHtml(st, 'exam', '', this.effectiveTags);
-      this.statText = `${COLL_NAME[st.collection]} · 全真模考 · 已作答 ${answered} 题`;
-      this.progWidth = (100 * (st.exam.no + 1) / list.length) + '%';
-      this.boxHtml = examCardHtml(q, this.viewCtx({ pos: st.exam.no + 1, total: list.length }));
-    },
-    setExamStatus(message, buttons) {
-      const st = this.st;
-      this.contextHtml = contextHtml(st, 'exam', '全真模考', this.effectiveTags);
-      this.statText = `${COLL_NAME[st.collection]} · 全真模考 · ${message}`;
-      this.progWidth = '0';
-      this.boxHtml = examStatusHtml(message, buttons);
-    },
+    // ---------- 渲染管线与填空聚焦（实现已下沉到 view.js，这里保留同名薄门面） ----------
+    // 转发前确保宿主已绑定：view store 经 quizHost 回调重做清理 / 判题锁 / 题号口径 / 落盘。
+    viewCtx(extra) { this.ensureQuizHost(); return useViewStore().viewCtx(extra); },
+    renderView() { this.ensureQuizHost(); return useViewStore().renderView(); },
+    renderEmptyView(m) { this.ensureQuizHost(); return useViewStore().renderEmptyView(m); },
+    setStatusView(m, tag, pos, message) { this.ensureQuizHost(); return useViewStore().setStatusView(m, tag, pos, message); },
+    renderExamView() { this.ensureQuizHost(); return useViewStore().renderExamView(); },
+    setExamStatus(message, buttons) { this.ensureQuizHost(); return useViewStore().setExamStatus(message, buttons); },
     syncView() {
       if (!this.active) return;
       const sig = this.judgeSig;
@@ -1145,6 +481,7 @@ export const useQuizStore = defineStore('quiz', {
       this.renderView();
     },
     resetView(clearPicks) {
+      clearAutoNextTimer();
       const filters = useFiltersStore();
       filters.verdict = null;
       filters.heldId = 0;
@@ -1155,7 +492,7 @@ export const useQuizStore = defineStore('quiz', {
       if (clearPicks) this.st.picks = {};
       // 清当前试卷：cancelExamLoad + 题号缓存 + 错误/空态（保留 reqId/round 递增），走 exam store。
       useExamStore().resetExamState();
-      this.bank.needReload = true;
+      useBankStore().markNeedReload();
     },
     judgeReset() { this.judgedLock = { sig: '', id: 0 }; },
     lockJudge(q) { if (q) this.judgedLock = { sig: this.judgeSig, id: q.id }; },
@@ -1198,10 +535,14 @@ export const useQuizStore = defineStore('quiz', {
       filters.verdict = { id: q.id, ok, picked: p.join(''), ans: q.answerLetters || q.answer || '' };
       this.save();
       this.syncView();
-      if (ok) setTimeout(() => {
-        if (rt !== this.active) return;
-        if (filters.verdict && filters.verdict.id === q.id) this.next();
-      }, 650);
+      if (ok) {
+        clearAutoNextTimer();
+        autoNextTimer = setTimeout(() => {
+          autoNextTimer = null;
+          if (rt !== this.active) return;
+          if (filters.verdict && filters.verdict.id === q.id) this.next();
+        }, 650);
+      }
     },
     judgeBlank(q, text) {
       if (!q) return;
@@ -1228,10 +569,14 @@ export const useQuizStore = defineStore('quiz', {
       filters.verdict = { id: q.id, ok, picked: input, ans: q.answer || '', text: true, mode };
       this.save();
       this.syncView();
-      if (ok) setTimeout(() => {
-        if (rt !== this.active) return;
-        if (filters.verdict && filters.verdict.id === q.id) this.next();
-      }, 650);
+      if (ok) {
+        clearAutoNextTimer();
+        autoNextTimer = setTimeout(() => {
+          autoNextTimer = null;
+          if (rt !== this.active) return;
+          if (filters.verdict && filters.verdict.id === q.id) this.next();
+        }, 650);
+      }
     },
     markMastered(q) {
       if (!q) return;
@@ -1313,7 +658,7 @@ export const useQuizStore = defineStore('quiz', {
       const b = this.poolList;
       if (b.length > oldIdx + 1) { this.st.idx = oldIdx + 1; this.save(); this.syncView(); return; }
       if (this.bank.hasMore && !this.bank.error && !this.bank.moreError) {
-        const pending = (this.bank.loading || this.bank.loadingMore) ? (bankMorePromise || bankFirstPromise) : this.loadMore();
+        const pending = (this.bank.loading || this.bank.loadingMore) ? useBankStore().getPendingLoadPromise() : this.loadMore();
         if (pending) { Promise.resolve(pending).then(() => this.advanceAfterMore(rt, token, oldIdx)); return; }
       }
       this.syncView();
@@ -1333,7 +678,7 @@ export const useQuizStore = defineStore('quiz', {
             const rt = this.active, token = this.bank.reqId;
             this.st.idx = Math.min(oldIdx, a.length - 1);
             this.save(); this.syncView();
-            const pending = (this.bank.loading || this.bank.loadingMore) ? (bankMorePromise || bankFirstPromise) : this.loadMore();
+            const pending = (this.bank.loading || this.bank.loadingMore) ? useBankStore().getPendingLoadPromise() : this.loadMore();
             if (pending) Promise.resolve(pending).then(() => this.advanceAfterMore(rt, token, oldIdx));
             return;
           }
@@ -1352,7 +697,7 @@ export const useQuizStore = defineStore('quiz', {
       if (this.bank.hasMore && !this.bank.error && !this.bank.moreError) {
         const rt = this.active, token = this.bank.reqId, oldIdx = this.st.idx;
         this.save(); this.syncView();
-        const pending = (this.bank.loading || this.bank.loadingMore) ? (bankMorePromise || bankFirstPromise) : this.loadMore();
+        const pending = (this.bank.loading || this.bank.loadingMore) ? useBankStore().getPendingLoadPromise() : this.loadMore();
         if (pending) Promise.resolve(pending).then(() => this.advanceAfterMore(rt, token, oldIdx));
         return;
       }
@@ -1407,14 +752,12 @@ export const useQuizStore = defineStore('quiz', {
       this.st.kw = v;
       this.resetView(); this.save(); this.syncView();
     },
-    retryBank() { this.bank.needReload = true; this.startBankReload(); this.syncView(); },
-    retryMore() { this.bank.moreError = null; this.loadMore(); this.syncView(); },
     // S：加/移出错题集（S 不做题，只标记）。
     clearWrong() {
       if (!globalConfirm('清空全部错题记录？（答题次数统计保留）')) return;
       this.st.wrong = {};
       this.save();
-      this.bank.needReload = true;
+      useBankStore().markNeedReload();
       this.syncView();
     },
     async exportBook() {
@@ -1431,22 +774,6 @@ export const useQuizStore = defineStore('quiz', {
       });
       downloadWrongBook(text, rt.subject.name);
       return text;
-    },
-    async fetchQuestionsByIds(ids) {
-      const api = getApiAdapter();
-      const rt = this.active;
-      if (!Array.isArray(ids) || !ids.length || !rt || !api) return [];
-      const out = [];
-      for (let i = 0; i < ids.length; i += 200) {
-        const chunk = ids.slice(i, i + 200);
-        const data = await api.getQuestions(rt.key, {
-          ids: chunk.map(id => `${rt.key}:${id}`).join(','), order: 'ids', limit: chunk.length, offset: 0,
-        });
-        const byId = new Map((data && Array.isArray(data.items) ? data.items : [])
-          .map(q => normalizeQuestion(q, rt.key)).map(q => [q.id, q]));
-        chunk.forEach(id => { if (byId.has(id)) out.push(byId.get(id)); });
-      }
-      return out;
     },
 
     // ---------- 模式切换与重置 ----------
@@ -1495,6 +822,7 @@ export const useQuizStore = defineStore('quiz', {
     applyModeSwitch(nextMode) {
       if (!['mem', 'quiz', 'exam'].includes(nextMode)) return;
       const filters = useFiltersStore();
+      clearAutoNextTimer();
       pendingModeRun = null;
       this.pendingMode = '';
       this.ui.closeModal('mode');
@@ -1515,6 +843,7 @@ export const useQuizStore = defineStore('quiz', {
       this.syncView();
     },
     resetProgress(hard) {
+      clearAutoNextTimer();
       if (!this.active) return false;
       const filters = useFiltersStore();
       filters.clearSessionKeptFor(this.activeKey);
@@ -1609,24 +938,18 @@ export const useQuizStore = defineStore('quiz', {
     jumpToLocalId(id) { this.ensureQuizHost(); return useJumpStore().jumpToLocalId(id); },
     jumpClick(target, gotoValue) { this.ensureQuizHost(); return useJumpStore().jumpClick(target, gotoValue); },
 
-    // ---------- 弹窗与面板开关（与旧模板同名函数的行为一致） ----------
+    // ---------- 弹窗与面板开关（编排实现已下沉到 ui.js，这里保留同名薄门面） ----------
+    // 云冲突弹窗状态依赖云 store，保留在 quiz 侧并经 quizHost 暴露给 ui.js。
     anyModalOpen() {
       const cloud = useCloudStore();
       return !!this.ui.modal || !!cloud.pendingConflict;
     },
-    openHelp() {
-      if (!this.ui.openModal('help')) return false;
-      this.focusEl('helpClose');
-      return true;
-    },
-    closeHelp() { this.ui.closeModal('help'); },
-    openStatsModal() {
-      if (!this.ui.openModal('stats')) return false;
-      this.focusEl('statsClose');
-      return true;
-    },
-    closeStatsModal() { this.ui.closeModal('stats'); },
-    statsAction(action) { if (action === 'close') this.closeStatsModal(); },
+    openHelp() { return this.ui.openHelp(); },
+    closeHelp() { return this.ui.closeHelp(); },
+    openStatsModal() { return this.ui.openStatsModal(); },
+    closeStatsModal() { return this.ui.closeStatsModal(); },
+    statsAction(action) { return this.ui.statsAction(action); },
+    // 重置确认弹窗强耦合 resetHard/resetBackup/finalizeReset，保留在核心，复用 ui.focusEl 聚焦取消按钮。
     openResetModal() {
       if (!this.ui.openModal('reset')) return false;
       this.resetHard = false;
@@ -1641,101 +964,25 @@ export const useQuizStore = defineStore('quiz', {
       if (action !== 'confirm') return false;
       return this.finalizeReset(this.resetHard, this.resetBackup);
     },
-    openUiModal() {
-      if (!this.ui.openModal('ui')) return false;
-      this.focusEl('uiClose');
-      return true;
-    },
-    closeUiModal() { this.ui.closeModal('ui'); },
-    uiAction(action) {
-      if (action === 'open') return this.openUiModal();
-      if (action === 'close') { this.closeUiModal(); return; }
-      if (action === 'reset') { this.resetUi(); return; }
-      if (action === 'help') { this.closeUiModal(); this.openHelp(); }
-    },
+    // uiAction('reset') 会经宿主落盘，转发前先确保宿主已绑定。
+    openUiModal() { return this.ui.openUiModal(); },
+    closeUiModal() { return this.ui.closeUiModal(); },
+    uiAction(action) { this.ensureQuizHost(); return this.ui.uiAction(action); },
     // 顶栏摘要栏 / 抽屉内的「展开筛选」：窄屏时先打开设置抽屉。
-    filterBarAction(action) {
-      const ui = this.ui;
-      const filters = this.filters;
-      if (action === 'toggle') {
-        if (isNarrowViewport() && !ui.panelOpen) {
-          filters.setFilterOpen(true);
-          this.openPanel();
-          return;
-        }
-        filters.setFilterOpen(!filters.filterOpen);
-        return;
-      }
-      if (action === 'close') {
-        filters.setFilterOpen(false);
-        if (isNarrowViewport() && ui.panelOpen) this.closePanel();
-      }
-    },
-    // ---- 移动端设置抽屉（body.panel-open 锁滚动，与旧模板 lockBodyScroll 同语义） ----
-    openPanel() {
-      if (!isNarrowViewport()) return false;
-      if (this.anyModalOpen()) return false;
-      if (!this.ui.openPanel()) return false;
-      if (typeof document !== 'undefined' && document.body) document.body.classList.add('panel-open');
-      this.focusEl('panelClose');
-      return true;
-    },
-    closePanel() {
-      const was = this.ui.panelOpen;
-      this.ui.closePanel();
-      if (typeof document !== 'undefined' && document.body) document.body.classList.remove('panel-open');
-      if (was && isNarrowViewport()) this.focusEl('panelToggle');
-      return was;
-    },
-    panelAction(action) {
-      if (action === 'toggle') { if (this.ui.panelOpen) this.closePanel(); else this.openPanel(); }
-      else if (action === 'open') this.openPanel();
-      else if (action === 'close') this.closePanel();
-    },
-    // ---- 桌面端设置浮层 / 云同步浮层 ----
-    openPcSettings() {
-      if (isNarrowViewport()) return false;
-      this.ui.closePcCloud();
-      this.ui.openPcSettings();
-      return true;
-    },
-    closePcSettings() { this.ui.closePcSettings(); },
-    togglePcSettings() {
-      if (this.ui.pcSettingsOpen) this.closePcSettings(); else this.openPcSettings();
-    },
-    openPcCloud() {
-      if (isNarrowViewport()) return false;
-      if (!this.pcCloudEntryVisible) return false;
-      this.ui.closePcSettings();
-      this.ui.openPcCloud();
-      this.positionPcCloud();
-      return true;
-    },
-    closePcCloud() { this.ui.closePcCloud(); },
-    closePcLayers() { this.ui.closePcSettings(); this.ui.closePcCloud(); },
-    // 把桌面云浮层锚定到齿轮按钮正下方（坐标由 JS 给，避免相对整个顶栏定位偏离）。
-    positionPcCloud() {
-      if (typeof document === 'undefined') return;
-      const fold = document.getElementById('cloudFold');
-      const btn = document.getElementById('pcSettingsBtn');
-      if (!fold) return;
-      if (!btn || typeof btn.getBoundingClientRect !== 'function' || typeof window.innerWidth !== 'number') {
-        fold.style.top = '58px';
-        fold.style.right = '14px';
-        return;
-      }
-      const rect = btn.getBoundingClientRect();
-      fold.style.top = Math.round(rect.bottom + 6) + 'px';
-      fold.style.right = Math.max(10, Math.round(window.innerWidth - rect.right)) + 'px';
-    },
-    // 弹窗/抽屉打开后的焦点落点（对应旧模板各处的 .focus()）。
-    focusEl(id) {
-      if (typeof document === 'undefined' || !id) return;
-      nextTick(() => {
-        const el = document.getElementById(id);
-        if (el && typeof el.focus === 'function') el.focus();
-      });
-    },
+    filterBarAction(action) { this.ensureQuizHost(); return this.ui.filterBarAction(action); },
+    // ---- 移动端设置抽屉 / 桌面端设置菜单与云同步浮层 ----
+    openPanel() { this.ensureQuizHost(); return this.ui.openPanel(); },
+    closePanel() { return this.ui.closePanel(); },
+    panelAction(action) { this.ensureQuizHost(); return this.ui.panelAction(action); },
+    openPcSettings() { return this.ui.openPcSettings(); },
+    closePcSettings() { return this.ui.closePcSettings(); },
+    togglePcSettings() { return this.ui.togglePcSettings(); },
+    openPcCloud() { this.ensureQuizHost(); return this.ui.openPcCloud(); },
+    closePcCloud() { return this.ui.closePcCloud(); },
+    closePcLayers() { return this.ui.closePcLayers(); },
+    positionPcCloud() { return this.ui.positionPcCloud(); },
+    // 弹窗/抽屉打开后的焦点落点（实现已下沉到 ui.js，jump 等子 store 仍经 quizHost 调用本门面）。
+    focusEl(id) { return this.ui.focusEl(id); },
     // 错题工具栏：导出 txt / 清空错题记录。
     wrongAction(action) {
       if (action === 'clear') this.clearWrong();
@@ -1811,32 +1058,10 @@ export const useQuizStore = defineStore('quiz', {
     },
     syncNoteInput(target) { return useProgressStore().syncNoteInput(target); },
     saveNoteDraft(id, value) { return useProgressStore().saveNoteDraft(id, value); },
-    // 填空题换题自动聚焦：桌面实体键盘、非背题/模考、未判定、焦点不在别的输入框。
-    noteInputFor(q) {
-      if (typeof document === 'undefined' || !q) return null;
-      const box = document.getElementById('box');
-      const el = box && typeof box.querySelector === 'function' ? box.querySelector('textarea[data-note]') : null;
-      if (!el || !el.dataset || String(el.dataset.note) !== String(q.id)) return null;
-      return el;
-    },
-    focusNoteInput(q) {
-      if (!q || q.type !== 'blank' || !hasPhysicalKeyboard()) return false;
-      const m = this.st.mode;
-      if (m === 'mem' || m === 'exam') return false;
-      if (this.isJudgeLocked(q)) return false;
-      const ae = typeof document !== 'undefined' ? document.activeElement : null;
-      if (ae && ae.tagName === 'INPUT') return false;
-      const el = this.noteInputFor(q);
-      if (!el || typeof el.focus !== 'function') return false;
-      el.focus();
-      return true;
-    },
-    // 换题后按 focusTick 触发聚焦（同一题重绘不抢光标）。
-    applyAutoFocus() {
-      const q = this.currentQuestion;
-      if (q && this.focusId === q.id) return this.focusNoteInput(q);
-      return false;
-    },
+    // 填空题换题自动聚焦（实现已下沉到 view.js，这里保留同名薄门面）。
+    noteInputFor(q) { this.ensureQuizHost(); return useViewStore().noteInputFor(q); },
+    focusNoteInput(q) { this.ensureQuizHost(); return useViewStore().focusNoteInput(q); },
+    applyAutoFocus() { this.ensureQuizHost(); return useViewStore().applyAutoFocus(); },
 
     // ---------- 记录备份与本地快照（实现已下沉到 backup.js，这里保留同名门面） ----------
     buildRecordText() { return useBackupStore().buildRecordText(); },
@@ -1852,19 +1077,10 @@ export const useQuizStore = defineStore('quiz', {
     // applyImportedState 属核心状态重放（清 bank/exam/视图 + 落盘 + 重绘），保留在 quiz，供 backup 经宿主回调。
     applyImportedState(nextState) {
       const progress = useProgressStore();
-      const filters = useFiltersStore();
       progress.setSt(QuizCore.normalizeState(nextState));
       this.sanitizeActiveTags();
-      filters.kw = this.st.kw || '';
-      filters.pointSearch = '';
-      filters.heldId = 0;
-      filters.answerHiddenId = 0;
-      filters.summaryTotal = 0;
-      filters.verdict = null;
-      filters.restoreLastIdPending = true;
-      preparedQuestionKey = '';
+      this.resetTransientForReload({ clearTransient: true });
       useExamStore().resetExamState();
-      this.bank.needReload = true;
       this.save();
       this.syncView();
     },
@@ -1899,26 +1115,17 @@ export const useQuizStore = defineStore('quiz', {
     // ---------- 自动化测试辅助（对应旧模板 window.__api 的探针） ----------
     autoSyncTick() { return useCloudStore().autoSyncTick(); },
     autoSyncStateInfo() { return useCloudStore().autoSyncStateInfo(); },
-    bankState() {
-      const b = this.bank;
-      return {
-        items: b.items.slice(), total: b.total, nextOffset: b.nextOffset, hasMore: b.hasMore,
-        baseOffset: b.baseOffset, bankVersion: b.bankVersion,
-        typeCounts: b.typeCounts ? Object.assign({}, b.typeCounts) : null,
-        loadedOnce: b.loadedOnce, loading: b.loading, loadingMore: b.loadingMore,
-        error: b.error, moreError: b.moreError, query: b.queryDesc, params: b.queryParams, querySig: b.querySig,
-      };
-    },
+    bankState() { return useBankStore().bankState(); },
     pendingPromises() {
       const list = [];
-      if (bankFirstPromise) list.push(bankFirstPromise);
-      if (bankMorePromise) list.push(bankMorePromise);
-      if (bankWindowPromise) list.push(bankWindowPromise);
+      // 题库窗口在途 Promise 已迁到 bank store，聚合其 pendingList（first/more/window）。
+      useBankStore().pendingList().forEach(p => list.push(p));
       // 模考在途 Promise 已迁到 exam store，聚合其 pendingList（examPromise）。
       useExamStore().pendingList().forEach(p => list.push(p));
       // 题号索引在途 Promise 已迁到 jump store，聚合其 pendingList（jumpPromise）。
       useJumpStore().pendingList().forEach(p => list.push(p));
-      tagPending.forEach(p => list.push(p));
+      // 标签目录在途 Promise 已迁到 tags store，聚合其 pendingList（tagPending）。
+      useTagsStore().pendingList().forEach(p => list.push(p));
       return list;
     },
     // 等异步题库/组卷/标签请求与自动跳题定时器收尾（假 DOM 回归用）。
@@ -1938,11 +1145,7 @@ export const useQuizStore = defineStore('quiz', {
     setState(next) {
       const progress = useProgressStore();
       progress.setSt(QuizCore.normalizeState(next));
-      this.filters.kw = this.st.kw || '';
-      this.filters.clearTransient();
-      this.filters.summaryTotal = 0;
-      this.filters.restoreLastIdPending = true;
-      this.bank.needReload = true;
+      this.resetTransientForReload({ keepPointSearch: true, keepPrepared: true, clearTransient: true });
       this.cancelExamLoad();
       this.resetExamState();
       this.applyUiDom();
@@ -1952,14 +1155,17 @@ export const useQuizStore = defineStore('quiz', {
 });
 
 export function resetQuizModuleForTest() {
-  sessionSalt = Math.random().toString(36).slice(2);
-  bankController = null; bankFirstPromise = null; bankMorePromise = null; bankWindowPromise = null;
+  clearAutoNextTimer();
+  // 题库窗口的随机排序盐 / AbortController / 在途 Promise 已迁到 bank.js，统一由 resetBankForTest() 清理。
+  resetBankForTest();
   // 模考的 AbortController / 在途 Promise / 题号缓存 / 组卷盐已迁到 exam.js，统一由 resetExamForTest() 清理。
   resetExamForTest();
-  tagReqSeq = 0; tagAborts.clear(); tagPending.clear();
+  // 标签目录请求序号 / AbortController / 在途 Promise 已迁到 tags.js，统一由 resetTagsForTest() 清理。
+  resetTagsForTest();
   // 题号跳转的在途请求 / 去重键已迁到 jump.js，统一由 resetJumpForTest() 清理。
   resetJumpForTest();
   preparedQuestionKey = '';
+  pendingModeRun = null;
   endHint = { sig: '', at: 0 };
   // 自动同步定时器已下沉到 cloud.js，但部分单测只调本函数、不调 resetCloudForTest()，这里兜底清一次。
   stopAutoSyncTimerForTest();

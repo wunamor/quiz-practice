@@ -3,13 +3,16 @@ import { defineStore } from 'pinia';
 import { NOTE_SAVE_DEBOUNCE } from '../utils/constants.js';
 import { QuizCore } from '../utils/storage/core.js';
 import { useCatalogStore } from './catalog.js';
-import { useUiStore } from './ui.js';
 
 let noteSaveTimer = null;
 let afterSaveHook = null;
+// 界面提示钩子：由 ui.js 注册（ui → progress 单向依赖），避免 progress 反向 import ui.js 形成静态循环。
+let uiHooks = { showToast: null, setSaveHint: null };
 
 // 由主流程注册：保存后通知云同步标记 dirty 并刷新同步信息。
 export function setAfterSaveHook(fn) { afterSaveHook = fn || null; }
+// 由 ui.js 注册：快照降级 / 保存提示需要写 ui store，但 progress 不能反向静态依赖 ui。
+export function setProgressUiHooks(next) { uiHooks = Object.assign({}, uiHooks, next || {}); }
 
 export const useProgressStore = defineStore('progress', {
   state: () => ({
@@ -47,8 +50,8 @@ export const useProgressStore = defineStore('progress', {
       if (!rt || !rt.snaps) return null;
       let res = null;
       try { res = rt.snaps.write(this.st); } catch (e) { res = null; }
-      if (res && res.degraded && res.added) {
-        useUiStore().showToast('浏览器存储空间不足，本地自动快照已降级为保留最近 3 份', 'warn');
+      if (res && res.degraded && res.added && uiHooks.showToast) {
+        uiHooks.showToast('浏览器存储空间不足，本地自动快照已降级为保留最近 3 份', 'warn');
       }
       return res;
     },
@@ -56,7 +59,7 @@ export const useProgressStore = defineStore('progress', {
       const ok = this.saveLocalOnly();
       this.snapshotLocal();
       if (afterSaveHook) { try { afterSaveHook(); } catch (e) { /* 忽略云标记失败 */ } }
-      useUiStore().setSaveHint('已保存到本机浏览器', 'ok');
+      if (uiHooks.setSaveHint) uiHooks.setSaveHint('已保存到本机浏览器', 'ok');
       return ok;
     },
     saveNoteDraft(id, value) {
