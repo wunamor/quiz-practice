@@ -54,7 +54,8 @@ function readToken(req) {
   return m ? m[1].trim() : '';
 }
 
-// 写请求的 Origin 校验：同源（Host / X-Forwarded-Host）或在 ALLOWED_ORIGINS 白名单内才放行。
+// 写请求的 Origin 校验：优先匹配 ALLOWED_ORIGINS 白名单与 Host；
+// 仅在显式开启 TRUST_PROXY=1 时才信任 X-Forwarded-Host（取最左端首跳），防止客户端伪造请求头绕过校验。
 function checkOrigin(req, config) {
   const origin = getHeader(req, 'origin');
   if (!origin) return;
@@ -64,9 +65,17 @@ function checkOrigin(req, config) {
   let originHost = '';
   try { originHost = new URL(normalized).host.toLowerCase(); } catch (e) { originHost = ''; }
   const candidates = [];
-  for (const name of ['host', 'x-forwarded-host']) {
-    const raw = getHeader(req, name);
-    if (raw) String(raw).split(',').forEach(item => candidates.push(item.trim().toLowerCase()));
+  const host = getHeader(req, 'host');
+  if (host) String(host).split(',').forEach(item => {
+    const v = item.trim().toLowerCase();
+    if (v) candidates.push(v);
+  });
+  if (config.trustProxy === true) {
+    const fwd = getHeader(req, 'x-forwarded-host');
+    if (fwd) {
+      const first = String(fwd).split(',')[0].trim().toLowerCase();
+      if (first) candidates.push(first);
+    }
   }
   if (originHost && candidates.includes(originHost)) return;
   throw forbidden('请求来源不被允许', 'bad_origin');
@@ -136,13 +145,19 @@ function sendJson(res, status, payload, headers) {
     'X-Content-Type-Options': 'nosniff',
     'Content-Length': Buffer.byteLength(body),
   }, headers || {});
-  try { res.statusCode = status; } catch (e) {}
+  try { res.statusCode = status; } catch (e) {
+    try { console.error('[quiz-cloud] sendJson statusCode failed:', e && e.message ? e.message : e); } catch (logErr) {}
+  }
   if (typeof res.setHeader === 'function') {
     for (const key of Object.keys(out)) {
-      try { res.setHeader(key, out[key]); } catch (e) {}
+      try { res.setHeader(key, out[key]); } catch (e) {
+        try { console.error('[quiz-cloud] sendJson setHeader failed:', key, e && e.message ? e.message : e); } catch (logErr) {}
+      }
     }
   } else if (typeof res.writeHead === 'function') {
-    try { res.writeHead(status, out); } catch (e) {}
+    try { res.writeHead(status, out); } catch (e) {
+      try { console.error('[quiz-cloud] sendJson writeHead failed:', e && e.message ? e.message : e); } catch (logErr) {}
+    }
   }
   if (typeof res.end === 'function') res.end(body);
   else if (typeof res.send === 'function') res.send(body);
@@ -332,7 +347,9 @@ export function createApp(opts = {}) {
       if (status >= 500) {
         try { console.error('[quiz-cloud]', err && err.stack ? err.stack : err); } catch (e) {}
       }
-      try { sendJson(res, status, payload); } catch (e) {}
+      try { sendJson(res, status, payload); } catch (sendErr) {
+        try { console.error('[quiz-cloud] failed to send error response:', sendErr && sendErr.message ? sendErr.message : sendErr); } catch (logErr) {}
+      }
     }
   };
 }

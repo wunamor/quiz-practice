@@ -6,49 +6,28 @@
   大数据分析-章节视频.json   —— 浏览器里跑 _inject_cards.js 抓到的任务点
   _章节小节.json             —— 小节编号/标题/chapterId
   _章节文本.txt              —— 章节页可见文本（用来取「项目N.xxx」的标题）
+  _视频配置.json（可选，本地未入库配置）—— 存放 course / courseId / clazzid / cpi / enc / priority / order
 
 用法：
   python build_videos.py [--dir ../题目/大数据分析] [--json 数据文件] [--out 05-视频清单.md]
+                         [--config 本地配置.json] [--course 课程名]
+                         [--course-id ID] [--clazzid ID] [--cpi ID] [--enc ENC]
+
+环境变量（优先级低于命令行参数，高于本地配置文件）：
+  XXT_COURSE / XXT_COURSE_ID / XXT_CLAZZID / XXT_CPI / XXT_ENC
+
+注意：本脚本不硬编码任何课程 ID 或会话级 enc 校验串；缺省时仅输出章节标题而不生成外部跳转链接。
 """
+import argparse
 import json
+import os
+import pathlib
 import re
 import sys
-import pathlib
+import urllib.parse
 
 BASE = pathlib.Path(__file__).resolve().parent
-COURSE = '大数据分析工具基础'
-LINK = ('https://mooc1.chaoxing.com/mycourse/studentstudy?chapterId={id}'
-        '&courseId=261562118&clazzid=154754753&cpi=571526413'
-        '&enc=af6caa9c3dbcb78be8c16b6744e13c27&mooc2=1&hidetype=0')
-
-# 项目号 -> (优先级, 期末考纲对应, 一句话说明)
-PRIORITY = {
-    10: ('★★★', 'groupby/agg/idxmax、replace/astype、数据清洗',
-         '一套第3、5题，三套第5题都在这里；阅读程序题最爱出的素材'),
-    11: ('★★★', '分组柱状图、双折线+fill_between、子图、字体参数',
-         '一套第4题、二套第1/4题、三套第4题 = 三套卷里每套都有的 2 题'),
-    9:  ('★★★', 'DataFrame 创建/取列/运算、Series',
-         '三套第3题、二套第2题的底子；看不懂 DataFrame 就别往下刷'),
-    4:  ('★★', '列表/元组/字典、切片、可迭代对象、推导式',
-         '一套第2题（切片反转）、三套第2题（列表推导式）+ 单选大户'),
-    6:  ('★★', 're.findall / re.match、分组、flags',
-         '二套第3题、三套第2题；正则的返回结构必须搞清楚'),
-    8:  ('★★', 'ndarray、数组运算、np.where 条件赋值',
-         '二套第2题；矩阵运算部分考得少，索引切片部分必看'),
-    2:  ('★★', '函数定义/参数传递/返回值、递归、模块和包',
-         '一/三套第1题「函数+while循环」'),
-    1:  ('★', '环境、算法描述、程序构成、数据类型、运算符、流程控制',
-         '基础中的基础；if/while 的执行顺序是阅读程序题的地基'),
-    3:  ('★', '类与对象、继承、self',
-         '只考单选/判断，不会进阅读程序题'),
-    5:  ('★', 'open/读写/随机访问',
-         '单选零星出现'),
-    7:  ('★', '断点调试、try/except',
-         '单选零星出现'),
-    12: ('—', '（不在期末考纲内）',
-         '考纲没有机器学习；时间紧直接跳过'),
-}
-ORDER = [10, 11, 9, 4, 6, 8, 2, 1, 3, 5, 7, 12]
+DEFAULT_CONFIG_NAME = '_视频配置.json'
 
 
 def fmt_dur(sec):
@@ -77,15 +56,107 @@ def project_names(txt_path):
     return out
 
 
+def load_video_config(dirpath, args):
+    """读取可选本地配置文件，并按 CLI > 环境变量 > 配置文件 顺序合并。"""
+    cfg = {}
+    cfg_path = pathlib.Path(args.config) if args.config else (dirpath / '数据' / DEFAULT_CONFIG_NAME)
+    if not cfg_path.is_absolute():
+        cfg_path = (BASE / cfg_path).resolve()
+    if cfg_path.is_file():
+        raw = json.loads(cfg_path.read_text('utf-8-sig'))
+        if not isinstance(raw, dict):
+            sys.exit(f'视频配置需为 JSON 对象：{cfg_path}')
+        cfg = raw
+    elif args.config:
+        sys.exit(f'找不到指定配置文件：{cfg_path}')
+
+    def pick(cli_val, env_key, cfg_key):
+        if cli_val not in (None, ''):
+            return str(cli_val).strip()
+        env_val = os.environ.get(env_key, '').strip()
+        if env_val:
+            return env_val
+        raw_val = cfg.get(cfg_key)
+        return str(raw_val).strip() if raw_val not in (None, '') else ''
+
+    priority = {}
+    raw_pri = cfg.get('priority')
+    if isinstance(raw_pri, dict):
+        for k, v in raw_pri.items():
+            try:
+                pid = int(k)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(v, (list, tuple)) and len(v) >= 3:
+                priority[pid] = (str(v[0]), str(v[1]), str(v[2]))
+            elif isinstance(v, dict):
+                priority[pid] = (str(v.get('level') or '★'), str(v.get('syllabus') or ''), str(v.get('note') or ''))
+
+    order = []
+    if isinstance(cfg.get('order'), list):
+        for item in cfg['order']:
+            try:
+                pid = int(item)
+            except (TypeError, ValueError):
+                continue
+            if pid not in order:
+                order.append(pid)
+
+    return {
+        'course': pick(args.course, 'XXT_COURSE', 'course') or dirpath.name,
+        'course_id': pick(args.course_id, 'XXT_COURSE_ID', 'courseId'),
+        'clazzid': pick(args.clazzid, 'XXT_CLAZZID', 'clazzid'),
+        'cpi': pick(args.cpi, 'XXT_CPI', 'cpi'),
+        'enc': pick(args.enc, 'XXT_ENC', 'enc'),
+        'priority': priority,
+        'order': order,
+        'config_path': cfg_path if cfg_path.is_file() else None,
+    }
+
+
+def build_study_link(chapter_id, cfg):
+    """仅在配置齐备时拼装学习通链接；未提供 enc 时不写入该参数。"""
+    if not chapter_id or not (cfg['course_id'] and cfg['clazzid'] and cfg['cpi']):
+        return ''
+    params = [
+        ('chapterId', chapter_id),
+        ('courseId', cfg['course_id']),
+        ('clazzid', cfg['clazzid']),
+        ('cpi', cfg['cpi']),
+    ]
+    if cfg['enc']:
+        params.append(('enc', cfg['enc']))
+    params.extend([('mooc2', '1'), ('hidetype', '0')])
+    return 'https://mooc1.chaoxing.com/mycourse/studentstudy?' + urllib.parse.urlencode(params)
+
+
+def parse_args(argv):
+    ap = argparse.ArgumentParser(description='把学习通章节视频 JSON 整理成 05-视频清单.md')
+    ap.add_argument('--dir', default=None, help='课程目录，默认 ../题目/大数据分析')
+    ap.add_argument('--json', default=None, help='章节视频 JSON 文件名（默认按目录查找 *-章节视频.json）')
+    ap.add_argument('--out', default='05-视频清单.md', help='输出文件名，默认 05-视频清单.md')
+    ap.add_argument('--config', default=None, help=f'可选本地视频配置 JSON（默认 <dir>/数据/{DEFAULT_CONFIG_NAME}）')
+    ap.add_argument('--course', default=None, help='课程标题（或设 XXT_COURSE）')
+    ap.add_argument('--course-id', default=None, help='学习通 courseId（或设 XXT_COURSE_ID）')
+    ap.add_argument('--clazzid', default=None, help='学习通 clazzid（或设 XXT_CLAZZID）')
+    ap.add_argument('--cpi', default=None, help='学习通 cpi（或设 XXT_CPI）')
+    ap.add_argument('--enc', default=None, help='会话级 enc 参数，勿提交仓库（或设 XXT_ENC）')
+    return ap.parse_args(argv)
+
+
 def main():
-    args = sys.argv[1:]
-    dirpath = BASE / '..' / '题目' / '大数据分析'
-    if '--dir' in args:
-        dirpath = pathlib.Path(args[args.index('--dir') + 1])
+    args = parse_args(sys.argv[1:])
+    dirpath = pathlib.Path(args.dir) if args.dir else (BASE / '..' / '题目' / '大数据分析')
     dirpath = (BASE / dirpath).resolve() if not dirpath.is_absolute() else dirpath
-    jf = '大数据分析-章节视频.json'
-    if '--json' in args:
-        jf = args[args.index('--json') + 1]
+    jf = args.json or '大数据分析-章节视频.json'
+    if not args.json and not (dirpath / '数据' / jf).exists():
+        matches = sorted((dirpath / '数据').glob('*-章节视频.json'))
+        if matches:
+            jf = matches[0].name
+
+    cfg = load_video_config(dirpath, args)
+    course = cfg['course']
+    priority = cfg['priority']
 
     data = json.loads(load(dirpath, jf).read_text('utf-8-sig'))
     secs = json.loads(load(dirpath, '_章节小节.json').read_text('utf-8-sig'))
@@ -109,45 +180,47 @@ def main():
         total_videos += len(vids)
         total_sec += sum(v.get('sec') or 0 for v in vids)
 
+    order = [pid for pid in cfg['order'] if pid in by_proj]
+    order.extend(pid for pid in sorted(by_proj) if pid not in order)
+    focus_pids = [pid for pid in order if priority.get(pid, ('',))[0] in ('★★★', '★★')]
+    has_links = bool(cfg['course_id'] and cfg['clazzid'] and cfg['cpi'])
+
     L = []
-    L.append(f'# {COURSE} · 章节任务点视频清单')
+    L.append(f'# {course} · 章节任务点视频清单')
     L.append('')
-    L.append(f'> 来源：学习通「{COURSE}」章节页任务点，抓取于 {data.get("collectedAt", "2026-12-18")[:10]}。')
-    L.append(f'> 共 **{total_videos} 个视频**，总时长 **{fmt_dur(total_sec)}**（约 {total_sec/3600:.1f} 小时）。'
-             f'任务点完成状态 43/43，全部已刷过，这份表是用来**回看**的。')
-    L.append('> 生成方式：`..\\..\\_工具\\build_videos.py`（数据在同目录 `数据\\` 下）。')
+    L.append(f'> 来源：学习通「{course}」章节页任务点，抓取于 {data.get("collectedAt", "")[:10] or "未知日期"}。')
+    L.append(f'> 共 **{total_videos} 个视频**，总时长 **{fmt_dur(total_sec)}**（约 {total_sec/3600:.1f} 小时）。')
+    L.append('> 生成方式：`..\\..\\_工具\\build_videos.py`（数据在同目录 `数据\\` 下，链接与优先级由本地配置或命令行/环境变量提供）。')
     L.append('')
     L.append('---')
     L.append('')
-    L.append('## 一、按期末优先级排的回看顺序')
+    L.append('## 一、按优先级排的回看顺序')
     L.append('')
-    L.append('| 顺序 | 项目 | 视频数 | 时长 | 期末考纲对应 | 说明 |')
+    L.append('| 顺序 | 项目 | 视频数 | 时长 | 考纲对应 | 说明 |')
     L.append('| --- | --- | --- | --- | --- | --- |')
-    for rank, pid in enumerate(ORDER, 1):
-        g = by_proj.get(pid)
-        if not g:
-            continue
-        pr, kg, note = PRIORITY.get(pid, ('★', '', ''))
-        L.append(f'| {rank} | {pr} 项目{pid}.{names.get(pid, "")} | {g["n"]} | '
-                 f'{fmt_dur(g["sec"])} | {kg} | {note} |')
-    L.append('')
-    L.append('> ⏱ 只回看 ★★★+★★ 的项目（'
-             + '、'.join(f'项目{p}' for p in [10, 11, 9, 4, 6, 8, 2] if p in by_proj)
-             + f'）≈ {fmt_dur(sum(by_proj[p]["sec"] for p in [10, 11, 9, 4, 6, 8, 2] if p in by_proj))}，'
-               '2 倍速一遍 ≈ 3 小时，够排进两天。')
+    for rank, pid in enumerate(order, 1):
+        g = by_proj[pid]
+        pr, kg, note = priority.get(pid, ('', '', ''))
+        label = f'{pr} 项目{pid}.{names.get(pid, "")}'.strip()
+        L.append(f'| {rank} | {label} | {g["n"]} | {fmt_dur(g["sec"])} | {kg} | {note} |')
+    if focus_pids:
+        L.append('')
+        L.append('> ⏱ 只回看 ★★★+★★ 的项目（'
+                 + '、'.join(f'项目{p}' for p in focus_pids)
+                 + f'）≈ {fmt_dur(sum(by_proj[p]["sec"] for p in focus_pids))}。')
     L.append('')
     L.append('---')
     L.append('')
     L.append('## 二、逐项目清单')
     L.append('')
-    for pid in ORDER:
-        g = by_proj.get(pid)
-        if not g:
-            continue
-        pr, kg, note = PRIORITY.get(pid, ('★', '', ''))
-        L.append(f'### 项目{pid}.{names.get(pid, "")}　{pr}')
+    for pid in order:
+        g = by_proj[pid]
+        pr, kg, note = priority.get(pid, ('', '', ''))
+        heading = f'### 项目{pid}.{names.get(pid, "")}' + (f'　{pr}' if pr else '')
+        L.append(heading)
         L.append('')
-        L.append(f'- 考纲对应：{kg}')
+        if kg:
+            L.append(f'- 考纲对应：{kg}')
         if note:
             L.append(f'- 怎么用：{note}')
         L.append(f'- 小计：{g["n"]} 个视频，{fmt_dur(g["sec"])}')
@@ -156,7 +229,7 @@ def main():
         L.append('| --- | --- | --- |')
         for no, title, vids, others in sorted(g['secs'], key=lambda x: [int(y) for y in x[0].split('.')]):
             cid = id_by_no.get(no, '')
-            link = LINK.format(id=cid) if cid else ''
+            link = build_study_link(cid, cfg) if has_links else ''
             head = f'**{no}** ' + (f'[{title}]({link})' if link else title)
             if vids:
                 for i, v in enumerate(vids):
@@ -174,24 +247,22 @@ def main():
     L.append('')
     L.append('## 三、使用说明')
     L.append('')
-    L.append('- 表里的链接是 `studentstudy?chapterId=…`，`enc` 是本次抓取时学习通现签的校验串，'
-             '**可能过期**。打不开就回课程页 → 章节 → 右上角搜索框按标题搜，或直接按上表的编号找。')
-    L.append('- 看视频的方法：**1.5～2 倍速，只看代码演示段，手上跟着敲**。'
-             '期末考的是「读懂别人的程序、写出运行结果」，纯看等于没看。')
-    L.append('- 视频之外的 📎 条目是课件/文档任务点，**阅读程序题的原始素材多半就在课件里**，优先翻带代码的。')
+    if has_links:
+        L.append('- 表里的链接来自运行时配置；如包含 `enc` 校验串，**可能过期**，且请勿提交到公共仓库。')
+    else:
+        L.append('- 当前未传入 `courseId` / `clazzid` / `cpi`（可通过 `--config`、CLI 参数或环境变量提供），已省略外部跳转链接。')
     L.append('- 章节结构里 `1.1` 是「任务」层、`1.1.1` 是「小节」层，视频可能挂在任意一层上。')
     L.append('')
 
-    out = dirpath / '05-视频清单.md'
-    if '--out' in args:
-        out = dirpath / args[args.index('--out') + 1]
+    out = pathlib.Path(args.out)
+    out = out if out.is_absolute() else (dirpath / out)
     out.write_text('\n'.join(L), 'utf-8')
     print(f'已写出 {out}')
     print(f'  视频 {total_videos} 个，总时长 {fmt_dur(total_sec)}')
-    for pid in ORDER:
-        g = by_proj.get(pid)
-        if g:
-            print(f'  项目{pid:<2} {PRIORITY.get(pid, ("★",))[0]:<4} {g["n"]:>2} 个  {fmt_dur(g["sec"])}')
+    for pid in order:
+        g = by_proj[pid]
+        pr = priority.get(pid, ('',))[0]
+        print(f'  项目{pid:<2} {pr:<4} {g["n"]:>2} 个  {fmt_dur(g["sec"])}')
 
 
 if __name__ == '__main__':

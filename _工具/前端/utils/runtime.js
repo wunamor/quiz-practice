@@ -67,7 +67,7 @@ export function readLastSubjectKey() {
   try {
     if (typeof localStorage === 'undefined') return '';
     const v = localStorage.getItem(LAST_SUBJECT_KEY);
-    return typeof v === 'string' ? v : '';
+    return typeof v === 'string' ? v.trim() : '';
   } catch (e) { return ''; }
 }
 

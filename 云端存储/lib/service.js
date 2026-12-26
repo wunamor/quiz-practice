@@ -44,6 +44,7 @@ export function loadConfig(env = process.env) {
       .map(s => s.trim().replace(/\/+$/, '').toLowerCase())
       .filter(Boolean),
     cookieInsecure: env.COOKIE_INSECURE === '1' || String(env.COOKIE_INSECURE || '').toLowerCase() === 'true',
+    trustProxy: env.TRUST_PROXY === '1' || String(env.TRUST_PROXY || '').toLowerCase() === 'true',
     maxBodyBytes: Math.round(positive('MAX_BODY_BYTES', MAX_STATE_BYTES + 4096)),
   };
 }

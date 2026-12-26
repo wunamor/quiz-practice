@@ -194,10 +194,15 @@ function mapInvite(row) {
   };
 }
 
+// 允许 updateUser 修改的列白名单，防止调用方拼接或传入任意列名。
+export const ALLOWED_USER_FIELDS = Object.freeze([
+  'username', 'password_hash', 'quota_bytes', 'status', 'role',
+  'failed_login_count', 'locked_until_ms', 'updated_at_ms',
+]);
+const USER_COLUMNS = new Set(ALLOWED_USER_FIELDS);
+
 // 创建 MySQL 仓库；db 可以是连接池，也可以是事务连接（withTransaction 内部使用）。
 export function createMySqlRepository(db) {
-  // 允许 updateUser 修改的列白名单，防止调用方拼接任意列名。
-  const USER_COLUMNS = new Set(['username', 'password_hash', 'quota_bytes', 'status', 'role', 'failed_login_count', 'locked_until_ms', 'updated_at_ms']);
 
   const repo = {
     // 当前用户总数，用于初始化管理员前判断系统是否为空。
@@ -239,9 +244,16 @@ export function createMySqlRepository(db) {
       return repo.findUserById(result.insertId);
     },
 
-    // 按白名单字段更新用户并返回更新后的行。
+    // 按白名单字段更新用户并返回更新后的行；发现非法字段直接抛错而不是静默丢弃。
     async updateUser(id, fields) {
-      const keys = Object.keys(fields).filter(key => USER_COLUMNS.has(key));
+      if (!fields || typeof fields !== 'object' || Array.isArray(fields)) {
+        throw new Error('updateUser fields 需为普通对象');
+      }
+      const keys = Object.keys(fields);
+      const invalid = keys.filter(key => !USER_COLUMNS.has(key));
+      if (invalid.length) {
+        throw new Error(`不允许更新的用户字段：${invalid.join(', ')}`);
+      }
       if (!keys.length) return repo.findUserById(id);
       const sql = 'UPDATE users SET ' + keys.map(key => `${key} = ?`).join(', ') + ' WHERE id = ?';
       await db.execute(sql, keys.map(key => fields[key]).concat([id]));

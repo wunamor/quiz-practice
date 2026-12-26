@@ -43,10 +43,26 @@ if (entryPath && entryPath === selfPath) {
   const server = http.createServer((req, res) => {
     app(req, res).catch(err => {
       try {
+        console.error(JSON.stringify({
+          level: 'error',
+          service: 'quiz-cloud',
+          time: new Date().toISOString(),
+          method: req && req.method,
+          path: req && String(req.url || '').split('?')[0],
+          error: err && err.name,
+          message: err && err.message,
+          stack: err && err.stack,
+        }));
+      } catch (logErr) {}
+      try {
         res.statusCode = 500;
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
         res.end(JSON.stringify({error: 'internal_error', message: '服务器内部错误'}));
-      } catch (e) {}
+      } catch (sendErr) {
+        try {
+          console.error('[quiz-cloud] failed to write 500 response:', sendErr && sendErr.message ? sendErr.message : sendErr);
+        } catch (nestedErr) {}
+      }
     });
   });
   server.listen(port, host, () => {

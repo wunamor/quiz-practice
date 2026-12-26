@@ -28,6 +28,7 @@ h1{font-size:16px;margin:0}
 .chk:hover{border-color:var(--ac)}
 .chk input{accent-color:var(--ac);margin:0;cursor:pointer}
 .chk em{font-style:normal;color:var(--mut);font-size:12px}
+.filter-select{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--mut);cursor:pointer;white-space:nowrap}
 .right-ctls{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px}
 .right-ctls label{display:inline-flex;align-items:center;gap:4px;color:var(--mut);white-space:nowrap}
 select{background:var(--card);color:var(--fg);border:1px solid var(--bd);border-radius:8px;padding:6px 9px;font-size:13px;cursor:pointer}
@@ -412,7 +413,7 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
         <div class="cloud-body">
           <label class="chk"><input type="checkbox" id="cfgDropWrong"><span>答对后自动移出错题集</span></label>
           <p class="cloud-tip">关闭后，答对仍计入「已掌握」，但题目会保留在错题集里，可用 <kbd>S</kbd> 或「✔ 已掌握，移出错题集」手动移出。剩余题口径：没答对过、且不在错题集的题。</p>
-          <label class="chk">填空判定
+          <label class="filter-select">填空判定
             <select id="cfgAnswerMode" aria-label="填空自动判定模式">
               <option value="lenient">宽松（忽略大小写、标点和空白）</option>
               <option value="strict">严格（仅合并连续空白）</option>

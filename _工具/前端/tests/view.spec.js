@@ -531,11 +531,26 @@ describe('设置区下拉框单层边框', () => {
     expect(everyLabel.classList.contains('chk')).toBe(false);
     expect(document.getElementById('cfgDropWrong').closest('label').classList.contains('chk')).toBe(true);
     expect(document.getElementById('cfgAutoSync').closest('label').classList.contains('chk')).toBe(true);
-    const css = readFileSync(path.resolve(process.cwd(), 'styles', 'legacy.css'), 'utf8');
-    const m = /\.filter-select\{([^}]*)\}/.exec(css);
+    const entryCss = readFileSync(path.resolve(process.cwd(), 'styles', 'legacy.css'), 'utf8');
+    // 兼容按职责拆分的 @import 入口：按原级联顺序拼合所有样式子文件后再做契约断言。
+    const imports = Array.from(entryCss.matchAll(/@import\s+['"]([^'"]+)['"]\s*;/g)).map(x => x[1]);
+    const css = imports.length
+      ? imports.map(rel => readFileSync(path.resolve(process.cwd(), 'styles', rel), 'utf8')).join('\n')
+      : entryCss;
+    const m = /\.filter-select\s*\{([^}]*)\}/.exec(css);
     expect(m).toBeTruthy();
     expect(m[1]).toContain('inline-flex');
     expect(m[1]).not.toMatch(/\b(border|background)\s*:/);
+    // 所有 select 外层均不得包在带边框的 .chk 内，且 select:focus-visible 不叠加 outline 双层焦点框。
+    const selects = Array.from(document.querySelectorAll('select'));
+    expect(selects.length).toBeGreaterThanOrEqual(8);
+    selects.forEach(sel => {
+      expect(sel.closest('.chk')).toBeNull();
+    });
+    const fv = /select:focus-visible\s*\{([^}]*)\}/.exec(css);
+    expect(fv).toBeTruthy();
+    expect(fv[1]).toMatch(/outline\s*:\s*none/);
+    expect(css).toMatch(/\.filter-practice\s+select\s*\{[^}]*min-height\s*:\s*40px[^}]*font-size\s*:\s*16px/s);
   });
 });
 

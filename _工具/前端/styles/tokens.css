@@ -1,0 +1,89 @@
+/* 基础变量、深色主题、滚动条、通用重置与焦点环（含 select 单层焦点环）。 */
+
+:root {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --card: #171c22;
+  --fg: #e6e9ef;
+  --mut: #8b97a8;
+  --ok: #2ecc71;
+  --no: #ff5c5c;
+  --ac: #4c9aff;
+  --bd: #242c36;
+  --warn: #ffb84c;
+  --input: #111820;
+  --bd-strong: #2f3d4f;
+}
+* {
+  box-sizing: border-box;
+}
+html {
+  color-scheme: dark;
+  scrollbar-color: #334152 #0f1216;
+  scrollbar-width: thin;
+}
+[hidden] {
+  display: none!important;
+}
+/* 深色模式滚动条：Firefox 用 scrollbar-color，Chromium/Safari 用 webkit 伪元素统一。 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #334152 #0f1216;
+}
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: #0f1216;
+}
+::-webkit-scrollbar-thumb {
+  background: #2a3644;
+  border-radius: 8px;
+  border: 2px solid #0f1216;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3d5066;
+}
+::-webkit-scrollbar-corner {
+  background: #0f1216;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 15px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+}
+button,.opt,.chk,select,.hint-btn {
+  touch-action: manipulation;
+}
+input,select,textarea {
+  background: var(--input);
+  color: var(--fg);
+  border: 1px solid var(--bd);
+  border-radius: 9px;
+  color-scheme: dark;
+  font-family: inherit;
+}
+input:focus,select:focus,textarea:focus {
+  outline: none;
+  border-color: var(--ac);
+  box-shadow: 0 0 0 2px rgba(76,154,255,.16);
+}
+input::placeholder,textarea::placeholder {
+  color: #647286;
+}
+select option {
+  background: var(--input);
+  color: var(--fg);
+}
+button:focus-visible,.opt:focus-visible,input:focus-visible,textarea:focus-visible {
+  outline: 2px solid var(--ac);
+  outline-offset: 2px;
+}
+/* 下拉框只用单层高亮边框/阴影表示键盘焦点，避免与 outline 叠加成双层方框。 */
+select:focus-visible {
+  outline: none;
+  border-color: var(--ac);
+  box-shadow: 0 0 0 2px rgba(76,154,255,.28);
+}

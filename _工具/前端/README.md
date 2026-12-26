@@ -36,7 +36,12 @@
 │   └── quizHost.js         宿主桥：核心运行时注入能力闭包，供子 store 回调，避免静态循环依赖
 ├── utils\                  constants / quiz / render / rich / backup / runtime / uiConfig / format
 │   └── storage\            core / local / cloud / hybrid（从 legacy 模块改成 ESM，逻辑未变）
-├── styles\legacy.css       旧 SPA 的深色主题（从 quiz_spa_template.html 抽出，勿随意改结构）
+├── styles\legacy.css       统一样式入口（按原级联顺序 @import 以下 5 个职责子文件）
+│   ├── tokens.css          变量、深色主题、滚动条、通用重置与焦点环（含 select 单层焦点环）
+│   ├── layout.css          页面骨架、顶栏、搜索、筛选控制条与考纲章节/知识点筛选
+│   ├── question.css        题卡、题头、操作栏、选项、答案区、代码高亮与判题反馈
+│   ├── dialogs.css         统计/跳转/备份/帮助/界面设置弹窗、筛选折叠面板与云同步面板
+│   └── responsive.css      宽屏精简布局与移动端响应式（含 .q-dock 吸底栏与窄屏表单适配）
 ├── styles\element-overrides.css  Element Plus 变量对齐旧主题
 ├── legacy\                 旧单文件模板用的 6 个前端模块（quiz_spa_template.html + --static-legacy 仍依赖）
 └── tests\                  Vitest 用例（见下）

@@ -11,7 +11,7 @@ import {
 } from '../utils/quiz.js';
 import { formatWrongBookText, downloadRecordText, downloadWrongBook } from '../utils/backup.js';
 import {
-  isNarrowViewport, readSubjectFromUrl, writeSubjectUrl, globalConfirm, writeLastSubjectKey,
+  isNarrowViewport, readSubjectFromUrl, writeSubjectUrl, globalConfirm, readLastSubjectKey, writeLastSubjectKey,
 } from '../utils/runtime.js';
 import { QuizCore } from '../utils/storage/core.js';
 import { useCatalogStore } from './catalog.js';
@@ -264,6 +264,10 @@ export const useQuizStore = defineStore('quiz', {
         sanitize: (rt) => { this.sanitizeSubjectTagState(rt); },
       });
       let key = readSubjectFromUrl();
+      if (!catalog.findSubject(key)) {
+        const lastKey = readLastSubjectKey();
+        if (catalog.findSubject(lastKey)) key = lastKey;
+      }
       if (!catalog.findSubject(key)) key = catalog.subjects[0] ? catalog.subjects[0].key : '';
       if (!key) { this.initialized = true; return; }
       catalog.setActiveKey(key);

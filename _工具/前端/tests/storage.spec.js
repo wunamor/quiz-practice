@@ -161,6 +161,10 @@ describe('最后答题科目本地记录', () => {
     expect(localStorage.getItem(LAST_SUBJECT_KEY)).toBe('xi-econ');
     expect(localStorage.length).toBe(1);
     expect(readLastSubjectKey()).toBe('xi-econ');
+    localStorage.setItem(LAST_SUBJECT_KEY, ' xi-econ ');
+    expect(readLastSubjectKey()).toBe('xi-econ');
+    localStorage.setItem(LAST_SUBJECT_KEY, '   ');
+    expect(readLastSubjectKey()).toBe('');
     localStorage.clear();
   });
 

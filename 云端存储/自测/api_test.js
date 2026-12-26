@@ -521,7 +521,51 @@ try {
       'Content-Type': 'application/json', Origin: 'https://front.example',
       Host: 'internal.example', 'X-Forwarded-Host': 'front.example',
     }, JSON.stringify({username: 'admin', password: 'admin-pass-1'}));
-    ok(fwd.status === 200, 'X-Forwarded-Host matches Origin behind proxy');
+    ok(fwd.status === 403 && fwd.json.error === 'bad_origin',
+      'X-Forwarded-Host ignored when TRUST_PROXY is disabled');
+
+    // 显式开启 TRUST_PROXY=1 时，才允许首跳 X-Forwarded-Host 匹配 Origin。
+    const proxyConfig = loadConfig(Object.assign({}, env, {TRUST_PROXY: '1'}));
+    const proxyApp = createApp({service, config: proxyConfig});
+    const proxyServer = http.createServer((req, res) => { proxyApp(req, res).catch(() => {}); });
+    await new Promise(resolve => proxyServer.listen(0, '127.0.0.1', resolve));
+    const proxyPort = proxyServer.address().port;
+    try {
+      const proxyRes = await new Promise((resolve, reject) => {
+        const req = http.request({
+          host: '127.0.0.1', port: proxyPort, path: '/api/cloud/login', method: 'POST',
+          headers: {
+            'Content-Type': 'application/json', Origin: 'https://front.example',
+            Host: 'internal.example', 'X-Forwarded-Host': 'front.example, edge.example',
+          },
+        }, res => {
+          const chunks = [];
+          res.on('data', c => chunks.push(c));
+          res.on('end', () => resolve({status: res.statusCode, text: Buffer.concat(chunks).toString('utf8')}));
+        });
+        req.on('error', reject);
+        req.write(JSON.stringify({username: 'admin', password: 'admin-pass-1'}));
+        req.end();
+      });
+      ok(proxyRes.status === 200, 'X-Forwarded-Host first hop matches Origin when TRUST_PROXY=1');
+    } finally {
+      await new Promise(resolve => proxyServer.close(resolve));
+    }
+
+    // repository updateUser 严格白名单校验：拒绝未知字段。
+    const { ALLOWED_USER_FIELDS, createMySqlRepository } = await import('../lib/repository.js');
+    ok(Array.isArray(ALLOWED_USER_FIELDS) && ALLOWED_USER_FIELDS.includes('quota_bytes'),
+      'repository exports ALLOWED_USER_FIELDS whitelist');
+    let mysqlErr = null;
+    try {
+      await createMySqlRepository({execute: async () => [[]]}).updateUser(1, {bad_col: 'x'});
+    } catch (e) { mysqlErr = e; }
+    ok(mysqlErr && /不允许更新的用户字段/.test(mysqlErr.message),
+      'MySQL repository updateUser rejects disallowed column names');
+    let memErr = null;
+    try { await repository.updateUser(1, {bad_col: 'x'}); } catch (e) { memErr = e; }
+    ok(memErr && /不允许更新的用户字段/.test(memErr.message),
+      'memory repository updateUser rejects disallowed column names');
   }
 
   section('10. logout & session expiry');

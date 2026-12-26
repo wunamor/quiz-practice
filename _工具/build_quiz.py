@@ -1415,7 +1415,7 @@ def write_spa_static(legacy=False):
         '(function () {\n'
         '  if (location.search || location.hash) { location.replace("/quiz/" + location.search + location.hash); return; }\n'
         '  var key = "";\n'
-        '  try { key = localStorage.getItem("xxtquiz::last-subject") || ""; } catch (e) {}\n'
+        '  try { key = String(localStorage.getItem("xxtquiz::last-subject") || "").trim(); } catch (e) {}\n'
         '  if (key) { location.replace("/quiz/?subject=" + encodeURIComponent(key)); return; }\n'
         '  location.replace("/quiz/");\n'
         '})();'

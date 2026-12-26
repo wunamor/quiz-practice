@@ -3,6 +3,7 @@ import { defineStore } from 'pinia';
 import { NOTE_SAVE_DEBOUNCE } from '../utils/constants.js';
 import { QuizCore } from '../utils/storage/core.js';
 import { useCatalogStore } from './catalog.js';
+import { writeLastSubjectKey } from '../utils/runtime.js';
 
 let noteSaveTimer = null;
 let afterSaveHook = null;
@@ -42,6 +43,7 @@ export const useProgressStore = defineStore('progress', {
       const rt = catalog.activeRuntime;
       if (!rt) return false;
       rt.st = this.st;
+      if (catalog.activeKey === rt.key) writeLastSubjectKey(rt.key);
       return rt.adapter.save(this.st);
     },
     snapshotLocal() {

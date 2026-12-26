@@ -129,6 +129,14 @@ export function createMemoryRepository() {
       },
 
       async updateUser(id, fields) {
+        if (!fields || typeof fields !== 'object' || Array.isArray(fields)) {
+          throw new Error('updateUser fields 需为普通对象');
+        }
+        const keys = Object.keys(fields);
+        const invalid = keys.filter(key => !USER_COLUMNS.has(key));
+        if (invalid.length) {
+          throw new Error(`不允许更新的用户字段：${invalid.join(', ')}`);
+        }
         const user = state.users.find(u => u.id === Number(id));
         if (!user) return null;
         // 与 MySQL 唯一索引保持一致：改名撞到其他用户时抛 ER_DUP_ENTRY。
@@ -137,8 +145,8 @@ export function createMemoryRepository() {
           err.code = 'ER_DUP_ENTRY';
           throw err;
         }
-        for (const key of Object.keys(fields)) {
-          if (USER_COLUMNS.has(key)) user[key] = fields[key];
+        for (const key of keys) {
+          user[key] = fields[key];
         }
         return clone(user);
       },

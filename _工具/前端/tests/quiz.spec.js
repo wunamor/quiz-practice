@@ -348,5 +348,54 @@ describe('体验优化回归', () => {
     expect(quiz.activeKey).toBe('b');
     expect(JSON.stringify(quiz.st)).not.toContain('last-subject');
     expect(JSON.stringify(quiz.st.sync)).not.toContain('last-subject');
+    // 若本地存储中途被清空，开始答题保存时应补写回当前科目，且仍不污染 st。
+    localStorage.removeItem('xxtquiz::last-subject');
+    expect(readLastSubjectKey()).toBe('');
+    quiz.saveLocalOnly();
+    expect(readLastSubjectKey()).toBe('b');
+    expect(JSON.stringify(quiz.st)).not.toContain('last-subject');
+  });
+
+  it('无参数 /quiz/ 启动优先恢复 xxtquiz::last-subject，失效时安全回退默认科目', async () => {
+    const prevUrl = window.location.pathname + window.location.search + window.location.hash;
+    const subjects = [
+      { key: 'a', name: '科目甲', questionCount: 5 },
+      { key: 'b', name: '科目乙', questionCount: 5 },
+    ];
+    try {
+      // 场景 1：URL 无 ?subject=，localStorage 指向有效科目 b → 直接回到 b
+      env.restore();
+      window.history.replaceState(null, '', '/quiz/');
+      env = setupApp({ subjects });
+      localStorage.setItem('xxtquiz::last-subject', 'b');
+      quiz = useQuizStore();
+      await quiz.bootstrap();
+      await whenIdle();
+      expect(quiz.activeKey).toBe('b');
+      expect(readLastSubjectKey()).toBe('b');
+
+      // 场景 2：localStorage 指向已不存在的科目 → 安全回退默认首科 a 并修正记录
+      env.restore();
+      window.history.replaceState(null, '', '/quiz/');
+      env = setupApp({ subjects });
+      localStorage.setItem('xxtquiz::last-subject', 'removed-subject');
+      quiz = useQuizStore();
+      await quiz.bootstrap();
+      await whenIdle();
+      expect(quiz.activeKey).toBe('a');
+      expect(readLastSubjectKey()).toBe('a');
+
+      // 场景 3：URL 带无效 ?subject=，localStorage 有有效科目 b → 优先恢复 b
+      env.restore();
+      window.history.replaceState(null, '', '/quiz/?subject=removed-subject');
+      env = setupApp({ subjects });
+      localStorage.setItem('xxtquiz::last-subject', 'b');
+      quiz = useQuizStore();
+      await quiz.bootstrap();
+      await whenIdle();
+      expect(quiz.activeKey).toBe('b');
+    } finally {
+      window.history.replaceState(null, '', prevUrl);
+    }
   });
 });

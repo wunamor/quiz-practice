@@ -1,0 +1,432 @@
+/* 题卡、题头、操作栏、选项、答案区、代码高亮与判题反馈。 */
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--bd);
+  border-radius: 14px;
+  padding: 20px 22px;
+  margin-bottom: 16px;
+  box-shadow: 0 10px 28px rgba(0,0,0,.12);
+}
+.card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-height: 28px;
+}
+.qpos-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #131a21;
+  border: 1px solid var(--bd);
+  border-radius: 8px;
+  padding: 3px 9px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.qpos-btn:hover {
+  border-color: var(--ac);
+  color: #8fc0ff;
+}
+.qpos-btn .qpos-icon {
+  font-size: 11px;
+  color: var(--mut);
+}
+/* R8-① 合并题头：桌面端用 flex order 保持旧视觉（题号按钮在最左）；手机端窄屏样式改成 左徽章 / 右进度+星标。
+   qhead-star、nav-jump、q-dock 都是手机端专属，桌面端一律隐藏，不改桌面布局。 */
+.qhead-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+  order: 2;
+}
+.qhead-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  order: 1;
+}
+.card-head .q-tags {
+  order: 3;
+}
+.qhead-star {
+  display: none;
+  min-width: 34px;
+}
+.nav-jump {
+  display: none;
+}
+.q-dock {
+  display: none;
+}
+/* R8-④ 交卷按钮换琥珀描边色系，和 Primary 蓝、star 星标区分，降低误触概率。 */
+.exam-submit-btn {
+  background: #2a1d0e;
+  border-color: #a66b1f;
+  color: var(--warn);
+  font-weight: 600;
+}
+.exam-submit-btn:hover {
+  background: #33240f;
+  border-color: var(--warn);
+}
+.qtype-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .02em;
+  background: #1d2c44;
+  border: 1px solid #2d4a73;
+  color: #8fc0ff;
+}
+.q-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+  min-width: 0;
+}
+.q-tags .tag {
+  margin-right: 0;
+}
+.card-tags.card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+  margin-top: 8px;
+}
+.card-tags.card-meta .tag {
+  margin-right: 0;
+}
+/* 桌面端底部操作区：单行 Flex —— 左「上一题」、中间主操作区居中、右「下一题」；窄屏由媒体查询折行/吸底。 */
+.card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--bd);
+}
+.action-main {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.action-main button,.card-footer>button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.nav-btn {
+  min-width: 112px;
+  flex: 0 0 auto;
+}
+.kbd-hint {
+  font-size: 10px;
+  line-height: 1.25;
+  padding: 1px 5px;
+  border: 1px solid var(--bd);
+  border-radius: 5px;
+  color: var(--mut);
+  background: #0f141a;
+  font-family: Consolas,"Courier New",monospace;
+  white-space: nowrap;
+}
+button.primary .kbd-hint {
+  border-color: rgba(255,255,255,.32);
+  color: rgba(255,255,255,.88);
+  background: rgba(0,0,0,.14);
+}
+.star-btn {
+  background: #141c25;
+  border-color: var(--bd);
+  color: #c7d3e3;
+}
+.star-btn:hover {
+  border-color: #5f7fa8;
+}
+.star-btn.starred,.star-btn[aria-pressed="true"] {
+  background: #3a2a12;
+  border-color: #a66b1f;
+  color: #ffd08a;
+  font-weight: 600;
+}
+.star-btn.starred .kbd-hint,.star-btn[aria-pressed="true"] .kbd-hint {
+  border-color: #8b5a1e;
+  color: #ffd08a;
+  background: rgba(0,0,0,.18);
+}
+.tag {
+  display: inline-block;
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 20px;
+  background: #22303f;
+  color: var(--ac);
+  margin-right: 6px;
+}
+.tag.hot {
+  background: #3a2a12;
+  color: var(--warn);
+}
+.tag.err {
+  background: #33161a;
+  color: #ff8f9a;
+}
+.tag.ok {
+  background: #12301f;
+  color: #7ef0a8;
+}
+/* R8-③：章节/知识点标签降视觉权重（字号再小一点、颜色再浅一点），不与题干和徽章抢焦点。 */
+.tag.chapter {
+  background: #1a2739;
+  color: #7e9dc2;
+  font-size: 10px;
+  padding: 1px 6px;
+}
+.tag.point {
+  background: #1e2835;
+  color: #aab8c9;
+  font-size: 10px;
+  padding: 1px 6px;
+}
+/* 判题锁：本次访问已判定，选项不再响应点击。
+   R10 修复：不再整体压暗 opacity——那会把已标红/绿的选项一起变灰（用户看到的「方框失效 / 选项发灰」）；
+   只取消悬停高亮，并给「未选中且未判定」的选项极轻降饱和，保证正确/错误/已选框颜色完整可见。 */
+.opt.locked {
+  cursor: default;
+}
+.opt.locked:not(.right):not(.wrong):not(.sel) {
+  filter: saturate(.85);
+}
+.opt.locked:hover {
+  border-color: var(--bd);
+}
+.stem {
+  font-size: 16px;
+  margin: 12px 0 14px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.75;
+}
+.opt {
+  display: flex;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--bd);
+  border-radius: 9px;
+  margin: 7px 0;
+  cursor: pointer;
+  transition: .12s;
+}
+.opt:hover {
+  border-color: var(--ac);
+}
+.opt.readonly {
+  cursor: default;
+}
+.opt.readonly:hover {
+  border-color: var(--bd);
+}
+.opt .k {
+  font-weight: 700;
+  color: var(--mut);
+  min-width: 20px;
+}
+.opt.sel {
+  border-color: var(--ac);
+  background: #16233a;
+}
+.opt.right {
+  border-color: var(--ok);
+  background: #122a1c;
+}
+.opt.wrong {
+  border-color: var(--no);
+  background: #2c1416;
+}
+.opt.mine {
+  box-shadow: inset 0 0 0 1px var(--no);
+}
+.ans {
+  margin-top: 7px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: #111820;
+  border: 1px solid var(--bd);
+  word-break: break-word;
+  line-height: 1.5;
+}
+.ans b {
+  color: var(--ok);
+}
+/* 只在实际文本块保留换行，容器不再继承 pre-wrap，避免子元素间空白被渲染成空行。 */
+.ans-answer,.ans-explain,.ans-source,.ans-note {
+  margin: 0;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ans>.ans-explain,.ans>.ans-source,.ans>.ans-note {
+  margin-top: 2px;
+}
+.ans .stat {
+  line-height: 1.5;
+}
+.bar {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+.stat {
+  color: var(--mut);
+  font-size: 12px;
+}
+.stat.ok {
+  color: #7ef0a8;
+}
+.stat.warn {
+  color: var(--warn);
+}
+.prog {
+  height: 4px;
+  background: var(--bd);
+  border-radius: 4px;
+  overflow: hidden;
+  margin-top: 8px;
+}
+.prog>i {
+  display: block;
+  height: 100%;
+  background: var(--ac);
+  transition: .2s;
+}
+textarea {
+  width: 100%;
+  min-height: 110px;
+  background: #111820;
+  color: var(--fg);
+  border: 1px solid var(--bd);
+  border-radius: 9px;
+  padding: 10px;
+  font: 13px/1.6 Consolas,"Courier New",monospace;
+  white-space: pre;
+}
+/* 填空题判定后输入框只读：与选项判题锁同口径，文字仍可选中复制，故用 readonly 而非 disabled。 */
+textarea[readonly] {
+  cursor: default;
+  color: #c6d3e2;
+  background: #0e141b;
+  border-style: dashed;
+}
+.empty {
+  color: var(--mut);
+  text-align: center;
+  padding: 40px;
+}
+code {
+  background: #0b1016;
+  border: 1px solid #263140;
+  padding: 1px 5px;
+  border-radius: 5px;
+  color: #cfe6ff;
+  font-family: Consolas,"Courier New",monospace;
+}
+.inline-code {
+  font-size: .92em;
+  white-space: pre-wrap;
+}
+.code-block {
+  margin: 10px 0;
+  padding: 12px 14px;
+  background: #0b1016;
+  border: 1px solid #263140;
+  border-radius: 10px;
+  overflow-x: auto;
+  font: 13px/1.65 Consolas,"Courier New",monospace;
+  white-space: pre;
+  color: #dfe8f3;
+  tab-size: 4;
+}
+.code-block code {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  white-space: pre;
+}
+.tok-kw {
+  color: #7cb7ff;
+  font-weight: 600;
+}
+.tok-str {
+  color: #a5d6a7;
+}
+.tok-com {
+  color: #7f8fa3;
+  font-style: italic;
+}
+.tok-num {
+  color: #d2a8ff;
+}
+kbd {
+  background: #222b36;
+  border: 1px solid var(--bd);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  padding: 0 5px;
+  font-size: 11px;
+}
+.verdict {
+  margin: 10px 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-weight: 700;
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+.verdict.ok {
+  background: #12301f;
+  color: #7ef0a8;
+  border: 1px solid #1f5c36;
+}
+.verdict.no {
+  background: #33161a;
+  color: #ff8f9a;
+  border: 1px solid #6a2830;
+}
+.verdict span {
+  font-weight: 400;
+  color: var(--mut);
+  font-size: 13px;
+}
+.hint {
+  font-size: 12px;
+  color: var(--mut);
+  margin-top: 6px;
+}
+.hint.match-hint {
+  display: block;
+}

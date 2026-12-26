@@ -22,7 +22,8 @@ input,select,textarea{background:var(--input);color:var(--fg);border:1px solid v
 input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-shadow:0 0 0 2px rgba(76,154,255,.16)}
 input::placeholder,textarea::placeholder{color:#647286}
 select option{background:var(--input);color:var(--fg)}
-button:focus-visible,.opt:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+button:focus-visible,.opt:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+select:focus-visible{outline:none;border-color:var(--ac);box-shadow:0 0 0 2px rgba(76,154,255,.28)}
 header{position:sticky;top:0;background:rgba(15,18,22,.96);backdrop-filter:blur(8px);border-bottom:1px solid var(--bd);padding:10px 14px;z-index:9}
 h1{font-size:16px;margin:0}
 .topbar{position:relative;display:grid;grid-template-columns:1fr minmax(220px,420px) 1fr;column-gap:10px;row-gap:0;align-items:center}
@@ -245,6 +246,7 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
 /* 刷题行为设置并入「展开筛选」面板底部，避免顶部再多一条独立折叠栏（R：精简顶栏）。 */
 .filter-practice{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-top:12px;padding-top:10px;border-top:1px dashed var(--bd)}
 .filter-practice .chk{font-size:13px}
+.filter-select{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--mut);cursor:pointer;white-space:nowrap}
 .filter-practice-note{font-size:12px;color:var(--mut);line-height:1.5;min-width:0}
 .filter-practice select{font-size:12px;padding:3px 6px}
 /* 本地滚动快照列表：记录备份弹窗内的可一键恢复条目 */
@@ -566,7 +568,7 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
         <div class="filter-practice">
           <label class="chk"><input type="checkbox" id="cfgDropWrong"><span>答对后自动移出错题集</span></label>
           <span class="filter-practice-note">关闭后答对仍计入「已掌握」，题目保留在错题集，可用 <kbd>S</kbd> 手动移出</span>
-          <label class="chk">填空判定
+          <label class="filter-select">填空判定
             <select id="cfgAnswerMode" aria-label="填空自动判定模式">
               <option value="lenient">宽松（忽略大小写、标点和空白）</option>
               <option value="strict">严格（仅合并连续空白）</option>
@@ -574,7 +576,7 @@ button.primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weigh
           </label>
           <span class="filter-practice-note">仅对填空题生效；答对自动进入下一题，答错加入错题集</span>
           <label class="chk"><input type="checkbox" id="cfgAutoSync" checked><span>自动备份（本地快照 + 云端同步）</span></label>
-          <label class="chk">间隔
+          <label class="filter-select">间隔
             <select id="cfgSyncEvery" aria-label="自动云备份间隔">
               <option value="1">1 分钟</option>
               <option value="5">5 分钟</option>
