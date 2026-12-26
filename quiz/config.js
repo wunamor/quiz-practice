@@ -27,12 +27,12 @@ window.__QUIZ_CONFIG__ = {
       "order": 70,
       "questionCount": 182,
       "counts": {
-        "single": 62,
+        "single": 61,
         "multi": 43,
-        "judge": 52,
+        "judge": 53,
         "short": 25
       },
-      "hotCount": 1
+      "hotCount": 0
     },
     {
       "key": "english",

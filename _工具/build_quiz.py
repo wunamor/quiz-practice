@@ -495,6 +495,7 @@ def _authored_raw_item(item, index):
         'explain': str(item.get('explain') or '').strip(),
         'explain_source': str(item.get('explainSource') or '').strip(),
         'score': '', 'source': fields['source'],
+        'keep_separate': bool(item.get('keepSeparate')),
     }
 
 
@@ -1024,8 +1025,9 @@ def _merge_raw_questions(raw, rules, verbose=True):
         if not q:
             continue
         # 题干相同但选项不同的两道单选/多选不是同一题（如多道「下列表述正确的是」），需把选项纳入去重键。
+        # 自编题若显式标记 keepSeparate（如不同章节出现同一道原题），则额外纳入 raw_key 以保留在各章。
         opt_sig = tuple((o.get('key'), norm_stem(o.get('text'))) for o in (q.get('options') or []))
-        k = (q['type'], q['key'], opt_sig)
+        k = (q['type'], q['key'], opt_sig, raw_key if item.get('keep_separate') else '')
         if k not in merged:
             q['sources'] = [q['source']]
             q['count'] = 1
