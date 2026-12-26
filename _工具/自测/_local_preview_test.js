@@ -113,9 +113,9 @@ async function checkCatalog(base) {
   const subjects = (r.data && r.data.subjects) || [];
   const xi = subjects.find(s => s.key === 'xi-econ');
   const big = subjects.find(s => s.key === 'bigdata');
-  ok(r.status === 200 && !!xi && xi.questionCount === 620
-    && xi.counts.single === 320 && xi.counts.multi === 150 && xi.counts.judge === 150,
-    'subjects include xi-econ with 620 questions (320/150/150)');
+  ok(r.status === 200 && !!xi && xi.questionCount === 674
+    && xi.counts.single === 320 && xi.counts.multi === 150 && xi.counts.judge === 150 && xi.counts.short === 54,
+    'subjects include xi-econ with 674 questions (320/150/150/54)');
   ok(!!big && big.questionCount === 337 && xi && xi.version === 1,
     'subjects include bigdata and version metadata');
 }
@@ -127,14 +127,14 @@ async function checkQuestions(base) {
   const seen = new Map();
   let first = null;
   let itemsAllHaveFields = true;
-  for (let offset = 0; offset < 620; offset += 200) {
+  for (let offset = 0; offset < 674; offset += 200) {
     const r = await httpReq(base, `/api/cloud/subjects/xi-econ/questions?offset=${offset}&limit=200`);
     if (!first) first = r;
-    ok(r.status === 200 && Array.isArray(r.data.items) && r.data.items.length === Math.min(200, 620 - offset)
-      && r.data.total === 620 && r.data.typeCounts
+    ok(r.status === 200 && Array.isArray(r.data.items) && r.data.items.length === Math.min(200, 674 - offset)
+      && r.data.total === 674 && r.data.typeCounts
       && r.data.typeCounts.single === 320 && r.data.typeCounts.multi === 150
-      && r.data.typeCounts.judge === 150 && r.data.typeCounts.short === 0,
-      `page offset=${offset} has 620 total and typeCounts 320/150/150/0`);
+      && r.data.typeCounts.judge === 150 && r.data.typeCounts.short === 54,
+      `page offset=${offset} has 674 total and typeCounts 320/150/150/54`);
     for (const item of r.data.items || []) {
       seen.set(item.id, item);
       const q = localById.get(item.id);
@@ -145,8 +145,8 @@ async function checkQuestions(base) {
       }
     }
   }
-  ok(seen.size === 620 && itemsAllHaveFields,
-    'all 620 served questions match local questions.json including rewritten explains');
+  ok(seen.size === 674 && itemsAllHaveFields,
+    'all 674 served questions match local questions.json including rewritten explains');
   const item1 = seen.get(1);
   const local1 = localById.get(1);
   ok(!!item1 && !!local1 && item1.explain === local1.explain && item1.explainSource === 'AI整理',
@@ -167,10 +167,10 @@ async function checkIndexTagsExam(base) {
   section('index / tags / exam');
   let r = await httpReq(base, '/api/cloud/subjects/xi-econ/question-index?offset=0&limit=1000');
   const idx = r.data || {};
-  ok(r.status === 200 && idx.total === 620 && idx.items.length === 620
+  ok(r.status === 200 && idx.total === 674 && idx.items.length === 674
     && idx.items.every(it => Number.isInteger(it.id) && it.type && it.chapter && Array.isArray(it.points))
     && idx.hasMore === false,
-    'question-index returns all 620 lightweight entries in one request');
+    'question-index returns all 674 lightweight entries in one request');
 
   r = await httpReq(base, '/api/cloud/subjects/xi-econ/tags');
   const tags = r.data || {};

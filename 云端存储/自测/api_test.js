@@ -588,9 +588,9 @@ try {
     ok(big && big.total === 337 && big.inserted === 337 && big.version === 1,
       'import loads 337 bigdata questions into memory repository');
     const xi = firstImport.summary.find(s => s.key === 'xi-econ');
-    ok(xi && xi.status === 'active' && xi.total === 620 && xi.inserted === 620 && xi.version === 1
+    ok(xi && xi.status === 'active' && xi.total === 674 && xi.inserted === 674 && xi.version === 1
       && xi.tagChapters === 15 && xi.tagPoints === 15,
-      'import loads 620 xi-econ questions with 15 chapters / 15 points');
+      'import loads 674 xi-econ questions with 15 chapters / 15 points');
     ok(firstImport.summary.filter(s => s.status === 'planned').every(s => s.total === 0 && !s.bankFound),
       'planned subjects imported with zero questions');
     const again = await importBanks({repository, now: () => clock});
@@ -607,10 +607,10 @@ try {
     ok(subs.status === 200 && subList.length === activeCount && sub && sub.name === '大数据分析'
       && sub.questionCount === 337 && sub.version === 1,
       'GET /subjects returns active subjects with question count');
-    ok(xiSub && xiSub.name === '习近平经济思想概论' && xiSub.questionCount === 620
+    ok(xiSub && xiSub.name === '习近平经济思想概论' && xiSub.questionCount === 674
       && xiSub.counts.single === 320 && xiSub.counts.multi === 150 && xiSub.counts.judge === 150
-      && xiSub.counts.short === 0 && xiSub.tagsVersion === 1,
-      'GET /subjects includes xi-econ with 620 questions and tag version');
+      && xiSub.counts.short === 54 && xiSub.tagsVersion === 1,
+      'GET /subjects includes xi-econ with 674 questions and tag version');
     ok(sub && sub.counts.single === 190 && sub.counts.multi === 25 && sub.counts.judge === 65
       && sub.counts.short === 57 && sub.hotCount === sub.hotCount && sub.counts.single + sub.counts.multi
       + sub.counts.judge + sub.counts.short === 337, 'subject stats break down by type group');

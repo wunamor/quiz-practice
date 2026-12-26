@@ -53,12 +53,12 @@ window.__QUIZ_CONFIG__ = {
       "name": "习近平经济思想概论",
       "dir": "习近平经济思想概论",
       "order": 90,
-      "questionCount": 620,
+      "questionCount": 674,
       "counts": {
         "single": 320,
         "multi": 150,
         "judge": 150,
-        "short": 0
+        "short": 54
       },
       "hotCount": 0,
       "exam": {
