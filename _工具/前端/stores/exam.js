@@ -13,6 +13,7 @@ import { globalConfirm } from '../utils/runtime.js';
 import { useCatalogStore } from './catalog.js';
 import { useProgressStore } from './progress.js';
 import { useFiltersStore } from './filters.js';
+import { useUiStore } from './ui.js';
 import { getQuizHost } from './quizHost.js';
 
 // 非响应式资源：组卷 / 补拉的 AbortController、在途 Promise、题号→题目缓存。
@@ -203,11 +204,17 @@ export const useExamStore = defineStore('exam', {
       if (host) { host.save(); host.syncView(); }
     },
     isExamCurrent(q) { return this.st.mode === 'exam' && this.currentExamQuestion && this.currentExamQuestion.id === q.id; },
-    // 模考内上一题 / 下一题：夹在 [0, 题数-1]。
+    // 模考内上一题 / 下一题：夹在 [0, 题数-1]；已在首/末题时保持不变并给出轻提示。
     examMove(delta) {
-      if (!this.st.exam) return;
+      if (!this.st.exam || !delta) return;
       const list = this.examList.length ? this.examList.length : (this.st.exam.ids || []).length;
-      this.st.exam.no = Math.max(0, Math.min(list - 1, (this.st.exam.no || 0) + delta));
+      const cur = this.st.exam.no || 0;
+      const next = Math.max(0, Math.min(list - 1, cur + delta));
+      if (next === cur) {
+        if (list > 0) useUiStore().showToast(delta < 0 ? '已经是第一题' : '已经是最后一题', 'ok');
+        return;
+      }
+      this.st.exam.no = next;
       const host = getQuizHost();
       if (host) { host.save(); host.syncView(); }
     },

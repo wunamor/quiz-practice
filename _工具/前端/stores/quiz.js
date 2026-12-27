@@ -635,19 +635,34 @@ export const useQuizStore = defineStore('quiz', {
       const id = this.filters.heldId;
       return !!(id && this.currentQuestion && this.currentQuestion.id === id);
     },
-    showEndHint() {
-      const round = this.roundFinished;
-      if (!round && !this.endReached) return false;
-      const sig = (round ? 'round:' : 'end:') + this.st.collection + ':' + this.orderPos;
+    // 翻页边界（首题/末题/刷完）共用 4 秒节流槽：同一位置连续触发不反复重置 toast 计时。
+    showEdgeHint(sig, text) {
       const now = Date.now();
       if (endHint.sig === sig && now - endHint.at < 4000) return true;
       endHint = { sig, at: now };
-      const name = this.st.collection === 'wrongRemain' ? '剩余错题' : '剩余题';
-      const total = Math.max(this.bank.total || 0, this.poolList.length);
-      this.ui.showToast(round
-        ? `${name}已刷完，可切到「全部题目」或去「错题集」复习`
-        : `已经到最后一题（当前筛选共 ${total} 题）`, 'ok');
+      this.ui.showToast(text, 'ok');
       return true;
+    },
+    // 第一题继续点上一题时的轻提示；空列表没有“第一题”，直接忽略避免误导。
+    showStartHint() {
+      if (!this.poolList.length) return false;
+      const sig = 'first:' + this.activeKey + ':' + this.st.mode + ':' + this.st.collection;
+      return this.showEdgeHint(sig, '已经是第一题');
+    },
+    // 列表末尾继续点下一题时的轻提示：不再要求“最后一题已判定”，
+    // 动态集合（错题/剩余题）与各刷题模式均可提示；剩余题空池仍优先给“已刷完”。
+    showEndHint() {
+      const round = this.roundFinished;
+      if (round) {
+        const sig = 'round:' + this.activeKey + ':' + this.st.collection + ':' + this.orderPos;
+        const name = this.st.collection === 'wrongRemain' ? '剩余错题' : '剩余题';
+        return this.showEdgeHint(sig, `${name}已刷完，可切到「全部题目」或去「错题集」复习`);
+      }
+      const a = this.poolList;
+      if (!a.length || this.st.idx < a.length - 1 || this.bank.hasMore) return false;
+      const sig = 'end:' + this.activeKey + ':' + this.st.mode + ':' + this.st.collection + ':' + this.orderPos;
+      const total = Math.max(this.bank.total || 0, a.length);
+      return this.showEdgeHint(sig, `已经到最后一题（当前筛选共 ${total} 题）`);
     },
     advanceAfterMore(rt, token, oldIdx) {
       if (rt !== this.active || token !== this.bank.reqId) return;
@@ -711,9 +726,12 @@ export const useQuizStore = defineStore('quiz', {
         const a = this.poolList;
         this.st.idx = a.length ? Math.max(0, Math.min(oldIdx - 1, a.length - 1)) : 0;
         this.save(); this.syncView();
+        // 被暂留的题已在第一位：清掉 held 后没有更前一题，补首题提示。
+        if (oldIdx <= 0) this.showStartHint();
         return;
       }
-      if (this.st.idx > 0) { this.st.idx -= 1; this.save(); this.syncView(); }
+      if (this.st.idx > 0) { this.st.idx -= 1; this.save(); this.syncView(); return; }
+      this.showStartHint();
     },
     setCollection(col) {
       if (!COLL_NAME[col]) return false;

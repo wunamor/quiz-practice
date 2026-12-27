@@ -255,6 +255,21 @@ describe('全真模考', () => {
     view = jump.jumpView;
     expect(view.items[0].state).toBe('done');
   });
+
+  it('模考第一题上一题与最后一题下一题给边界提示且不越界', async () => {
+    quiz.requestModeSwitch('exam');
+    await whenIdle();
+    const lastNo = quiz.examList.length - 1;
+    expect(quiz.st.exam.no).toBe(0);
+    quiz.examMove(-1);
+    expect(quiz.st.exam.no).toBe(0);
+    expect(ui.toastVisible).toBe(true);
+    expect(ui.toast.text).toBe('已经是第一题');
+    quiz.st.exam.no = lastNo;
+    quiz.examMove(1);
+    expect(quiz.st.exam.no).toBe(lastNo);
+    expect(ui.toast.text).toBe('已经是最后一题');
+  });
 });
 
 describe('记录备份与重新刷题', () => {

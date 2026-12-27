@@ -234,6 +234,55 @@ describe('判题、判题锁与导航', () => {
   });
 });
 
+describe('翻页边界提示', () => {
+  it('第一题点上一题保持原位并提示已经是第一题', () => {
+    const ui = useUiStore();
+    expect(quiz.st.idx).toBe(0);
+    quiz.prev();
+    expect(quiz.st.idx).toBe(0);
+    expect(ui.toastVisible).toBe(true);
+    expect(ui.toast.text).toBe('已经是第一题');
+  });
+
+  it('最后一题未判定时点下一题也给提示，不要求判题锁', async () => {
+    const ui = useUiStore();
+    quiz.setKeyword('题目 70');
+    await whenIdle();
+    expect(quiz.poolList.length).toBe(1);
+    expect(quiz.currentJudgedLocked).toBe(false);
+    quiz.next();
+    expect(quiz.st.idx).toBe(0);
+    expect(ui.toastVisible).toBe(true);
+    expect(ui.toast.text).toContain('已经到最后一题');
+    expect(ui.toast.text).toContain('共 1 题');
+  });
+
+  it('动态剩余题集合的最后一题点下一题同样提示', async () => {
+    const ui = useUiStore();
+    quiz.setCollection('remain');
+    await whenIdle();
+    quiz.setKeyword('题目 70');
+    await whenIdle();
+    expect(quiz.isDynamicCollection).toBe(true);
+    expect(quiz.poolList.length).toBe(1);
+    quiz.next();
+    expect(quiz.st.idx).toBe(0);
+    expect(ui.toastVisible).toBe(true);
+    expect(ui.toast.text).toContain('已经到最后一题');
+  });
+
+  it('剩余题空池仍优先显示已刷完提示而非最后一题', async () => {
+    const ui = useUiStore();
+    quiz.st.right = Object.fromEntries(env.api.questions.map(q => [q.id, 1]));
+    quiz.setCollection('remain');
+    await whenIdle();
+    expect(quiz.roundFinished).toBe(true);
+    quiz.next();
+    expect(ui.toastVisible).toBe(true);
+    expect(ui.toast.text).toContain('剩余题已刷完');
+  });
+});
+
 describe('集合与筛选', () => {
   it('错题集合用 order=ids 且 id 带科目前缀', async () => {
     const progress = useProgressStore();
