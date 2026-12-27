@@ -4,12 +4,12 @@ import { COLL_NAME, MODE_NAME, SORT_NAME, TYPE_DEFS, TYPE_SCORE } from './consta
 import { parseInline, parseRich } from './rich.js';
 import {
   answerMatches, answerModeName, answerNoteText, canonicalToDisplay, displayOptions, inAns,
-  isShort, noAnswerText, questionBadgeText, rateText,
+  isShort, noAnswerText, questionBadgeText, rateText, sortTypeGroups,
 } from './quiz.js';
 
 // ---- 顶部上下文行：集合徽章 + 模式徽章 + 筛选摘要 ----
 export function contextView(st, mode, extra, eff) {
-  const types = st.types || [];
+  const types = sortTypeGroups(st.types || []);
   const typesCn = types.length
     ? types.map(v => (TYPE_DEFS.find(x => x[0] === v) || [v, v])[1]).join('、')
     : '全部题型';

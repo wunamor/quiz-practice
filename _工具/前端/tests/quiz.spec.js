@@ -47,6 +47,18 @@ describe('题库首屏与渲染', () => {
     expect(quiz.boxView.options.length).toBeGreaterThan(0);
   });
 
+  it('题型多选与顶部摘要固定按 单选/多选/判断/简答/其他 排序', () => {
+    quiz.setTypeChecked('judge', true);
+    quiz.setTypeChecked('multi', true);
+    quiz.setTypeChecked('short', true);
+    quiz.setTypeChecked('single', true);
+    expect(quiz.st.types).toEqual(['single', 'multi', 'judge', 'short']);
+    expect(quiz.filterSummaryText).toContain('单选/多选/判断/简答/其他');
+    // 兼容旧存档乱序 types：摘要同样按固定顺序输出。
+    quiz.st.types = ['judge', 'multi', 'single', 'short'];
+    expect(quiz.filterSummaryText).toContain('单选/多选/判断/简答/其他');
+  });
+
   it('标签目录到位后暴露章节与合并后的知识点组', async () => {
     await whenIdle();
     expect(useTagsStore().chapters.map(c => c.key)).toEqual(['c01', 'c02']);
@@ -60,6 +72,23 @@ describe('题库首屏与渲染', () => {
   it('题型计数优先用后端 typeCounts', () => {
     expect(useBankStore().currentTypeCounts.single).toBe(66);
     expect(useBankStore().currentTypeCounts.short).toBe(2);
+  });
+
+  it('剩余题切换题型时保持剩余题计数，不闪回科目总题数', async () => {
+    const progress = useProgressStore();
+    const bank = useBankStore();
+    progress.recordAttempt(quiz.currentQuestion, true, 'A');
+    quiz.setCollection('remain');
+    // 切换集合后、接口返回前：不展示全科总题数，显示待加载占位状态。
+    expect(bank.typeCountsPending).toBe(true);
+    expect(bank.currentTypeCounts.single).toBe(0);
+    await whenIdle();
+    expect(bank.currentTypeCounts).toEqual({ single: 65, multi: 1, judge: 1, short: 2 });
+    quiz.setTypeChecked('single', true);
+    expect(bank.typeCountsPending).toBe(false);
+    expect(bank.currentTypeCounts).toEqual({ single: 65, multi: 1, judge: 1, short: 2 });
+    await whenIdle();
+    expect(bank.currentTypeCounts).toEqual({ single: 65, multi: 1, judge: 1, short: 2 });
   });
 
   it('加载失败给出可重试的状态卡', async () => {

@@ -7,8 +7,8 @@ import { defineStore } from 'pinia';
 import { getApiAdapter, getQuestionIndexPage } from '../apis/index.js';
 import { INDEX_LIMIT, MAX_FILTER_IDS, PAGE_SIZE } from '../utils/constants.js';
 import {
-  anchorOffsetFor, currentTypeCountsOf, friendlyBankError, normalizeIndexItem, normalizeQuestion,
-  typeGroup, wrongSortList,
+  anchorOffsetFor, friendlyBankError, normalizeIndexItem, normalizeQuestion,
+  typeCountsKeyOf, typeCountsViewOf, typeGroup, wrongSortList,
 } from '../utils/quiz.js';
 import { useCatalogStore } from './catalog.js';
 import { useProgressStore } from './progress.js';
@@ -23,7 +23,7 @@ let sessionSalt = Date.now().toString(36) + Math.random().toString(36).slice(2);
 function freshBank() {
   return {
     items: [], total: 0, nextOffset: 0, hasMore: false, baseOffset: 0, bankVersion: 0,
-    typeCounts: null, loadedOnce: false, loading: false, loadingMore: false, error: null, moreError: null,
+    typeCounts: null, typeCountsKey: '', loadedOnce: false, loading: false, loadingMore: false, error: null, moreError: null,
     querySig: null, queryDesc: null, queryParams: null, needReload: true, reqId: 0,
   };
 }
@@ -75,7 +75,8 @@ export const useBankStore = defineStore('bank', {
       return a;
     },
     isDynamicCollection() { return ['remain', 'wrong', 'wrongRemain'].includes(this.st.collection); },
-    currentTypeCounts(s) { return currentTypeCountsOf(s.bank, s.subject); },
+    currentTypeCounts(s) { return typeCountsViewOf(s.bank, s.subject).counts; },
+    typeCountsPending(s) { return typeCountsViewOf(s.bank, s.subject).pending; },
     summaryTotal(s) {
       if (s.bank.loadedOnce) return Math.max(0, Number(s.bank.total) || 0);
       if (s.filters.summaryTotal > 0) return s.filters.summaryTotal;
@@ -215,13 +216,18 @@ export const useBankStore = defineStore('bank', {
       bank.queryDesc = built.desc;
       bank.querySig = built.desc.sig;
       bank.queryParams = built.params;
+      const countKey = typeCountsKeyOf(built.desc);
+      const keepCounts = !!(bank.typeCounts && bank.typeCountsKey === countKey);
       Object.assign(bank, {
         items: [], total: 0, nextOffset: 0, hasMore: false, baseOffset: 0,
-        typeCounts: null, error: null, moreError: null, loadedOnce: false, loading: false, loadingMore: false,
+        typeCounts: keepCounts ? bank.typeCounts : null,
+        typeCountsKey: keepCounts ? countKey : '',
+        error: null, moreError: null, loadedOnce: false, loading: false, loadingMore: false,
       });
       bankFirstPromise = null; bankMorePromise = null;
       if (built.desc.empty || !built.params) {
         bank.typeCounts = { single: 0, multi: 0, judge: 0, short: 0 };
+        bank.typeCountsKey = countKey;
         bank.loadedOnce = true;
         this.filters.summaryTotal = 0;
         const host = getQuizHost();
@@ -271,6 +277,7 @@ export const useBankStore = defineStore('bank', {
           single: Math.max(0, Number(tc.single) || 0), multi: Math.max(0, Number(tc.multi) || 0),
           judge: Math.max(0, Number(tc.judge) || 0), short: Math.max(0, Number(tc.short) || 0),
         };
+        this.bank.typeCountsKey = typeCountsKeyOf(this.bank.queryDesc);
       }
       if (replace) {
         this.bank.baseOffset = Math.max(0, Number(query && query.offset) || 0);

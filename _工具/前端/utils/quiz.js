@@ -283,15 +283,53 @@ export function noAnswerText(q) {
 
 export function inAns(q, k) { return (q.answerLetters || '').includes(k); }
 
+// 题型计数只受集合/关键词/标签等计数条件影响，不受 types/order/seed 影响；
+// 生成计数口径签名，用于判断上次 count 是否仍适用于当前查询。
+export function typeCountsKeyOf(desc) {
+  if (!desc) return '';
+  const sortedIds = arr => (Array.isArray(arr) ? arr.slice().sort((a, b) => a - b) : []);
+  return JSON.stringify([
+    desc.subjectKey || '', desc.collection || '', desc.kw || '', desc.chapter || '',
+    Array.isArray(desc.points) ? desc.points.slice().sort() : [],
+    sortedIds(desc.ids), sortedIds(desc.exclude), !!desc.hot,
+  ]);
+}
+
+// 统一把后端/科目计数规整为四题型非负整数。
+function normalizeTypeCounts(tc) {
+  const src = tc && typeof tc === 'object' ? tc : {};
+  const n = v => Math.max(0, Number(v) || 0);
+  return { single: n(src.single), multi: n(src.multi), judge: n(src.judge), short: n(src.short) };
+}
+
+// 当前题型计数与待加载状态：
+// 计数签名匹配时用后端 typeCounts；仅首次无筛选的全部题目可用科目总数占位；
+// 其余集合/筛选在响应到达前保持 pending，禁止回退成全科总题数（剩余题会显示错误总数）。
+export function typeCountsViewOf(bank, subject) {
+  const b = bank || {};
+  const key = typeCountsKeyOf(b.queryDesc);
+  if (b.typeCounts && b.typeCountsKey === key) return { counts: normalizeTypeCounts(b.typeCounts), pending: false };
+  const desc = b.queryDesc;
+  const initialAll = !desc || (desc.collection === 'all' && !desc.kw && !desc.chapter
+    && !(Array.isArray(desc.points) && desc.points.length)
+    && !(Array.isArray(desc.ids) && desc.ids.length)
+    && !(Array.isArray(desc.exclude) && desc.exclude.length) && !desc.hot);
+  if (initialAll && subject && subject.counts) {
+    return { counts: normalizeTypeCounts(subject.counts), pending: false };
+  }
+  return { counts: normalizeTypeCounts(null), pending: !!b.loading };
+}
+
 export function currentTypeCountsOf(bank, subject) {
-  const tc = bank && bank.typeCounts;
-  if (tc && typeof tc === 'object') return {
-    single: Math.max(0, Number(tc.single) || 0),
-    multi: Math.max(0, Number(tc.multi) || 0),
-    judge: Math.max(0, Number(tc.judge) || 0),
-    short: Math.max(0, Number(tc.short) || 0),
-  };
-  return (subject && subject.counts) || { single: 0, multi: 0, judge: 0, short: 0 };
+  return typeCountsViewOf(bank, subject).counts;
+}
+
+// 题型分组固定顺序（单选 → 多选 → 判断 → 简答/其他）：去重并按 TYPE_DEFS 排列（兼容数组与 Set）。
+export function sortTypeGroups(types) {
+  const order = new Map(TYPE_DEFS.map(([v], i) => [v, i]));
+  const rank = v => (order.has(v) ? order.get(v) : 99);
+  const items = types && typeof types[Symbol.iterator] === 'function' && typeof types !== 'string' ? types : [];
+  return Array.from(new Set(items)).sort((a, b) => rank(a) - rank(b));
 }
 
 export function typeLabelOf(g) {

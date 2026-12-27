@@ -44,10 +44,18 @@ function matchesQuestion(row, subjectKey, opts) {
   return true;
 }
 
+const TYPE_ORDER = { single: 0, multi: 1, judge: 2, short: 3 };
+function typeRank(row) {
+  const r = TYPE_ORDER[row && row.type_group];
+  return r === undefined ? 99 : r;
+}
+
 function sortQuestions(rows, opts) {
   if (opts.order === 'rand') {
     const seed = String(opts.seed || '0');
     return rows.slice().sort((a, b) => {
+      const td = typeRank(a) - typeRank(b);
+      if (td !== 0) return td;
       const ha = md5Hex(seed + ':' + a.uid);
       const hb = md5Hex(seed + ':' + b.uid);
       if (ha < hb) return -1;
@@ -64,9 +72,9 @@ function sortQuestions(rows, opts) {
     });
   }
   if (opts.hotOnly) {
-    return rows.slice().sort((a, b) => (b.hot_count - a.hot_count) || (a.seq - b.seq) || (a.question_id - b.question_id));
+    return rows.slice().sort((a, b) => (b.hot_count - a.hot_count) || (typeRank(a) - typeRank(b)) || (a.seq - b.seq) || (a.question_id - b.question_id));
   }
-  return rows.slice().sort((a, b) => (a.seq - b.seq) || (a.question_id - b.question_id));
+  return rows.slice().sort((a, b) => (typeRank(a) - typeRank(b)) || (a.seq - b.seq) || (a.question_id - b.question_id));
 }
 
 export function createMemoryRepository() {

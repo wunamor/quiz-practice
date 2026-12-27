@@ -128,11 +128,13 @@ function buildQuestionFilter(subjectKey, opts) {
   return {where, params};
 }
 
-// 随机顺序排序表达式：相同 seed 下跨页顺序稳定；seed 不同顺序不同。
-const RAND_ORDER_SQL = "ORDER BY MD5(CONCAT(?, ':', uid)) ASC, question_id ASC";
+// 题型固定分组顺序：单选 -> 多选 -> 判断 -> 简答/其他。
+const TYPE_ORDER_SQL = "FIELD(type_group, 'single', 'multi', 'judge', 'short') ASC";
+// 随机顺序排序表达式：按题型分块，各题型内部按 seed 稳定随机；seed 不同顺序不同。
+const RAND_ORDER_SQL = `ORDER BY ${TYPE_ORDER_SQL}, MD5(CONCAT(?, ':', uid)) ASC, question_id ASC`;
 
 // 生成题目查询的 ORDER BY 子句（列表与题号索引共用，保证两边顺序口径一致）：
-// rand 按 seed 稳定随机、ids 按传入题号顺序、hot 按出现次数降序、默认按 seq。
+// rand 先按题型分块再在块内按 seed 稳定随机、ids 按传入题号顺序、hot 按出现次数降序、默认按题型分块再按 seq。
 // 参数：opts 查询选项；params 占位参数数组（本函数会向其中追加排序参数，追加顺序须在 where 参数之后、limit/offset 之前）。
 // 返回：ORDER BY SQL 片段；无其他副作用。
 function buildQuestionOrderSql(opts, params) {
@@ -144,8 +146,8 @@ function buildQuestionOrderSql(opts, params) {
     params.push(...opts.ids);
     return 'ORDER BY FIELD(question_id, ' + opts.ids.map(() => '?').join(',') + ') ASC';
   }
-  if (opts.hotOnly) return 'ORDER BY hot_count DESC, seq ASC, question_id ASC';
-  return 'ORDER BY seq ASC, question_id ASC';
+  if (opts.hotOnly) return `ORDER BY hot_count DESC, ${TYPE_ORDER_SQL}, seq ASC, question_id ASC`;
+  return `ORDER BY ${TYPE_ORDER_SQL}, seq ASC, question_id ASC`;
 }
 
 // 把数据库 users 行转换为 Service 使用的字段（数字字段统一转 Number）。

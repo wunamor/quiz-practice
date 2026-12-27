@@ -789,6 +789,27 @@ try {
       'random order paginates without overlap');
     ok(JSON.stringify(rIds1) !== JSON.stringify(r2.json.items.map(q => q.id)),
       'different seed changes random order');
+    const typeRankOf = q => {
+      const g = ['single', 'multi', 'judge'].includes(q.type) ? q.type : 'short';
+      return ['single', 'multi', 'judge', 'short'].indexOf(g);
+    };
+    const isTypeGrouped = items => items.every((q, i, arr) => i === 0 || typeRankOf(arr[i - 1]) <= typeRankOf(q));
+    const xiSeqIdx = await rawHttp('GET', '/subjects/xi-econ/question-index?order=seq&limit=1000', {});
+    const xiRandA = await rawHttp('GET', '/subjects/xi-econ/question-index?order=rand&seed=grp-a&limit=1000', {});
+    const xiRandB = await rawHttp('GET', '/subjects/xi-econ/question-index?order=rand&seed=grp-b&limit=1000', {});
+    const xiRandMultiA = xiRandA.json.items.filter(q => q.type === 'multi').map(q => q.id).join(',');
+    const xiRandMultiB = xiRandB.json.items.filter(q => q.type === 'multi').map(q => q.id).join(',');
+    const xiMultiTypes = await rawHttp('GET', '/subjects/xi-econ/questions?types=judge,short,multi,single&limit=200', {});
+    const multiJudge = await rawHttp('GET', '/subjects/xi-econ/questions?types=judge,multi&limit=200', {});
+    ok(xiSeqIdx.status === 200 && isTypeGrouped(xiSeqIdx.json.items) && xiSeqIdx.json.items[0].type === 'single',
+      'order=seq groups questions as single -> multi -> judge -> short even when seq starts with judge');
+    ok(xiRandA.status === 200 && isTypeGrouped(xiRandA.json.items)
+      && xiRandMultiA !== xiRandMultiB,
+      'order=rand keeps type blocks in order while shuffling within each block');
+    ok(xiMultiTypes.status === 200 && isTypeGrouped(xiMultiTypes.json.items)
+      && multiJudge.status === 200 && isTypeGrouped(multiJudge.json.items)
+      && multiJudge.json.items[0].type === 'multi' && multiJudge.json.items[multiJudge.json.items.length - 1].type === 'judge',
+      'multiple selected types always return in single -> multi -> judge -> short order');
 
     const curated = await rawHttp('GET', '/subjects/bigdata/questions?ids=bigdata:182,1,2&limit=10', {});
     ok(curated.status === 200 && curated.json.total === 3 && curated.json.items.every(q => q.uid === 'bigdata:' + q.id),

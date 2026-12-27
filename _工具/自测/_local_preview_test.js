@@ -152,8 +152,17 @@ async function checkQuestions(base) {
   ok(!!item1 && !!local1 && item1.explain === local1.explain && item1.explainSource === 'AI整理',
     'question #1 carries local AI整理 explain');
   const firstPage = first && first.data ? first.data : {};
-  ok(Array.isArray(firstPage.items) && firstPage.items[0].id === 1 && firstPage.hasMore === true,
-    'default first page is id 1 and reports hasMore');
+  ok(Array.isArray(firstPage.items) && firstPage.items[0].type === 'single' && firstPage.hasMore === true,
+    'default first page starts with single group and reports hasMore');
+
+  const rankOf = t => ['single', 'multi', 'judge', 'short'].indexOf(['single', 'multi', 'judge'].includes(t) ? t : 'short');
+  const isGrouped = arr => Array.isArray(arr) && arr.every((q, i) => i === 0 || rankOf(arr[i - 1].type) <= rankOf(q.type));
+  const seqIdx = await httpReq(base, '/api/cloud/subjects/xi-econ/question-index?order=seq&limit=1000');
+  const randIdx = await httpReq(base, '/api/cloud/subjects/xi-econ/question-index?order=rand&seed=preview-1&limit=1000');
+  ok(seqIdx.status === 200 && isGrouped(seqIdx.data.items),
+    'seq order groups xi-econ questions as single -> multi -> judge -> short');
+  ok(randIdx.status === 200 && isGrouped(randIdx.data.items),
+    'rand order keeps type blocks in single -> multi -> judge -> short order');
 
   let r = await httpReq(base, '/api/cloud/subjects/xi-econ/questions?types=multi&limit=5');
   const multi = r.data || {};

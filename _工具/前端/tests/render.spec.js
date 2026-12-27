@@ -46,6 +46,12 @@ describe('上下文行与状态卡', () => {
     expect(vm.filterText).toBe('全部题型');
   });
 
+  it('多选题型摘要固定按 单选、多选、判断、简答/其他 排序', () => {
+    const state = Object.assign(st(), { types: ['judge', 'multi', 'short', 'single'] });
+    const vm = contextView(state, 'quiz', '', null);
+    expect(vm.filter).toBe('单选、多选、判断、简答/其他');
+  });
+
   it('模考状态卡带结构化操作按钮', () => {
     const vm = examStatusView('组卷失败', [{ action: 'retry-exam', label: '重试组卷' }]);
     expect(vm.kind).toBe('examStatus');

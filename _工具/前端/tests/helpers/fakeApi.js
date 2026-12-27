@@ -169,8 +169,11 @@ export function createFakeApi(opts = {}) {
       const offset = Number(query.offset) || 0;
       const limit = Number(query.limit) || 30;
       const slice = list.slice(offset, offset + limit);
+      const countQuery = Object.assign({}, query);
+      delete countQuery.types;
+      const countList = filtered(countQuery);
       const counts = { single: 0, multi: 0, judge: 0, short: 0 };
-      questions.forEach(q => { counts[groupOf(q.type)] += 1; });
+      countList.forEach(q => { counts[groupOf(q.type)] += 1; });
       return jsonResponse({
         total: list.length,
         items: slice,

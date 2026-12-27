@@ -7,7 +7,7 @@ import {
   answerMatches, answerModeName, answerNoteText,
   displayOptions, displayToCanonical, friendlyBankError, inAns,
   isShort, questionBadgeText, questionTypeLabel,
-  rateText, wrongStat,
+  rateText, sortTypeGroups, wrongStat,
 } from '../utils/quiz.js';
 import { formatWrongBookText, downloadRecordText, downloadWrongBook } from '../utils/backup.js';
 import {
@@ -149,7 +149,7 @@ export const useQuizStore = defineStore('quiz', {
       }
       if (st.points && st.points.length) parts.push('知识点 ' + st.points.length + ' 个');
       const typesCn = st.types && st.types.length
-        ? st.types.map(v => (TYPE_DEFS.find(x => x[0] === v) || [v, v])[1]).join('/') : '全部题型';
+        ? sortTypeGroups(st.types).map(v => (TYPE_DEFS.find(x => x[0] === v) || [v, v])[1]).join('/') : '全部题型';
       parts.push(typesCn);
       parts.push('共' + s.summaryTotal + '题');
       return parts.join(' · ');
@@ -722,7 +722,7 @@ export const useQuizStore = defineStore('quiz', {
     setTypeChecked(type, checked) {
       const cur = new Set(this.st.types || []);
       if (checked) cur.add(type); else cur.delete(type);
-      this.st.types = Array.from(cur);
+      this.st.types = sortTypeGroups(cur);
       this.resetView(); this.save(); this.syncView();
     },
     setOrder(order) {

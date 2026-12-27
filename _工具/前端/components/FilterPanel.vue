@@ -10,7 +10,7 @@
             :value="value"
             :checked="(progress.st.types || []).includes(value)"
             @change="quiz.setTypeChecked(value, $event.target.checked)"
-          ><span>{{ label }} <em data-type-count="value">{{ bank.currentTypeCounts[value] || 0 }}</em></span>
+          ><span>{{ label }} <em data-type-count="value">{{ bank.typeCountsPending ? '…' : (bank.currentTypeCounts[value] || 0) }}</em></span>
         </label>
       </div>
       <div class="right-ctls">
