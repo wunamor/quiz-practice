@@ -12,7 +12,7 @@ const ROOT_INDEX = path.join(COURSE_ROOT, '_部署', 'index.html');
 const DATA_DIR = path.join(COURSE_ROOT, '题目', '习近平经济思想概论', '数据');
 const QUESTIONS = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'questions.json'), 'utf8')).questions;
 const TAG_FILE = JSON.parse(fs.readFileSync(path.join(DATA_DIR, '_考纲标签.json'), 'utf8'));
-// 形势与政策：当前只保留原题答案、不生成解析，单独读取本地题库做接入与空解析断言。
+// 形势与政策：274 题均已补充 AI整理解析，读取本地题库做接入与解析一致性断言。
 const XINGSHI_DATA_DIR = path.join(COURSE_ROOT, '题目', '形势与政策', '数据');
 const XINGSHI_QUESTIONS = JSON.parse(fs.readFileSync(path.join(XINGSHI_DATA_DIR, 'questions.json'), 'utf8')).questions;
 const XINGSHI_TAG_FILE = JSON.parse(fs.readFileSync(path.join(XINGSHI_DATA_DIR, '_考纲标签.json'), 'utf8'));
@@ -175,7 +175,7 @@ async function checkQuestions(base) {
     'types=multi filters pool to 150 while typeCounts still reports full single/multi/judge');
 }
 
-// 校验新科目「形势与政策」：274 题、全部无解析、6 章 / 18 知识点标签与 274 条题号索引。
+// 校验新科目「形势与政策」：274 题、全部含 AI整理 解析、6 章 / 18 知识点标签与 274 条题号索引。
 async function checkXingshiPolicy(base) {
   section('xingshi-policy');
   const subjectsRes = await httpReq(base, '/api/cloud/subjects');
@@ -186,7 +186,7 @@ async function checkXingshiPolicy(base) {
 
   const localById = new Map(XINGSHI_QUESTIONS.map(q => [q.id, q]));
   const seen = new Map();
-  let allMatchAndNoExplain = true;
+  let allMatchAndExplained = true;
   for (let offset = 0; offset < 274; offset += 200) {
     const r = await httpReq(base, `/api/cloud/subjects/xingshi-policy/questions?offset=${offset}&limit=200`);
     ok(r.status === 200 && Array.isArray(r.data.items) && r.data.items.length === Math.min(200, 274 - offset)
@@ -200,13 +200,13 @@ async function checkXingshiPolicy(base) {
       if (!q || q.stem !== item.stem || q.answer !== item.answer || q.explain !== item.explain
         || q.explainSource !== item.explainSource || q.type !== item.type
         || q.chapter !== item.chapter || JSON.stringify(q.points) !== JSON.stringify(item.points)
-        || item.explain !== '' || item.explainSource !== '') {
-        allMatchAndNoExplain = false;
+        || !item.explain || item.explainSource !== 'AI整理') {
+        allMatchAndExplained = false;
       }
     }
   }
-  ok(seen.size === 274 && allMatchAndNoExplain,
-    'all 274 xingshi-policy questions match local questions.json and carry no explain');
+  ok(seen.size === 274 && allMatchAndExplained,
+    'all 274 xingshi-policy questions match local questions.json and carry AI整理 explains');
 
   const tagsRes = await httpReq(base, '/api/cloud/subjects/xingshi-policy/tags');
   const tags = tagsRes.data || {};
