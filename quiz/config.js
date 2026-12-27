@@ -66,6 +66,20 @@ window.__QUIZ_CONFIG__ = {
         "multi": 15,
         "judge": 15
       }
+    },
+    {
+      "key": "xingshi-policy",
+      "name": "形势与政策",
+      "dir": "形势与政策",
+      "order": 100,
+      "questionCount": 274,
+      "counts": {
+        "single": 96,
+        "multi": 79,
+        "judge": 99,
+        "short": 0
+      },
+      "hotCount": 0
     }
   ],
   "apiBase": "https://api.774822.xyz/api/cloud",

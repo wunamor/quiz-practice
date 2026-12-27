@@ -467,8 +467,10 @@ def _authored_options(raw_type, raw_options, index):
     return options
 
 
-def _authored_raw_item(item, index):
-    """把 _自编题.json 的单题转成结构化原始字段；缺少关键字段、题型未知或答案越界时抛 ValueError。"""
+def _authored_raw_item(item, index, auto_explain=True):
+    """把 _自编题.json 的单题转成结构化原始字段；缺少关键字段、题型未知或答案越界时抛 ValueError。
+
+    auto_explain=False 来自顶层 autoExplain:false，用于标记该科目只给答案、不自动补解析。"""
     if not isinstance(item, dict):
         raise ValueError(f'{AUTHORED_FILE} 第 {index + 1} 项需为对象')
     fields = {k: str(item.get(k) or '').strip() for k in ('source', 'type', 'stem', 'answer')}
@@ -494,6 +496,7 @@ def _authored_raw_item(item, index):
         'answer_source': str(item.get('answerSource') or '').strip(),
         'explain': str(item.get('explain') or '').strip(),
         'explain_source': str(item.get('explainSource') or '').strip(),
+        'auto_explain': auto_explain is not False,
         'score': '', 'source': fields['source'],
         'keep_separate': bool(item.get('keepSeparate')),
     }
@@ -512,7 +515,12 @@ def load_authored_questions(data_dir):
     items = obj.get('questions') if isinstance(obj, dict) else None
     if not isinstance(items, list):
         raise ValueError(f'{AUTHORED_FILE} 顶层需为含 questions 数组的对象')
-    return [_authored_raw_item(item, i) for i, item in enumerate(items)]
+    # 顶层 autoExplain:false 只关闭自动补解析，显式 explain 或人工覆盖仍优先。
+    raw_auto = obj.get('autoExplain')
+    if raw_auto is not None and not isinstance(raw_auto, bool):
+        raise ValueError(f'{AUTHORED_FILE} 顶层 autoExplain 需为布尔值')
+    auto_explain = True if raw_auto is None else raw_auto
+    return [_authored_raw_item(item, i, auto_explain) for i, item in enumerate(items)]
 
 
 def load_manual_rules(data_dir):
@@ -905,14 +913,16 @@ def _resolve_question_answer(raw, qtype, override):
 
 
 def _resolve_question_explain(raw, qtype, answer, options, override):
-    """解析原页/人工解析；缺少解析的客观题补一句简洁的正确答案说明。"""
+    """解析原页/人工解析；缺少解析的客观题按需补一句简洁的正确答案说明。
+
+    自编题顶层 autoExplain:false 会带出 auto_explain=False，此时只保留显式/人工解析，不自动补。"""
     override = override or {}
     explain = _clean_explain(raw.get('explain'))
     explain_source = str(raw.get('explain_source') or '').strip() or ('原页解析' if explain else '')
     if override.get('explain'):
         explain = _clean_explain(override['explain'])
         explain_source = override.get('explainSource') or '人工补充'
-    if qtype in ('single', 'multi', 'judge') and not explain and answer:
+    if raw.get('auto_explain') is not False and qtype in ('single', 'multi', 'judge') and not explain and answer:
         explain = _auto_explain(qtype, answer, options)
         explain_source = '人工补充'
     return explain, explain_source

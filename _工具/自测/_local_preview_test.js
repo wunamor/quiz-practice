@@ -12,6 +12,10 @@ const ROOT_INDEX = path.join(COURSE_ROOT, '_部署', 'index.html');
 const DATA_DIR = path.join(COURSE_ROOT, '题目', '习近平经济思想概论', '数据');
 const QUESTIONS = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'questions.json'), 'utf8')).questions;
 const TAG_FILE = JSON.parse(fs.readFileSync(path.join(DATA_DIR, '_考纲标签.json'), 'utf8'));
+// 形势与政策：当前只保留原题答案、不生成解析，单独读取本地题库做接入与空解析断言。
+const XINGSHI_DATA_DIR = path.join(COURSE_ROOT, '题目', '形势与政策', '数据');
+const XINGSHI_QUESTIONS = JSON.parse(fs.readFileSync(path.join(XINGSHI_DATA_DIR, 'questions.json'), 'utf8')).questions;
+const XINGSHI_TAG_FILE = JSON.parse(fs.readFileSync(path.join(XINGSHI_DATA_DIR, '_考纲标签.json'), 'utf8'));
 
 let checks = 0;
 let fails = 0;
@@ -85,8 +89,8 @@ async function checkPage(base) {
   ok(r.status === 200 && /javascript/.test(r.headers.get('content-type') || ''), 'config.js served as javascript');
   ok(cfg.includes('window.__QUIZ_CONFIG__') && /"apiBase":\s*"\/api\/cloud"/.test(cfg),
     'config.js apiBase rewritten to same-origin /api/cloud for local preview');
-  ok(['xi-econ', 'bigdata', 'english'].every(k => cfg.includes('"' + k + '"')),
-    'config.js carries every active subject from the registry');
+  ok(['xi-econ', 'bigdata', 'english', 'xingshi-policy'].every(k => cfg.includes('"' + k + '"')),
+    'config.js carries every active subject from the registry (including xingshi-policy)');
 
   r = await httpReq(base, jsAsset[0]);
   ok(r.status === 200 && /javascript/.test(r.headers.get('content-type') || '') && String(r.data).length > 20000,
@@ -171,6 +175,57 @@ async function checkQuestions(base) {
     'types=multi filters pool to 150 while typeCounts still reports full single/multi/judge');
 }
 
+// 校验新科目「形势与政策」：274 题、全部无解析、6 章 / 18 知识点标签与 274 条题号索引。
+async function checkXingshiPolicy(base) {
+  section('xingshi-policy');
+  const subjectsRes = await httpReq(base, '/api/cloud/subjects');
+  const xingshi = ((subjectsRes.data && subjectsRes.data.subjects) || []).find(s => s.key === 'xingshi-policy');
+  ok(subjectsRes.status === 200 && !!xingshi && xingshi.questionCount === 274
+    && xingshi.counts.single === 96 && xingshi.counts.multi === 79 && xingshi.counts.judge === 99,
+    'subjects include xingshi-policy with 274 questions (96/79/99)');
+
+  const localById = new Map(XINGSHI_QUESTIONS.map(q => [q.id, q]));
+  const seen = new Map();
+  let allMatchAndNoExplain = true;
+  for (let offset = 0; offset < 274; offset += 200) {
+    const r = await httpReq(base, `/api/cloud/subjects/xingshi-policy/questions?offset=${offset}&limit=200`);
+    ok(r.status === 200 && Array.isArray(r.data.items) && r.data.items.length === Math.min(200, 274 - offset)
+      && r.data.total === 274 && r.data.typeCounts
+      && r.data.typeCounts.single === 96 && r.data.typeCounts.multi === 79
+      && r.data.typeCounts.judge === 99,
+      `xingshi-policy page offset=${offset} has 274 total and typeCounts 96/79/99`);
+    for (const item of r.data.items || []) {
+      seen.set(item.id, item);
+      const q = localById.get(item.id);
+      if (!q || q.stem !== item.stem || q.answer !== item.answer || q.explain !== item.explain
+        || q.explainSource !== item.explainSource || q.type !== item.type
+        || q.chapter !== item.chapter || JSON.stringify(q.points) !== JSON.stringify(item.points)
+        || item.explain !== '' || item.explainSource !== '') {
+        allMatchAndNoExplain = false;
+      }
+    }
+  }
+  ok(seen.size === 274 && allMatchAndNoExplain,
+    'all 274 xingshi-policy questions match local questions.json and carry no explain');
+
+  const tagsRes = await httpReq(base, '/api/cloud/subjects/xingshi-policy/tags');
+  const tags = tagsRes.data || {};
+  ok(tagsRes.status === 200 && Array.isArray(tags.chapters) && tags.chapters.length === 6
+    && Array.isArray(tags.points) && tags.points.length === 18,
+    'xingshi-policy tags returns 6 chapters and 18 points');
+  ok(tags.chapters && tags.questions
+    && JSON.stringify(tags.chapters.map(c => c.key)) === JSON.stringify(XINGSHI_TAG_FILE.chapters.map(c => c.key))
+    && Object.keys(tags.questions).length === 274
+    && Object.keys(tags.questions).length === Object.keys(XINGSHI_TAG_FILE.questions).length,
+    'xingshi-policy tags catalog and 274 mappings mirror _考纲标签.json');
+
+  const idxRes = await httpReq(base, '/api/cloud/subjects/xingshi-policy/question-index?offset=0&limit=1000');
+  const idx = idxRes.data || {};
+  ok(idxRes.status === 200 && idx.total === 274 && Array.isArray(idx.items) && idx.items.length === 274
+    && idx.hasMore === false,
+    'xingshi-policy question-index returns all 274 lightweight entries');
+}
+
 // 校验全量题号索引、考纲标签与模考组卷接口。
 async function checkIndexTagsExam(base) {
   section('index / tags / exam');
@@ -226,6 +281,7 @@ async function run() {
     await checkPage(base);
     await checkCatalog(base);
     await checkQuestions(base);
+    await checkXingshiPolicy(base);
     await checkIndexTagsExam(base);
   } finally {
     if (child.pid) spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {windowsHide: true, stdio: 'ignore'});

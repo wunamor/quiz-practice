@@ -65,6 +65,13 @@
       "order": 90,
       "status": "active",
       "exam": {"single": 40, "multi": 15, "judge": 15}
+    },
+    {
+      "key": "xingshi-policy",
+      "name": "形势与政策",
+      "dir": "形势与政策",
+      "order": 100,
+      "status": "active"
     }
   ]
 }
