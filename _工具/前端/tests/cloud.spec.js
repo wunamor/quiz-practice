@@ -6,6 +6,7 @@ import { useQuizStore, resetQuizModuleForTest } from '../stores/quiz.js';
 import { useCloudStore, resetCloudForTest } from '../stores/cloud.js';
 import { useProgressStore } from '../stores/progress.js';
 import { useUiStore } from '../stores/ui.js';
+import { useExamStore } from '../stores/exam.js';
 
 let env = null;
 let quiz = null;
@@ -130,7 +131,10 @@ describe('登录与同步', () => {
     mgr.ensureMeta('tester', true, 1);
     env.api.state.records.set('test', { version: 3, size_bytes: 40, state: { idx: 2, kw: '题目 12', attempts: { 12: { total: 1, wrong: 0 } }, right: { 12: 1 } } });
     cloud.me = Object.assign({}, cloud.me);
+    const beforeLoads = env.api.methodOf('/questions').length;
     await cloud.runDownload();
+    await whenIdle();
+    expect(env.api.methodOf('/questions').length).toBeGreaterThan(beforeLoads);
     expect(quiz.st.kw).toBe('题目 12');
     expect(quiz.filters.kw).toBe('题目 12');
     expect(quiz.st.right[12]).toBe(1);
@@ -161,7 +165,10 @@ describe('冲突三选一', () => {
 
   it('云端覆盖本地', async () => {
     await makeConflict();
+    const beforeLoads = env.api.methodOf('/questions').length;
     await cloud.conflictAction('cloud');
+    await whenIdle();
+    expect(env.api.methodOf('/questions').length).toBeGreaterThan(beforeLoads);
     expect(cloud.pendingConflict).toBeFalsy();
     expect(quiz.st.wrong[5]).toBeTruthy();
     expect(cloud.getManager().readMeta().version).toBe(9);
@@ -181,7 +188,10 @@ describe('冲突三选一', () => {
     const progress = useProgressStore();
     progress.recordAttempt(quiz.poolList[0], true, 'A');
     const mine = quiz.currentQuestion.id;
+    const beforeLoads = env.api.methodOf('/questions').length;
     await cloud.conflictAction('merge');
+    await whenIdle();
+    expect(env.api.methodOf('/questions').length).toBeGreaterThan(beforeLoads);
     expect(quiz.st.wrong[5]).toBeTruthy();
     expect(quiz.st.right[mine]).toBe(1);
     expect(cloud.msg).toContain('已按题合并并上传');
@@ -288,5 +298,193 @@ describe('自动备份', () => {
     await whenIdle();
     expect(quiz.autoSync.owner).toBe('b');
     expect(quiz.activeKey).toBe('b');
+  });
+
+  it('关闭自动备份会同时停掉管理器内部定时器，到点不再上传', async () => {
+    await boot();
+    await cloud.doAuth('tester', 'password123');
+    quiz.save();
+    expect(cloud.getManager().readMeta().dirty).toBe(true);
+    quiz.setAutoSync(false);
+    const before = env.api.calls.length;
+    await vi.advanceTimersByTimeAsync(31 * 60000);
+    await whenIdle();
+    expect(env.api.calls.length).toBe(before);
+  });
+
+  it('切科后旧科目管理器内部定时器已停，不再用旧科发请求', async () => {
+    env.restore();
+    env = setupApp({ subjects: [
+      { key: 'a', name: '科目甲', questionCount: 5 },
+      { key: 'b', name: '科目乙', questionCount: 5 },
+    ] });
+    quiz = useQuizStore();
+    cloud = useCloudStore();
+    ui = useUiStore();
+    await quiz.bootstrap();
+    await whenIdle();
+    await cloud.doAuth('tester', 'password123');
+    quiz.save();
+    expect(cloud.getManager().readMeta().dirty).toBe(true);
+    quiz.switchSubject('b', { history: false });
+    await whenIdle();
+    const before = env.api.calls.filter(c => c.path.includes('/records/a')).length;
+    await vi.advanceTimersByTimeAsync(31 * 60000);
+    await whenIdle();
+    expect(env.api.calls.filter(c => c.path.includes('/records/a')).length).toBe(before);
+  });
+
+  it('自动同步冲突按题合并保持随机题号、题库窗口与题卡，不触发重载', async () => {
+    await boot();
+    await cloud.doAuth('tester', 'password123');
+    quiz.applyModeSwitch('quiz');
+    await whenIdle();
+    quiz.shuffle();
+    await whenIdle();
+    quiz.save();
+    await cloud.runSync();
+    expect(cloud.getManager().readMeta().version).toBe(1);
+    quiz.st.idx = 6;
+    quiz.syncView();
+    const beforeId = quiz.currentQuestion.id;
+    const beforeItems = quiz.bank.items.map(q => q.id);
+    const beforeBox = quiz.boxView;
+    const beforeLoads = env.api.methodOf('/questions').length;
+    env.api.state.records.set('test', {
+      version: 2, size_bytes: 80,
+      state: {
+        attempts: { 9: { total: 2, wrong: 1, lastWrongAt: 5, lastPick: 'B' } },
+        wrong: { 9: { pick: 'B', at: 5 } },
+        done: { 9: 0 },
+      },
+    });
+    quiz.st.notes[55] = '本机草稿';
+    quiz.save();
+    expect(cloud.getManager().readMeta().dirty).toBe(true);
+    await quiz.triggerAutoSyncNow();
+    await whenIdle();
+    expect(cloud.getManager().readMeta().version).toBe(3);
+    expect(cloud.getManager().readMeta().dirty).toBe(false);
+    expect(quiz.st.wrong[9]).toBeTruthy();
+    expect(quiz.st.attempts[9].total).toBe(2);
+    expect(quiz.st.notes[55]).toBe('本机草稿');
+    expect(quiz.st.idx).toBe(6);
+    expect(quiz.currentQuestion.id).toBe(beforeId);
+    expect(quiz.bank.items.map(q => q.id)).toEqual(beforeItems);
+    expect(quiz.bank.needReload).toBe(false);
+    expect(quiz.filters.restoreLastIdPending).toBe(false);
+    expect(quiz.boxView).toBe(beforeBox);
+    expect(env.api.methodOf('/questions').length).toBe(beforeLoads);
+    expect(ui.toast.text).toContain('自动备份：已按题合并并上传');
+  });
+
+  it('自动同步冲突合并保持进行中的模考状态与试卷题目', async () => {
+    await boot({ subject: { exam: { single: 3, multi: 1, judge: 1 } } });
+    await cloud.doAuth('tester', 'password123');
+    quiz.requestModeSwitch('exam');
+    await whenIdle();
+    expect(quiz.st.mode).toBe('exam');
+    const exam = quiz.st.exam;
+    const ids = exam.ids.slice();
+    const no = exam.no;
+    const examQuestions = useExamStore().examQuestions;
+    const examListIds = quiz.examList.map(q => q.id);
+    const beforeBox = quiz.boxView;
+    quiz.save();
+    await cloud.runSync();
+    env.api.state.records.set('test', {
+      version: 2, size_bytes: 80,
+      state: {
+        attempts: { 9: { total: 1, wrong: 1, lastWrongAt: 5, lastPick: 'B' } },
+        wrong: { 9: { pick: 'B', at: 5 } },
+      },
+    });
+    quiz.st.notes[55] = '本机草稿';
+    quiz.save();
+    await quiz.triggerAutoSyncNow();
+    await whenIdle();
+    expect(quiz.st.mode).toBe('exam');
+    expect(quiz.st.exam.ids).toEqual(ids);
+    expect(quiz.st.exam.no).toBe(no);
+    expect(quiz.st.exam.submit).toBe(false);
+    expect(useExamStore().examQuestions).toBe(examQuestions);
+    expect(quiz.examList.map(q => q.id)).toEqual(examListIds);
+    expect(quiz.boxView).toBe(beforeBox);
+    expect(quiz.st.wrong[9]).toBeTruthy();
+  });
+
+  it('自动合并带回 sync.auto=false 时停用自动备份定时器', async () => {
+    await boot();
+    await cloud.doAuth('tester', 'password123');
+    quiz.applyModeSwitch('quiz');
+    await whenIdle();
+    quiz.save();
+    await cloud.runSync();
+    env.api.state.records.set('test', {
+      version: 2, size_bytes: 80,
+      state: { sync: { auto: false, everyMin: 5, snaps: 10, syncAt: 999 } },
+    });
+    quiz.st.notes[55] = '本机';
+    quiz.save();
+    await quiz.triggerAutoSyncNow();
+    await whenIdle();
+    expect(quiz.st.sync.auto).toBe(false);
+    expect(cloud.autoSync.on).toBe(false);
+    quiz.save();
+    const before = env.api.calls.length;
+    await vi.advanceTimersByTimeAsync(31 * 60000);
+    await whenIdle();
+    expect(env.api.calls.length).toBe(before);
+  });
+
+  it('自动合并带回新 everyMin 时按新间隔重挂定时器', async () => {
+    await boot();
+    await cloud.doAuth('tester', 'password123');
+    quiz.applyModeSwitch('quiz');
+    await whenIdle();
+    quiz.save();
+    await cloud.runSync();
+    env.api.state.records.set('test', {
+      version: 2, size_bytes: 80,
+      state: { sync: { auto: true, everyMin: 15, snaps: 10, syncAt: 999 } },
+    });
+    quiz.st.notes[55] = '本机';
+    quiz.save();
+    await quiz.triggerAutoSyncNow();
+    await whenIdle();
+    expect(quiz.st.sync.everyMin).toBe(15);
+    expect(cloud.autoSync.on).toBe(true);
+    quiz.st.notes[56] = '再改';
+    quiz.save();
+    const puts = () => env.api.calls.filter(c => c.method === 'PUT').length;
+    const before = puts();
+    await vi.advanceTimersByTimeAsync(6 * 60000);
+    await whenIdle();
+    expect(puts()).toBe(before);
+    await vi.advanceTimersByTimeAsync(9 * 60000 + 1000);
+    await whenIdle();
+    expect(puts()).toBe(before + 1);
+  });
+
+  it('自动合并带回远端 st.ui 时立即同步界面显隐且不重绘题卡', async () => {
+    await boot();
+    await cloud.doAuth('tester', 'password123');
+    quiz.applyModeSwitch('quiz');
+    await whenIdle();
+    quiz.save();
+    await cloud.runSync();
+    const beforeBox = quiz.boxView;
+    expect(document.body.getAttribute('data-ui-hide') || '').not.toContain('stat');
+    env.api.state.records.set('test', {
+      version: 2, size_bytes: 80,
+      state: { ui: { compact: false, modules: { stat: false }, updatedAt: 9999 } },
+    });
+    quiz.st.notes[55] = '本机';
+    quiz.save();
+    await quiz.triggerAutoSyncNow();
+    await whenIdle();
+    expect(quiz.effectiveUi.modules.stat).toBe(false);
+    expect(document.body.getAttribute('data-ui-hide') || '').toContain('stat');
+    expect(quiz.boxView).toBe(beforeBox);
   });
 });

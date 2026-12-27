@@ -153,7 +153,8 @@ const global = globalThis;
     }
 
     // 按用户选择处理冲突：cloud=云端覆盖本地，local=本地覆盖云端，merge=按题合并后上传。
-    async function resolveConflict(choice, conflict) {
+    // options.auto（自动同步触发）会把来源透传给 applyState，供调用方决定是否轻量回写、不重载视图。
+    async function resolveConflict(choice, conflict, options) {
       const meta = requireMeta();
       const cloud = conflict && conflict.cloudRecord;
       if (!cloud) throw new Error('缺少云端记录，请重新同步');
@@ -168,7 +169,7 @@ const global = globalThis;
       }
       if (choice === 'merge') {
         const merged = normalize(Core.mergeStates(getState(), cloud.state));
-        applyState(merged);
+        applyState(merged, (options && options.auto) ? {source: 'auto-merge'} : {source: 'manual'});
         const record = await push(merged, cloud.version, meta);
         return {status: 'merged', version: record.version, sizeBytes: record.size_bytes};
       }
@@ -191,7 +192,7 @@ const global = globalThis;
       autoBusy = true;
       try {
         let res = await sync();
-        if (res && res.status === 'conflict') res = await resolveConflict('merge', res);
+        if (res && res.status === 'conflict') res = await resolveConflict('merge', res, {auto: true});
         return res;
       } finally { autoBusy = false; }
     }

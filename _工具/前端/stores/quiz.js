@@ -254,7 +254,13 @@ export const useQuizStore = defineStore('quiz', {
       setCloudHooks({
         onAuthChange: () => { this.applyAutoSync(); cloud.refreshSyncInfo(); },
         onSyncDone: () => { cloud.refreshSyncInfo(); },
-        onApplied: () => {
+        onApplied: (rt, info) => {
+          if (info && info.source === 'auto-merge') {
+            // 自动同步按题合并：applyCloudStateFor 已回写并清理标签，这里只同步界面显隐，
+            // 不重置题号/题库窗口/模考状态，避免移动端自动备份时闪回加载态或第 1 题。
+            this.applyUiDom();
+            return;
+          }
           this.sanitizeActiveTags();
           this.resetTransientForReload({ keepPointSearch: true, keepSummaryTotal: true, clearTransient: true });
           this.resetExamState();
