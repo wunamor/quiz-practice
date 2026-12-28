@@ -6,8 +6,8 @@ import {
 import {
   answerMatches, answerModeName, answerNoteText,
   displayOptions, displayToCanonical, friendlyBankError, inAns,
-  isShort, questionBadgeText, questionTypeLabel,
-  rateText, sortTypeGroups, wrongStat,
+  isOptionShuffleOn, isShort, questionBadgeText, questionTypeLabel,
+  rateText, refreshOptionOrder, setOptionShuffle, sortTypeGroups, wrongStat,
 } from '../utils/quiz.js';
 import { formatWrongBookText, downloadRecordText, downloadWrongBook } from '../utils/backup.js';
 import {
@@ -48,11 +48,23 @@ function currentAnswerText(q, st) {
   return ((st.picks || {})[q.id] || []).join('');
 }
 
+// 动态集合（剩余题/错题/剩余错题）在当前会话保留题目：做对、自评、标星或标记掌握后
+// 仍留在列表中可回看/撤销，刷新、切集合或重置后再按集合规则过滤。
+const SESSION_KEPT_COLLECTIONS = ['remain', 'wrong', 'wrongRemain'];
+function keepInSession(quiz, q) {
+  if (!q || !SESSION_KEPT_COLLECTIONS.includes(quiz.st.collection)) return;
+  quiz.filters.sessionKeptAdd(quiz.activeKey, q.id);
+}
+
 export const useQuizStore = defineStore('quiz', {
   state: () => ({
     judgedLock: { sig: '', id: 0 },
     resetHard: false,
     resetBackup: true,
+    // 重新刷题范围：all=全部题目；wrong=仅当前错题集，默认值在打开弹窗时按当前集合决定。
+    resetScope: 'all',
+    // 完成卡「再刷一轮」入口：确认后额外联动切到 remain / wrongRemain 从第 1 题重刷。
+    resetFromDone: false,
     pendingMode: '',
     modeTipNo: false,
     initialized: false,
@@ -118,8 +130,12 @@ export const useQuizStore = defineStore('quiz', {
     roundFinished() {
       if (this.st.mode !== 'quiz') return false;
       if (!['remain', 'wrongRemain'].includes(this.st.collection)) return false;
+      const b = this.bank;
+      if (!b.loadedOnce || b.loading || b.error) return false;
+      // 最后一题继续下一题后显式进入的结束页：池内仍保留会话回看的题，但按本轮已刷完展示。
+      if (this.filters.roundEnded) return true;
       if ((this.filters.kw || '').trim() || this.poolList.length) return false;
-      return this.bank.loadedOnce && !this.bank.loading && !this.bank.error;
+      return true;
     },
     endReached() {
       if (this.st.mode !== 'quiz' || this.isDynamicCollection) return false;
@@ -237,6 +253,7 @@ export const useQuizStore = defineStore('quiz', {
       filters.kw = this.st.kw || '';
       if (!opts.keepPointSearch) filters.pointSearch = '';
       if (opts.clearTransient !== false) filters.clearTransient();
+      filters.roundEnded = false;
       if (!opts.keepSummaryTotal) filters.summaryTotal = 0;
       filters.restoreLastIdPending = true;
       if (!opts.keepPrepared) preparedQuestionKey = '';
@@ -255,10 +272,14 @@ export const useQuizStore = defineStore('quiz', {
         onAuthChange: () => { this.applyAutoSync(); cloud.refreshSyncInfo(); },
         onSyncDone: () => { cloud.refreshSyncInfo(); },
         onApplied: (rt, info) => {
+          // 云端覆盖/自动合并会直接改 progress.st，这里把远端 opts.shuffleOptions 同步给选项模块。
+          const shuffleChanged = this.syncOptionShufflePref();
           if (info && info.source === 'auto-merge') {
             // 自动同步按题合并：applyCloudStateFor 已回写并清理标签，这里只同步界面显隐，
             // 不重置题号/题库窗口/模考状态，避免移动端自动备份时闪回加载态或第 1 题。
             this.applyUiDom();
+            // 仅当选项乱序开关真的变化时才重绘题卡与历史回显；否则保持原 boxView 不重绘。
+            if (shuffleChanged) this.syncView();
             return;
           }
           this.sanitizeActiveTags();
@@ -365,11 +386,25 @@ export const useQuizStore = defineStore('quiz', {
     setUiModule(key, checked) { this.ensureQuizHost(); return this.ui.setUiModule(key, checked); },
     resetUi() { this.ensureQuizHost(); return this.ui.resetUi(); },
     // ---- 刷题行为设置（st.opts / st.sync，跨设备按 optsAt / syncAt 新者胜） ----
+    // 把当前科目存档里的选项乱序开关同步到 utils/quiz 模块（切科/导入/云合并后也要调用）。
+    // 返回开关是否发生变化，供云自动合并判断是否需要重绘题卡。
+    syncOptionShufflePref() {
+      const progress = useProgressStore();
+      const before = isOptionShuffleOn();
+      const after = setOptionShuffle(progress.shuffleOptions);
+      return before !== after;
+    },
+    setShuffleOptions(checked) {
+      this.st.opts = Object.assign({}, this.st.opts, { shuffleOptions: !!checked, optsAt: Date.now() });
+      setOptionShuffle(!!checked);
+      this.save();
+      // 选项顺序变化会影响当前题卡/历史回显/快捷键映射，重绘即可。
+      this.syncView();
+    },
     setDropWrongOnCorrect(checked) {
       this.st.opts = Object.assign({}, this.st.opts, { dropWrongOnCorrect: !!checked, optsAt: Date.now() });
       this.save();
-      // 剩余题/错题集合的成员会随开关变化，必须重拉。
-      useBankStore().markNeedReload();
+      // 该开关只影响后续判题是否移出错题集，不改变当前题池，本地重绘即可，不重拉题库。
       this.syncView();
     },
     setAnswerMode(mode) {
@@ -480,6 +515,7 @@ export const useQuizStore = defineStore('quiz', {
       filters.verdict = null;
       filters.heldId = 0;
       filters.answerHiddenId = 0;
+      filters.roundEnded = false;
       filters.restoreLastIdPending = false;
       this.st.idx = 0;
       this.st.exam = null;
@@ -524,8 +560,7 @@ export const useQuizStore = defineStore('quiz', {
       this.recordAttempt(q, ok, p.join(''));
       this.lockJudge(q);
       this.st.revealed[q.id] = 1;
-      if (this.st.collection === 'remain') filters.sessionKeptAdd(this.activeKey, q.id);
-      else if (['wrong', 'wrongRemain'].includes(this.st.collection)) filters.heldId = ok ? q.id : 0;
+      keepInSession(this, q);
       filters.verdict = { id: q.id, ok, picked: p.join(''), ans: q.answerLetters || q.answer || '' };
       this.save();
       this.syncView();
@@ -558,8 +593,7 @@ export const useQuizStore = defineStore('quiz', {
       this.recordAttempt(q, ok, input);
       this.lockJudge(q);
       this.st.revealed[q.id] = 1;
-      if (this.st.collection === 'remain') filters.sessionKeptAdd(this.activeKey, q.id);
-      else if (['wrong', 'wrongRemain'].includes(this.st.collection)) filters.heldId = ok ? q.id : 0;
+      keepInSession(this, q);
       filters.verdict = { id: q.id, ok, picked: input, ans: q.answer || '', text: true, mode };
       this.save();
       this.syncView();
@@ -576,6 +610,7 @@ export const useQuizStore = defineStore('quiz', {
       if (!q) return;
       delete this.st.wrong[q.id];
       this.st.right[q.id] = 1;
+      keepInSession(this, q);
       this.filters.verdict = null;
       this.filters.heldId = 0;
       this.save();
@@ -586,8 +621,8 @@ export const useQuizStore = defineStore('quiz', {
       const pickStr = (this.st.picks[q.id] || []).join('');
       this.st.wrong[q.id] = { pick: pickStr, at: Date.now() };
       delete this.st.right[q.id];
-      // 剩余题里手动标星（S / 星标 / toggleWrongSet）后当前会话仍留在列表，刷新后才按规则消失。
-      if (this.st.collection === 'remain') this.filters.sessionKeptAdd(this.activeKey, q.id);
+      // 任意动态集合（剩余题/错题/剩余错题）手动标星后当前会话仍留在列表，刷新后才按规则消失。
+      keepInSession(this, q);
       this.filters.verdict = null;
       this.filters.heldId = 0;
       this.save();
@@ -601,8 +636,8 @@ export const useQuizStore = defineStore('quiz', {
       this.recordAttempt(q, ok, currentAnswerText(q, this.st));
       this.lockJudge(q);
       this.filters.verdict = null;
-      if (this.st.collection === 'remain') this.filters.sessionKeptAdd(this.activeKey, q.id);
-      else this.filters.heldId = 0;
+      // 与剩余题一致先写入会话保留，再计算下一题，避免错题集下当前题当场移出列表造成瞬移。
+      keepInSession(this, q);
       this.filters.answerHiddenId = 0;
       const a = this.poolList;
       if (ok && !a.some(x => x.id === q.id)) this.st.idx = a.length ? Math.min(oldIdx, a.length - 1) : 0;
@@ -664,6 +699,26 @@ export const useQuizStore = defineStore('quiz', {
       const total = Math.max(this.bank.total || 0, a.length);
       return this.showEdgeHint(sig, `已经到最后一题（当前筛选共 ${total} 题）`);
     },
+    // 剩余题 / 剩余错题在列表末尾且无更多分页可续载：满足时继续下一题直接进入本轮已刷完结束页。
+    // 仍在加载或分页失败时不进入，避免把可续载的列表误判为刷完。
+    canEnterRoundEnd() {
+      const st = this.st;
+      if (st.mode !== 'quiz') return false;
+      if (!['remain', 'wrongRemain'].includes(st.collection)) return false;
+      const b = this.bank;
+      if (!b.loadedOnce || b.loading || b.loadingMore || b.error || b.moreError || b.hasMore) return false;
+      const a = this.poolList;
+      return a.length > 0 && st.idx >= a.length - 1;
+    },
+    // 进入本轮已刷完结束页：只置会话态 filters.roundEnded（不写 st），由 renderView 渲染完成卡。
+    enterRoundEnd() {
+      const filters = useFiltersStore();
+      clearAutoNextTimer();
+      filters.verdict = null;
+      filters.answerHiddenId = 0;
+      filters.roundEnded = true;
+      this.syncView();
+    },
     advanceAfterMore(rt, token, oldIdx) {
       if (rt !== this.active || token !== this.bank.reqId) return;
       const b = this.poolList;
@@ -672,10 +727,19 @@ export const useQuizStore = defineStore('quiz', {
         const pending = (this.bank.loading || this.bank.loadingMore) ? useBankStore().getPendingLoadPromise() : this.loadMore();
         if (pending) { Promise.resolve(pending).then(() => this.advanceAfterMore(rt, token, oldIdx)); return; }
       }
+      // 续页没有带来新题且已无更多分页：动态集合末尾同样进入结束页。
+      if (this.canEnterRoundEnd()) { this.enterRoundEnd(); return; }
       this.syncView();
     },
     next() {
       const filters = useFiltersStore();
+      if (filters.roundEnded) {
+        // 已在结束页再点下一题：只给刷完轻提示，不重复进入或改动当前题。
+        filters.verdict = null;
+        filters.answerHiddenId = 0;
+        this.showEndHint();
+        return;
+      }
       const heldQ = this.currentIsHeld() ? this.currentQuestion : null;
       filters.verdict = null;
       filters.answerHiddenId = 0;
@@ -694,12 +758,16 @@ export const useQuizStore = defineStore('quiz', {
             return;
           }
           this.st.idx = a.length ? a.length - 1 : 0;
-          this.save(); this.syncView();
+          this.save();
+          if (this.canEnterRoundEnd()) { this.enterRoundEnd(); return; }
+          this.syncView();
           if (!a.length || oldIdx >= a.length - 1) this.showEndHint();
           return;
         }
         this.st.idx = a.length ? Math.min(oldIdx, a.length - 1) : 0;
-        this.save(); this.syncView();
+        this.save();
+        if (this.canEnterRoundEnd()) { this.enterRoundEnd(); return; }
+        this.syncView();
         if (!a.length || (this.st.idx >= a.length - 1 && !(this.bank.hasMore && !this.bank.error && !this.bank.moreError))) this.showEndHint();
         return;
       }
@@ -712,11 +780,20 @@ export const useQuizStore = defineStore('quiz', {
         if (pending) Promise.resolve(pending).then(() => this.advanceAfterMore(rt, token, oldIdx));
         return;
       }
+      if (this.canEnterRoundEnd()) { this.enterRoundEnd(); return; }
       this.syncView();
       this.showEndHint();
     },
     prev() {
       const filters = useFiltersStore();
+      if (filters.roundEnded) {
+        // 从结束页按上一题 / 点上一题：退出结束页回到最后一题，保留当前下标由 renderView 夹取。
+        filters.roundEnded = false;
+        filters.verdict = null;
+        filters.answerHiddenId = 0;
+        this.syncView();
+        return;
+      }
       const wasHeld = this.currentIsHeld();
       filters.verdict = null;
       filters.answerHiddenId = 0;
@@ -737,6 +814,8 @@ export const useQuizStore = defineStore('quiz', {
       if (!COLL_NAME[col]) return false;
       if (this.st.collection !== col) {
         this.st.collection = col;
+        // 主动切集合后不再保留上一集合的会话题目，新集合严格按持久化结果过滤。
+        this.filters.clearSessionKeptFor(this.activeKey);
         this.resetView();
         this.save();
       }
@@ -770,6 +849,8 @@ export const useQuizStore = defineStore('quiz', {
     clearWrong() {
       if (!globalConfirm('清空全部错题记录？（答题次数统计保留）')) return;
       this.st.wrong = {};
+      // 清空错题本同步撤销会话保留，避免错题集合里残留已清掉的题。
+      this.filters.clearSessionKeptFor(this.activeKey);
       this.save();
       useBankStore().markNeedReload();
       this.syncView();
@@ -844,6 +925,7 @@ export const useQuizStore = defineStore('quiz', {
       this.judgeReset();
       filters.heldId = 0;
       filters.answerHiddenId = 0;
+      filters.roundEnded = false;
       this.st.idx = 0;
       this.st.picks = {};
       this.st.revealed = {};
@@ -856,9 +938,53 @@ export const useQuizStore = defineStore('quiz', {
       this.save();
       this.syncView();
     },
-    resetProgress(hard) {
+    // 仅重置当前错题集题目的本轮状态；温和模式保留统计与错题本，彻底模式只清这些题的统计/错题记录。
+    resetWrongProgress(hard) {
+      clearAutoNextTimer();
+      const filters = useFiltersStore();
+      const st = this.st;
+      const ids = Object.keys(st.wrong || {}).map(Number)
+        .filter(id => Number.isInteger(id) && id > 0 && st.wrong[id]);
+      ids.forEach(id => {
+        delete st.done[id];
+        delete st.revealed[id];
+        delete st.picks[id];
+        delete st.notes[id];
+        if (hard) {
+          delete st.attempts[id];
+          delete st.right[id];
+          delete st.wrong[id];
+        } else {
+          // 温和重置保留错题本与统计，但清掉已掌握标记，让错题重新回到「剩余错题」可刷。
+          delete st.right[id];
+        }
+      });
+      // 只释放错题相关的会话保留：停在错题集合时清空本会话暂留（含已做对移出错题的题），
+      // 其它集合只剔除当前错题 id，避免波及普通剩余题的保留态。
+      if (this.isWrongCollection) filters.clearSessionKeptFor(this.activeKey);
+      else if (ids.length) filters.clearSessionKeptIds(this.activeKey, ids);
+      // 正停在错题集合时回到第一题重新刷；其它集合保持当前题号、普通进度与模考状态。
+      if (this.isWrongCollection) {
+        st.idx = 0;
+        if (ids.includes(Number(st.lastId))) st.lastId = 0;
+      }
+      filters.heldId = 0;
+      filters.answerHiddenId = 0;
+      filters.roundEnded = false;
+      filters.verdict = null;
+      this.judgeReset();
+      preparedQuestionKey = '';
+      refreshOptionOrder();
+      useBankStore().markNeedReload();
+      this.invalidateJumpIndex();
+      this.save();
+      this.syncView();
+      return true;
+    },
+    resetProgress(hard, scope) {
       clearAutoNextTimer();
       if (!this.active) return false;
+      if (scope === 'wrong') return this.resetWrongProgress(!!hard);
       const filters = useFiltersStore();
       filters.clearSessionKeptFor(this.activeKey);
       this.st.done = {};
@@ -874,21 +1000,55 @@ export const useQuizStore = defineStore('quiz', {
       this.judgeReset();
       preparedQuestionKey = '';
       if (hard) { this.st.attempts = {}; this.st.right = {}; this.st.wrong = {}; }
+      // 重刷同步换一组选项乱序盐，避免同会话再次刷到相同选项顺序。
+      refreshOptionOrder();
       this.resetView();
       this.save();
       this.syncView();
       return true;
     },
-    finalizeReset(hard, backup) {
-      if (hard && !globalConfirm('彻底重置会清空全部答题统计、已掌握和错题本，确定继续？')) return false;
+    finalizeReset(hard, backup, scope) {
+      const targetScope = scope === 'wrong' ? 'wrong' : 'all';
+      const fromDone = !!this.resetFromDone;
+      if (hard) {
+        const tip = targetScope === 'wrong'
+          ? '彻底重置仅会清空当前错题集内题目的答题统计、已掌握和错题记录，不影响其他题目，确定继续？'
+          : '彻底重置会清空全部答题统计、已掌握和错题本，确定继续？';
+        if (!globalConfirm(tip)) return false;
+      }
       if (backup) {
         try { downloadRecordText(this.buildRecordText(), this.subject ? this.subject.name : ''); } catch (e) {}
       }
+      this.resetFromDone = false;
       this.ui.closeModal('reset');
-      const ok = this.resetProgress(!!hard);
-      if (ok) this.ui.showToast(hard
-        ? '已彻底重置本机刷题记录（答题统计、已掌握和错题本已清空）'
-        : '已重新开始刷题（答题统计、已掌握和错题本已保留）', 'ok');
+      const ok = this.resetProgress(!!hard, targetScope);
+      // 完成卡「再刷一轮」：确认后按范围切回对应集合从第 1 题重刷，types/kw 等当前筛选保持不动。
+      if (ok && fromDone) {
+        const nextColl = targetScope === 'wrong' ? 'wrongRemain' : 'remain';
+        if (this.st.collection !== nextColl) {
+          this.st.collection = nextColl;
+          this.filters.clearSessionKeptFor(this.activeKey);
+        }
+        this.resetView();
+        this.save();
+        this.syncView();
+      }
+      if (ok) {
+        let msg = '已重新开始刷题（答题统计、已掌握和错题本已保留）';
+        if (targetScope === 'wrong') {
+          msg = hard
+            ? '已彻底重置错题集记录（其他题目的进度与统计已保留）'
+            : '已重置错题集刷题状态（错题已放回「剩余错题」，其他题目进度已保留）';
+        } else if (hard) {
+          msg = '已彻底重置本机刷题记录（答题统计、已掌握和错题本已清空）';
+        }
+        if (fromDone) {
+          msg = targetScope === 'wrong'
+            ? '已开始新一轮：错题已放回「剩余错题」，当前题型筛选已保留'
+            : '已开始新一轮：已跳回「剩余题」，当前题型筛选已保留';
+        }
+        this.ui.showToast(msg, 'ok');
+      }
       return ok;
     },
     restartRound() { return this.resetProgress(false); },
@@ -912,7 +1072,12 @@ export const useQuizStore = defineStore('quiz', {
     // 交卷卡片的三个入口：再来一轮 / 背题看 / 去看错题集合（后两者走模式切换确认流程）。
     afterExamAgain() { this.restartExam(); },
     afterExamMem() { this.requestModeSwitch('mem'); },
-    afterExamWrong() { this.requestModeSwitch('quiz', () => { this.st.collection = 'wrong'; }); },
+    afterExamWrong() {
+      this.requestModeSwitch('quiz', () => {
+        this.filters.clearSessionKeptFor(this.activeKey);
+        this.st.collection = 'wrong';
+      });
+    },
 
     // ---------- 题号跳转（实现已下沉到 jump.js，这里保留同名薄门面） ----------
     // 转发前确保宿主已绑定：jump store 的网格计算 / 定位要靠 quizHost 取 poolList/bank/ensureWindowAt/save/syncView。
@@ -935,18 +1100,28 @@ export const useQuizStore = defineStore('quiz', {
     openHelp() { return this.ui.openHelp(); },
     openStatsModal() { return this.ui.openStatsModal(); },
     // 重置确认弹窗强耦合 resetHard/resetBackup/finalizeReset，保留在核心，复用 ui.focusEl 聚焦取消按钮。
-    openResetModal() {
+    // opts.fromDone=true 表示来自完成卡「再刷一轮」，确认后按范围联动切回 remain / wrongRemain。
+    openResetModal(opts) {
       if (!this.ui.openModal('reset')) return false;
       this.resetHard = false;
       this.resetBackup = true;
+      // 当前正看错题/剩余错题时默认只重刷错题集，其余情况默认全部题目。
+      this.resetScope = this.isWrongCollection ? 'wrong' : 'all';
+      this.resetFromDone = !!(opts && opts.fromDone);
       this.focusEl('resetCancel');
       return true;
     },
+    // 完成卡「再刷一轮」入口：复用重置弹窗并按当前集合预选范围。
+    openDoneAgainModal() { return this.openResetModal({ fromDone: true }); },
     resetAction(action) {
       if (action === 'open') return this.openResetModal();
-      if (action === 'cancel' || action === 'close') { this.ui.closeModal('reset'); return false; }
+      if (action === 'cancel' || action === 'close') {
+        this.resetFromDone = false;
+        this.ui.closeModal('reset');
+        return false;
+      }
       if (action !== 'confirm') return false;
-      return this.finalizeReset(this.resetHard, this.resetBackup);
+      return this.finalizeReset(this.resetHard, this.resetBackup, this.resetScope);
     },
     // uiAction('reset') 会经宿主落盘，转发前先确保宿主已绑定。
     openUiModal() { return this.ui.openUiModal(); },
@@ -993,7 +1168,10 @@ export const useQuizStore = defineStore('quiz', {
       if (!preset) return false;
       const nextMode = preset.mode;
       const apply = () => {
-        if (preset.collection) this.st.collection = preset.collection;
+        if (preset.collection) {
+          if (this.st.collection !== preset.collection) this.filters.clearSessionKeptFor(this.activeKey);
+          this.st.collection = preset.collection;
+        }
         this.resetView();
         this.save();
       };
@@ -1031,6 +1209,8 @@ export const useQuizStore = defineStore('quiz', {
     stopAutoSyncTimer() { return useCloudStore().stopAutoSyncTimer(); },
     applyAutoSync() { return useCloudStore().applyAutoSync(); },
     async triggerAutoSyncNow() { return useCloudStore().triggerAutoSyncNow(); },
+    triggerAutoSyncOnLeave() { return useCloudStore().triggerAutoSyncOnLeave(); },
+    triggerAutoSyncOnResume() { return useCloudStore().triggerAutoSyncOnResume(); },
 
     // ---------- 渲染辅助（模板可直接调用的纯函数） ----------
     answerModeLabel(mode) { return answerModeName(mode); },
@@ -1049,6 +1229,9 @@ export function resetQuizModuleForTest() {
   clearAutoNextTimer();
   // 会话保留集是 filters.js 的模块级 Set，不随 Pinia 重建，跨用例必须手动清空。
   useFiltersStore().clearAllSessionKept();
+  // 选项乱序开关、盐与缓存同样属于模块级资源，跨用例复位避免顺序串扰。
+  setOptionShuffle(true);
+  refreshOptionOrder();
   // 题库窗口的随机排序盐 / AbortController / 在途 Promise 已迁到 bank.js，统一由 resetBankForTest() 清理。
   resetBankForTest();
   // 模考的 AbortController / 在途 Promise / 题号缓存 / 组卷盐已迁到 exam.js，统一由 resetExamForTest() 清理。

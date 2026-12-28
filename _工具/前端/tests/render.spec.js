@@ -69,6 +69,8 @@ describe('上下文行与状态卡', () => {
     expect(vm.title).toContain('本轮已刷完');
     expect(vm.stats).toBe('已做 1 题 · 正确 1 题 · 错题 1 题');
     expect(vm.lines.length).toBeGreaterThan(0);
+    const filtered = doneCardView(Object.assign(st(), { collection: 'remain' }), '题目 70');
+    expect(filtered.lines.join('')).toContain('题目已刷完');
   });
 
   it('空池文案按集合拆分多行', () => {

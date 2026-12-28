@@ -72,15 +72,19 @@ export function emptyCardView(st, kw) {
 }
 
 // 完成卡统计口径保持本科目历史（attempts / right / wrong 全量）。
+// 带关键词进入结束页时给筛选后的刷完文案，避免误用「当前筛选条件下没有题目」的空池提示。
 export function doneCardView(st, kw) {
   const attempts = st.attempts || {};
   const doneN = Object.keys(attempts).filter(id => +((attempts[id] || {}).total) > 0).length;
   const rightN = Object.keys(st.right || {}).length;
   const wrongN = Object.keys(st.wrong || {}).length;
+  const lines = kw
+    ? ['当前筛选条件下的题目已刷完，可以切到「全部题目」或去「错题集」复习。']
+    : emptyPoolLines(st, kw);
   return {
     kind: 'done',
     title: '🎉 本轮已刷完',
-    lines: emptyPoolLines(st, kw),
+    lines,
     stats: `已做 ${doneN} 题 · 正确 ${rightN} 题 · 错题 ${wrongN} 题`,
   };
 }

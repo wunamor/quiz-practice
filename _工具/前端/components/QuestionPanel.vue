@@ -165,9 +165,9 @@ function onNoteInput(e) {
   quiz.syncNoteInput(e.target);
 }
 
+// 完成卡「再刷一轮」：不直接重置，先复用重置确认弹窗（按当前集合预选范围）。
 function onDoneAgain() {
-  quiz.restartRound();
-  quiz.syncView();
+  quiz.openDoneAgainModal();
 }
 
 function onMainAction(action) {

@@ -12,6 +12,8 @@ export const useFiltersStore = defineStore('filters', {
     pointSearch: '',
     heldId: 0,
     answerHiddenId: 0,
+    // 剩余题 / 剩余错题在最后一题继续下一题后显式进入结束页的会话态；不持久化，改筛选/重置等路径复位。
+    roundEnded: false,
     filterOpen: false,
     // 判题即时反馈（旧模板 window.__v）：{id, ok, picked, ans, text?, mode?}
     verdict: null,
@@ -30,6 +32,29 @@ export const useFiltersStore = defineStore('filters', {
     },
     sessionKeptHas(subjectKey, id) {
       return this.keptTick >= 0 && !!subjectKey && sessionKept.has(`${subjectKey}:${id}`);
+    },
+    // 列出某科目当前会话保留的题号：错题集合查询需把这些题继续作为显式 ids 补回。
+    sessionKeptIdsFor(subjectKey) {
+      if (!subjectKey || this.keptTick < 0) return [];
+      const prefix = `${subjectKey}:`;
+      const out = [];
+      sessionKept.forEach(k => {
+        const raw = String(k);
+        if (!raw.startsWith(prefix)) return;
+        const id = Number(raw.slice(prefix.length));
+        if (Number.isInteger(id) && id > 0) out.push(id);
+      });
+      return out.sort((a, b) => a - b);
+    },
+    // 按题号剔除会话保留项：仅重刷错题集时只释放错题相关的保留态，不影响普通剩余题。
+    clearSessionKeptIds(subjectKey, ids) {
+      if (!subjectKey || !Array.isArray(ids) || !ids.length) return 0;
+      let n = 0;
+      ids.forEach(id => {
+        if (sessionKept.delete(`${subjectKey}:${id}`)) n++;
+      });
+      if (n) this.keptTick += 1;
+      return n;
     },
     clearSessionKeptFor(key) {
       const prefix = String(key || '') + ':';
@@ -67,6 +92,7 @@ export const useFiltersStore = defineStore('filters', {
       this.verdict = null;
       this.heldId = 0;
       this.answerHiddenId = 0;
+      this.roundEnded = false;
     },
   },
 });

@@ -257,7 +257,7 @@ describe('翻页边界提示', () => {
     expect(ui.toast.text).toContain('共 1 题');
   });
 
-  it('动态剩余题集合的最后一题点下一题同样提示', async () => {
+  it('动态剩余题集合的最后一题点下一题进入本轮已刷完结束页', async () => {
     const ui = useUiStore();
     quiz.setCollection('remain');
     await whenIdle();
@@ -267,8 +267,11 @@ describe('翻页边界提示', () => {
     expect(quiz.poolList.length).toBe(1);
     quiz.next();
     expect(quiz.st.idx).toBe(0);
-    expect(ui.toastVisible).toBe(true);
-    expect(ui.toast.text).toContain('已经到最后一题');
+    expect(quiz.filters.roundEnded).toBe(true);
+    expect(quiz.roundFinished).toBe(true);
+    expect(quiz.boxView.kind).toBe('done');
+    expect(quiz.boxView.title).toContain('本轮已刷完');
+    expect(ui.toastVisible).toBe(false);
   });
 
   it('剩余题空池仍优先显示已刷完提示而非最后一题', async () => {
@@ -475,5 +478,134 @@ describe('体验优化回归', () => {
     } finally {
       window.history.replaceState(null, '', prevUrl);
     }
+  });
+});
+
+describe('错题集会话保留回归', () => {
+  it('错题集做对后保留可回看，切集合并重载后才过滤', async () => {
+    const progress = useProgressStore();
+    const filters = useFiltersStore();
+    const q1 = quiz.poolList[0];
+    const q2 = quiz.poolList[8];
+    progress.recordAttempt(q1, false, 'B');
+    progress.recordAttempt(q2, false, 'B');
+    quiz.setWrongSort('id');
+    quiz.setCollection('wrong');
+    await whenIdle();
+    expect(quiz.poolList.map(q => q.id)).toEqual([q1.id, q2.id]);
+    quiz.st.idx = 0;
+    quiz.syncView();
+    quiz.judge(q1.answerLetters.split(''));
+    expect(quiz.st.wrong[q1.id]).toBeFalsy();
+    expect(filters.sessionKeptHas(quiz.activeKey, q1.id)).toBe(true);
+    expect(quiz.poolList.map(q => q.id)).toContain(q1.id);
+    expect(quiz.currentQuestion.id).toBe(q1.id);
+    quiz.next();
+    await whenIdle();
+    expect(quiz.currentQuestion.id).toBe(q2.id);
+    quiz.prev();
+    await whenIdle();
+    expect(quiz.currentQuestion.id).toBe(q1.id);
+    // 主动切集合清空会话保留；回到错题集时已做对的题按持久化结果移出。
+    quiz.setCollection('all');
+    await whenIdle();
+    expect(filters.sessionKeptHas(quiz.activeKey, q1.id)).toBe(false);
+    quiz.setCollection('wrong');
+    await whenIdle();
+    expect(quiz.poolList.map(q => q.id)).not.toContain(q1.id);
+    expect(quiz.poolList.map(q => q.id)).toContain(q2.id);
+  });
+
+  it('剩余错题填空题做对后保留，重载查询仍显式带回该题', async () => {
+    const progress = useProgressStore();
+    const filters = useFiltersStore();
+    const blank = quiz.poolList.find(q => q.type === 'blank');
+    progress.recordAttempt(blank, false, '错填');
+    quiz.setCollection('wrongRemain');
+    await whenIdle();
+    expect(quiz.currentQuestion.id).toBe(blank.id);
+    quiz.judgeBlank(blank, 'communicative');
+    expect(filters.sessionKeptHas(quiz.activeKey, blank.id)).toBe(true);
+    expect(quiz.poolList.map(q => q.id)).toContain(blank.id);
+    expect(useBankStore().wrongIdsFor('wrongRemain')).toContain(blank.id);
+    quiz.startBankReload();
+    await whenIdle();
+    expect(quiz.poolList.map(q => q.id)).toContain(blank.id);
+    // 仅错题集重刷必须清掉这类已移出错题但会话暂留的题，避免重置后仍残留在剩余错题列表。
+    quiz.resetProgress(false, 'wrong');
+    await whenIdle();
+    expect(filters.sessionKeptHas(quiz.activeKey, blank.id)).toBe(false);
+    expect(quiz.poolList.map(q => q.id)).not.toContain(blank.id);
+  });
+
+  it('错题集 markByKey 自评后不瞬移消失，可翻到下一题再返回', async () => {
+    const progress = useProgressStore();
+    const filters = useFiltersStore();
+    const first = quiz.poolList.find(q => q.id === 1);
+    const last = quiz.poolList.find(q => q.id === 9);
+    const short = quiz.poolList.find(q => q.type === 'short');
+    progress.recordAttempt(first, false, 'B');
+    progress.recordAttempt(short, false, '');
+    progress.recordAttempt(last, false, 'B');
+    quiz.setWrongSort('id');
+    quiz.setCollection('wrong');
+    await whenIdle();
+    expect(quiz.poolList.map(q => q.id)).toEqual([1, 5, 9]);
+    quiz.st.idx = 1;
+    quiz.syncView();
+    expect(quiz.currentQuestion.id).toBe(short.id);
+    quiz.markByKey(true);
+    expect(quiz.st.right[short.id]).toBe(1);
+    expect(filters.sessionKeptHas(quiz.activeKey, short.id)).toBe(true);
+    expect(quiz.poolList.map(q => q.id)).toContain(short.id);
+    expect(quiz.currentQuestion.id).toBe(last.id);
+    quiz.prev();
+    await whenIdle();
+    expect(quiz.currentQuestion.id).toBe(short.id);
+  });
+
+  it('错题集标记掌握与手动标星均写入会话保留', async () => {
+    const progress = useProgressStore();
+    const filters = useFiltersStore();
+    const q1 = quiz.poolList[0];
+    const q2 = quiz.poolList[1];
+    progress.recordAttempt(q1, false, 'B');
+    progress.recordAttempt(q2, false, 'B');
+    quiz.setWrongSort('id');
+    quiz.setCollection('wrong');
+    await whenIdle();
+    quiz.st.idx = 0;
+    quiz.syncView();
+    quiz.markMastered(q1);
+    expect(quiz.st.wrong[q1.id]).toBeFalsy();
+    expect(filters.sessionKeptHas(quiz.activeKey, q1.id)).toBe(true);
+    expect(quiz.poolList.map(q => q.id)).toContain(q1.id);
+    quiz.st.idx = 1;
+    quiz.syncView();
+    expect(quiz.currentQuestion.id).toBe(q2.id);
+    quiz.markStar(q2);
+    expect(filters.sessionKeptHas(quiz.activeKey, q2.id)).toBe(true);
+    expect(quiz.poolList.map(q => q.id)).toContain(q2.id);
+  });
+
+  it('剩余题标记掌握后当前会话也保留', async () => {
+    const filters = useFiltersStore();
+    quiz.setCollection('remain');
+    await whenIdle();
+    const q = quiz.currentQuestion;
+    quiz.markMastered(q);
+    expect(filters.sessionKeptHas(quiz.activeKey, q.id)).toBe(true);
+    expect(quiz.poolList.map(item => item.id)).toContain(q.id);
+  });
+
+  it('会话保留按题号精确清除，不影响同科其它保留题', () => {
+    const filters = useFiltersStore();
+    filters.sessionKeptAdd('test', 1);
+    filters.sessionKeptAdd('test', 2);
+    expect(filters.sessionKeptIdsFor('test')).toEqual([1, 2]);
+    expect(filters.clearSessionKeptIds('test', [1])).toBe(1);
+    expect(filters.sessionKeptIdsFor('test')).toEqual([2]);
+    expect(filters.sessionKeptHas('test', 1)).toBe(false);
+    expect(filters.sessionKeptHas('test', 2)).toBe(true);
   });
 });

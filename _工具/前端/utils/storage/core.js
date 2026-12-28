@@ -34,13 +34,14 @@ const global = globalThis;
     return {compact: !!raw.compact, modules, updatedAt};
   }
 
-  // 刷题行为配置：「答对后自动移出错题集」开关默认开启保持老版本行为；填空判定模式默认宽松。
-  // 只接受已知值，脏数据/缺省一律回落到默认值。
+  // 刷题行为配置：「答对后自动移出错题集」「选项乱序」开关默认开启以保持老版本行为；填空判定模式默认宽松。
+  // 只接受已知值，脏数据/缺省（含旧存档无该字段）一律回落到默认值。
   function normalizeOpts(raw) {
     const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
     return {
       dropWrongOnCorrect: typeof src.dropWrongOnCorrect === 'boolean' ? src.dropWrongOnCorrect : true,
       answerMode: src.answerMode === 'strict' ? 'strict' : 'lenient',
+      shuffleOptions: typeof src.shuffleOptions === 'boolean' ? src.shuffleOptions : true,
       optsAt: Number.isFinite(+src.optsAt) ? Math.max(0, +src.optsAt) : 0,
     };
   }
@@ -195,7 +196,12 @@ const global = globalThis;
   // 深拷贝行为配置，避免合并后两端对象互相引用。
   function copyOpts(o) {
     const n = normalizeOpts(o);
-    return {dropWrongOnCorrect: n.dropWrongOnCorrect, answerMode: n.answerMode, optsAt: n.optsAt};
+    return {
+      dropWrongOnCorrect: n.dropWrongOnCorrect,
+      answerMode: n.answerMode,
+      shuffleOptions: n.shuffleOptions,
+      optsAt: n.optsAt,
+    };
   }
 
   // 合并行为配置：optsAt 更新的一边生效；时间相同保留本机（与 pickNewerUi 同策略）。

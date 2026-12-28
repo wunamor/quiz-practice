@@ -7,6 +7,7 @@ import { useCloudStore, resetCloudForTest } from '../stores/cloud.js';
 import { useProgressStore } from '../stores/progress.js';
 import { useUiStore } from '../stores/ui.js';
 import { useExamStore } from '../stores/exam.js';
+import { optionOrder } from '../utils/quiz.js';
 
 let env = null;
 let quiz = null;
@@ -486,5 +487,126 @@ describe('自动备份', () => {
     expect(quiz.effectiveUi.modules.stat).toBe(false);
     expect(document.body.getAttribute('data-ui-hide') || '').toContain('stat');
     expect(quiz.boxView).toBe(beforeBox);
+  });
+});
+
+describe('前后台切换自动备份与选项开关云合并', () => {
+  async function loginAndSync() {
+    await boot();
+    await cloud.doAuth('tester', 'password123');
+    quiz.applyModeSwitch('quiz');
+    await whenIdle();
+    quiz.save();
+    await cloud.runSync();
+  }
+  const puts = () => env.api.calls.filter(c => c.method === 'PUT').length;
+
+  it('切后台 pagehide 会取消草稿防抖、立即落盘快照并同步云端', async () => {
+    await loginAndSync();
+    expect(puts()).toBeGreaterThan(0);
+    const beforePuts = puts();
+    const beforeSnaps = quiz.active.snaps.list().length;
+    quiz.saveNoteDraft(1, '手机后台草稿');
+    await quiz.triggerAutoSyncOnLeave();
+    await whenIdle();
+    expect(JSON.parse(localStorage.getItem('xxtquiz::test')).notes['1']).toBe('手机后台草稿');
+    expect(quiz.active.snaps.list().length).toBeGreaterThan(beforeSnaps);
+    expect(puts()).toBe(beforePuts + 1);
+    const rec = env.api.state.records.get('test');
+    expect(rec.version).toBe(2);
+    expect(rec.state.notes['1']).toBe('手机后台草稿');
+    expect(cloud.getManager().readMeta().dirty).toBe(false);
+    // 草稿防抖已被取消：时间推进不再补发一次保存/上传。
+    await vi.advanceTimersByTimeAsync(1000);
+    await whenIdle();
+    expect(puts()).toBe(beforePuts + 1);
+    expect(cloud.getManager().readMeta().dirty).toBe(false);
+  });
+
+  it('未登录时切后台只落盘并写本地快照，不上传云端', async () => {
+    await boot();
+    quiz.applyModeSwitch('quiz');
+    await whenIdle();
+    const beforePuts = puts();
+    const beforeSnaps = quiz.active.snaps.list().length;
+    quiz.saveNoteDraft(1, '未登录草稿');
+    await quiz.triggerAutoSyncOnLeave();
+    await whenIdle();
+    expect(JSON.parse(localStorage.getItem('xxtquiz::test')).notes['1']).toBe('未登录草稿');
+    expect(quiz.active.snaps.list().length).toBeGreaterThan(beforeSnaps);
+    expect(puts()).toBe(beforePuts);
+  });
+
+  it('关闭自动备份后前后台切换只落盘/快照，不触发云端同步', async () => {
+    await loginAndSync();
+    quiz.setAutoSync(false);
+    await whenIdle();
+    const beforePuts = puts();
+    const beforeSnaps = quiz.active.snaps.list().length;
+    quiz.saveNoteDraft(1, '关闭自动备份草稿');
+    await quiz.triggerAutoSyncOnLeave();
+    await quiz.triggerAutoSyncOnResume();
+    await whenIdle();
+    expect(JSON.parse(localStorage.getItem('xxtquiz::test')).notes['1']).toBe('关闭自动备份草稿');
+    expect(quiz.active.snaps.list().length).toBeGreaterThan(beforeSnaps);
+    expect(puts()).toBe(beforePuts);
+  });
+
+  it('前后台切换 10 秒内只自动同步一轮，超窗后可再次同步', async () => {
+    await loginAndSync();
+    const base = puts();
+    quiz.st.notes[1] = '第一次';
+    quiz.save();
+    await quiz.triggerAutoSyncOnLeave();
+    await whenIdle();
+    expect(puts()).toBe(base + 1);
+    quiz.st.notes[1] = '第二次';
+    quiz.save();
+    await quiz.triggerAutoSyncOnResume();
+    await quiz.triggerAutoSyncOnLeave();
+    await whenIdle();
+    expect(puts()).toBe(base + 1);
+    expect(JSON.parse(localStorage.getItem('xxtquiz::test')).notes['1']).toBe('第二次');
+    await vi.advanceTimersByTimeAsync(10001);
+    await quiz.triggerAutoSyncOnResume();
+    await whenIdle();
+    expect(puts()).toBe(base + 2);
+    expect(env.api.state.records.get('test').state.notes['1']).toBe('第二次');
+  });
+
+  it('离开与恢复并发触发时防重锁只发一轮同步', async () => {
+    await loginAndSync();
+    const base = puts();
+    quiz.st.notes[1] = '并发';
+    quiz.save();
+    const p1 = quiz.triggerAutoSyncOnLeave();
+    const p2 = quiz.triggerAutoSyncOnResume();
+    await Promise.all([p1, p2]);
+    await whenIdle();
+    expect(puts()).toBe(base + 1);
+  });
+
+  it('自动合并带回远端 opts.shuffleOptions=false 时关闭乱序并立即按原序重绘题卡', async () => {
+    await loginAndSync();
+    const beforeBox = quiz.boxView;
+    const q = quiz.currentQuestion;
+    expect(q.id).toBe(1);
+    expect(optionOrder(q, 'test')).not.toEqual(['A', 'B', 'C', 'D']);
+    expect(beforeBox.options.map(o => o.canon)).not.toEqual(['A', 'B', 'C', 'D']);
+    env.api.state.records.set('test', {
+      version: 2, size_bytes: 80,
+      state: {
+        opts: { shuffleOptions: false, dropWrongOnCorrect: true, answerMode: 'lenient', optsAt: 9999 },
+      },
+    });
+    quiz.st.notes[55] = '本机';
+    quiz.save();
+    await quiz.triggerAutoSyncNow();
+    await whenIdle();
+    expect(quiz.st.opts.shuffleOptions).toBe(false);
+    expect(quiz.st.notes[55]).toBe('本机');
+    expect(optionOrder(q, 'test')).toEqual(['A', 'B', 'C', 'D']);
+    expect(quiz.boxView.options.map(o => o.canon)).toEqual(['A', 'B', 'C', 'D']);
+    expect(quiz.boxView).not.toBe(beforeBox);
   });
 });

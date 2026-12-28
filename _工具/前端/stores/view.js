@@ -134,8 +134,14 @@ export const useViewStore = defineStore('view', {
         return;
       }
       const a = bank.poolList;
+      const filters = useFiltersStore();
+      // 剩余题/剩余错题在最后一题继续下一题后显式置 roundEnded：池内仍有会话回看的题，但视图按结束页渲染。
+      if (filters.roundEnded && host && typeof host.isRoundFinished === 'function' && host.isRoundFinished()) {
+        this.renderEmptyView(m);
+        return;
+      }
       if (!a.length) { this.renderEmptyView(m); return; }
-      if (useFiltersStore().anchorRestore > 0 && st.idx >= a.length) {
+      if (filters.anchorRestore > 0 && st.idx >= a.length) {
         this.setStatusView(m, '正在恢复存档进度…', '正在恢复存档进度…', '正在恢复存档进度…');
         return;
       }

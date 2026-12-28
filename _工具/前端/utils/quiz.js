@@ -8,8 +8,27 @@ export function isShort(q) { return !['single', 'multi', 'judge'].includes(q && 
 export function typeGroup(q) { return isShort(q) ? 'short' : q.type; }
 
 // ---- 选项乱序：按题目 UID 固定，跨科目同题号不会共享顺序 ----
-const OPT_SALT = Math.random().toString(36).slice(2);
+let OPT_SALT = Math.random().toString(36).slice(2);
+let optShuffleEnabled = true;
 const optOrderCache = new Map();
+
+// 重刷/重新开启选项乱序时换盐并清缓存：同一会话内再次加载也会重新洗牌。
+export function refreshOptionOrder() {
+  OPT_SALT = Math.random().toString(36).slice(2);
+  optOrderCache.clear();
+}
+
+// 当前选项乱序模块开关（供 store 同步时判断是否发生变化）。
+export function isOptionShuffleOn() { return optShuffleEnabled; }
+
+// 切换选项乱序开关：关闭时严格按题库原顺序；从关闭重新打开时换盐重洗。
+export function setOptionShuffle(on) {
+  const next = on !== false;
+  if (next === optShuffleEnabled) return optShuffleEnabled;
+  optShuffleEnabled = next;
+  if (next) refreshOptionOrder();
+  return optShuffleEnabled;
+}
 
 export function hashSeed(str) {
   let h = 2166136261 >>> 0;
@@ -29,7 +48,7 @@ export function seededRng(seed) {
 
 export function optionOrder(q, subjectKey) {
   const origin = (q.options || []).map(o => o.key);
-  if (origin.length < 2 || q.type === 'judge') return origin;
+  if (origin.length < 2 || q.type === 'judge' || !optShuffleEnabled) return origin;
   const cacheKey = q.uid || (subjectKey ? subjectKey + ':' : '') + q.id;
   if (optOrderCache.has(cacheKey)) return optOrderCache.get(cacheKey);
   const order = origin.slice();

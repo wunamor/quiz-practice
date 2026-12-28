@@ -141,6 +141,12 @@ export function createShortcutHandler() {
       else if (k === 'arrowleft' || k === 'k') { e.preventDefault(); quiz.prev(); }
       return;
     }
+    if (filters.roundEnded) {
+      // 剩余题/剩余错题结束页：左右方向键沿用刷题页翻页语义，其余答题快捷键不误改最后一题。
+      if (k === 'arrowright' || k === 'j') { e.preventDefault(); quiz.next(); }
+      else if (k === 'arrowleft' || k === 'k') { e.preventDefault(); quiz.prev(); }
+      return;
+    }
     const q = quiz.currentQuestion;
     if (!q) {
       // 空池（本轮已刷完）下 →/j 仍走 next()，由完成态判定给轻提示。

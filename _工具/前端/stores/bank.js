@@ -59,15 +59,18 @@ export const useBankStore = defineStore('bank', {
       }
       if (st.collection !== 'all') {
         const coll = st.collection;
-        const dynamic = coll === 'remain' || coll === 'wrong' || coll === 'wrongRemain';
         a = a.filter(q => {
+          // 动态集合（剩余题/错题/剩余错题）把本会话保留的题继续留在池内，刷新或切集合后才过滤。
+          const kept = coll === 'remain' || coll === 'wrong' || coll === 'wrongRemain'
+            ? s.filters.sessionKeptHas(s.activeKey, q.id)
+            : false;
           let hit;
-          if (coll === 'remain') hit = s.filters.sessionKeptHas(s.activeKey, q.id) || (!st.right[q.id] && !st.wrong[q.id]);
-          else if (coll === 'wrong') hit = !!st.wrong[q.id];
-          else if (coll === 'wrongRemain') hit = !!st.wrong[q.id] && !st.right[q.id];
+          if (coll === 'remain') hit = kept || (!st.right[q.id] && !st.wrong[q.id]);
+          else if (coll === 'wrong') hit = kept || !!st.wrong[q.id];
+          else if (coll === 'wrongRemain') hit = kept || (!!st.wrong[q.id] && !st.right[q.id]);
           else if (coll === 'hot') hit = q.count > 1;
           else hit = true;
-          return hit || (dynamic && q.id === s.filters.heldId);
+          return hit;
         });
       }
       const kw = (s.filters.kw || '').trim().toLowerCase();
@@ -125,12 +128,16 @@ export const useBankStore = defineStore('bank', {
       return this.remainExcludeIds().filter(id => !this.filters.sessionKeptHas(key, id));
     },
     wrongIdsFor(collection) {
-      const ids = Object.keys(this.st.wrong || {}).map(Number).filter(id => {
-        if (!Number.isInteger(id) || id <= 0 || !this.st.wrong[id]) return false;
-        if (collection === 'wrongRemain') return !this.st.right[id];
-        return true;
+      const key = this.activeKey;
+      const ids = new Set();
+      Object.keys(this.st.wrong || {}).map(Number).forEach(id => {
+        if (!Number.isInteger(id) || id <= 0 || !this.st.wrong[id]) return;
+        if (collection === 'wrongRemain' && this.st.right[id]) return;
+        ids.add(id);
       });
-      return wrongSortList(ids.map(id => ({ id })), this.st.wrongSort, this.st).map(q => q.id);
+      // 本会话刚做对/标记掌握而被移出错题集的题仍按显式 ids 保留，直到刷新、切集合或重置。
+      this.filters.sessionKeptIdsFor(key).forEach(id => ids.add(id));
+      return wrongSortList(Array.from(ids).map(id => ({ id })), this.st.wrongSort, this.st).map(q => q.id);
     },
     sortWrongIds(ids) { return wrongSortList(ids.map(id => ({ id })), this.st.wrongSort, this.st).map(q => q.id); },
 

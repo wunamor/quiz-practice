@@ -333,6 +333,7 @@ export const useJumpStore = defineStore('jump', {
       filters.verdict = null;
       filters.heldId = 0;
       filters.answerHiddenId = 0;
+      filters.roundEnded = false;
       this.st.idx = pIdx;
       if (host) { host.save(); host.syncView(); }
       ui.closeModal('jump');

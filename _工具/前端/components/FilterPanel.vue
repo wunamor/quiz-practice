@@ -95,33 +95,75 @@
       </div>
     </div>
     <div class="filter-practice">
-      <label class="chk">
-        <input type="checkbox" id="cfgDropWrong" :checked="progress.dropWrongOnCorrect" @change="quiz.setDropWrongOnCorrect($event.target.checked)">
-        <span>答对后自动移出错题集</span>
-      </label>
-      <span class="filter-practice-note">关闭后答对仍计入「已掌握」，题目保留在错题集，可用 <kbd>S</kbd> 手动移出</span>
-      <label class="filter-select">填空判定
-        <select id="cfgAnswerMode" aria-label="填空自动判定模式" :value="progress.answerMode" @change="quiz.setAnswerMode($event.target.value)">
-          <option value="lenient">宽松（忽略大小写、标点和空白）</option>
-          <option value="strict">严格（仅合并连续空白）</option>
-        </select>
-      </label>
-      <span class="filter-practice-note">仅对填空题生效；答对自动进入下一题，答错加入错题集</span>
-      <label class="chk">
-        <input type="checkbox" id="cfgAutoSync" :checked="autoSyncOn" @change="quiz.setAutoSync($event.target.checked)">
-        <span>自动备份（本地快照 + 云端同步）</span>
-      </label>
-      <label class="filter-select">间隔
-        <select id="cfgSyncEvery" aria-label="自动云备份间隔" :value="syncEveryValue" @change="quiz.setSyncEvery(Number($event.target.value))">
-          <option value="1">1 分钟</option>
-          <option value="5">5 分钟</option>
-          <option value="15">15 分钟</option>
-          <option value="30">30 分钟</option>
-        </select>
-      </label>
-      <button type="button" id="syncNowBtn" class="link-btn" data-sync="now" @click="quiz.syncNowAction()">立即备份</button>
-      <span id="syncInfo" class="filter-practice-note" role="status">{{ cloud.syncInfo }}</span>
-      <button type="button" id="resetProgressBtn" class="link-btn" data-reset="open" @click="quiz.resetAction('open')">重新刷题…</button>
+      <div class="practice-group practice-group-practice">
+        <div class="practice-item">
+          <div class="practice-item-head">
+            <label class="chk">
+              <input type="checkbox" id="cfgShuffleOptions" :checked="progress.shuffleOptions" @change="quiz.setShuffleOptions($event.target.checked)">
+              <span>选项乱序</span>
+            </label>
+            <HelpTip
+              label="选项乱序说明"
+              content="默认开启；关闭后选项严格按题库原顺序展示（错题集共用此设置）"
+            />
+          </div>
+        </div>
+        <div class="practice-item">
+          <div class="practice-item-head">
+            <label class="chk">
+              <input type="checkbox" id="cfgDropWrong" :checked="progress.dropWrongOnCorrect" @change="quiz.setDropWrongOnCorrect($event.target.checked)">
+              <span>答对后自动移出错题集</span>
+            </label>
+            <HelpTip
+              label="答对后自动移出错题集说明"
+              content="关闭后答对仍计入「已掌握」，题目保留在错题集，可用 S 手动移出"
+            />
+          </div>
+        </div>
+        <div class="practice-item">
+          <div class="practice-item-head practice-item-head-mode">
+            <span class="filter-select-title">填空判定</span>
+            <!-- 标题与控件行分离：移动端 ? 跟随 select 所在行居中，不再相对整块标题+下拉居中。 -->
+            <div class="filter-select-row">
+              <label class="filter-select">
+                <select id="cfgAnswerMode" aria-label="填空自动判定模式" :value="progress.answerMode" @change="quiz.setAnswerMode($event.target.value)">
+                  <option value="lenient">宽松（忽略大小写/标点/空白）</option>
+                  <option value="strict">严格（合并连续空白）</option>
+                </select>
+              </label>
+              <HelpTip
+                label="填空判定说明"
+                content="仅对填空题生效；答对自动进入下一题，答错加入错题集"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="practice-group practice-group-sync">
+        <div class="practice-item practice-item-auto-sync">
+          <label class="chk">
+            <input type="checkbox" id="cfgAutoSync" :checked="autoSyncOn" @change="quiz.setAutoSync($event.target.checked)">
+            <span>自动备份（本地快照 + 云端同步）</span>
+          </label>
+          <span id="syncInfo" class="filter-practice-note" role="status">{{ cloud.syncInfo }}</span>
+        </div>
+        <div class="practice-item practice-item-interval">
+          <label class="filter-select">间隔
+            <select id="cfgSyncEvery" aria-label="自动云备份间隔" :value="syncEveryValue" @change="quiz.setSyncEvery(Number($event.target.value))">
+              <option value="1">1 分钟</option>
+              <option value="5">5 分钟</option>
+              <option value="15">15 分钟</option>
+              <option value="30">30 分钟</option>
+            </select>
+          </label>
+        </div>
+        <div class="practice-item practice-item-now">
+          <button type="button" id="syncNowBtn" class="link-btn" data-sync="now" @click="quiz.syncNowAction()">立即备份</button>
+        </div>
+        <div class="practice-item practice-item-reset">
+          <button type="button" id="resetProgressBtn" class="link-btn" data-reset="open" @click="quiz.resetAction('open')">重新刷题…</button>
+        </div>
+      </div>
     </div>
     <div class="filter-actions">
       <button type="button" id="filterDone" class="primary" data-f="close" @click="ui.filterBarAction('close')">开始刷题 / 收起</button>
@@ -134,6 +176,7 @@
 // 只读展示与筛选状态直连对应子 store；改题型/集合/顺序/模式切换/设置项等核心编排仍走 quiz。
 import { computed, ref, watch } from 'vue';
 import { TYPE_DEFS } from '../utils/constants.js';
+import HelpTip from './HelpTip.vue';
 import { useQuizStore } from '../stores/quiz.js';
 import { useFiltersStore } from '../stores/filters.js';
 import { useProgressStore } from '../stores/progress.js';

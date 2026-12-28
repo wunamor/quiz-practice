@@ -18,7 +18,17 @@ describe('normalizeState', () => {
     expect(s.idx).toBe(0);
     expect(s.kw).toBe('');
     expect(s.sync).toEqual({ auto: true, everyMin: 5, snaps: 10, syncAt: 0 });
-    expect(s.opts).toEqual({ dropWrongOnCorrect: true, answerMode: 'lenient', optsAt: 0 });
+    expect(s.opts).toEqual({ dropWrongOnCorrect: true, answerMode: 'lenient', shuffleOptions: true, optsAt: 0 });
+  });
+
+  it('选项乱序开关：旧存档缺省回落 true，显式 false 保留，脏值回落 true', () => {
+    const legacy = QuizCore.normalizeState({ opts: { dropWrongOnCorrect: false, answerMode: 'strict', optsAt: 5 } });
+    expect(legacy.opts.shuffleOptions).toBe(true);
+    expect(legacy.opts.dropWrongOnCorrect).toBe(false);
+    const off = QuizCore.normalizeState({ opts: { shuffleOptions: false, optsAt: 9 } });
+    expect(off.opts.shuffleOptions).toBe(false);
+    expect(QuizCore.normalizeState({ opts: { shuffleOptions: 'false' } }).opts.shuffleOptions).toBe(true);
+    expect(QuizCore.normalizeState({ opts: { shuffleOptions: 0 } }).opts.shuffleOptions).toBe(true);
   });
 
   it('兼容旧版 wrong 数字结构并补齐尝试次数', () => {
@@ -65,6 +75,17 @@ describe('mergeStates', () => {
     const theirs = QuizCore.normalizeState({ opts: { dropWrongOnCorrect: true, answerMode: 'lenient', optsAt: 7 } });
     const out = QuizCore.mergeStates(mine, theirs);
     expect(out.opts.answerMode).toBe('strict');
+  });
+
+  it('mergeStates 的选项乱序开关也按 optsAt 新者胜', () => {
+    const mine = QuizCore.normalizeState({ opts: { shuffleOptions: false, optsAt: 10 } });
+    const theirs = QuizCore.normalizeState({ opts: { shuffleOptions: true, optsAt: 20 } });
+    expect(QuizCore.mergeStates(mine, theirs).opts.shuffleOptions).toBe(true);
+    const older = QuizCore.normalizeState({ opts: { shuffleOptions: true, optsAt: 5 } });
+    const newerOff = QuizCore.normalizeState({ opts: { shuffleOptions: false, optsAt: 8 } });
+    expect(QuizCore.mergeStates(older, newerOff).opts.shuffleOptions).toBe(false);
+    const sameAtMine = QuizCore.normalizeState({ opts: { shuffleOptions: false, optsAt: 8 } });
+    expect(QuizCore.mergeStates(sameAtMine, older).opts.shuffleOptions).toBe(false);
   });
 
   it('答对默认清掉错题条目，关闭开关时保留', () => {

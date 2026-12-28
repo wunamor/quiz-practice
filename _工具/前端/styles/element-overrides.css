@@ -22,3 +22,56 @@
 .el-dialog__title { color: var(--fg, #e6e9ef); }
 .el-button--primary { --el-button-bg-color: var(--ac, #4c9aff); --el-button-border-color: var(--ac, #4c9aff); }
 .el-input__wrapper, .el-textarea__inner { background: var(--input, #111820); box-shadow: 0 0 0 1px var(--bd, #242c36) inset; color: var(--fg, #e6e9ef); }
+
+/* HelpTip：紧凑圆形 ? 按钮与弹出说明，跟随站内深色主题变量并限制移动端最大宽度。 */
+.help-tip-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  padding: 0;
+  border: 1px solid var(--bd, #242c36);
+  border-radius: 50%;
+  background: var(--input, #111820);
+  color: var(--mut, #8b97a8);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: help;
+}
+.help-tip-btn:hover,
+.help-tip-btn[aria-expanded="true"] {
+  color: var(--fg, #e6e9ef);
+  border-color: var(--ac, #4c9aff);
+  background: var(--card, #171c22);
+}
+.el-popper.help-tip-popper.el-popover {
+  --el-popover-bg-color: var(--card, #171c22);
+  --el-popover-border-color: var(--bd-strong, var(--bd, #242c36));
+  --el-popover-text-color: var(--mut, #8b97a8);
+  --el-popover-padding: 8px 10px;
+  --el-popover-font-size: 12px;
+  --el-popover-border-radius: 8px;
+  max-width: min(280px, calc(100vw - 24px));
+  background: var(--card, #171c22);
+  border-color: var(--bd-strong, var(--bd, #242c36));
+  color: var(--mut, #8b97a8);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, .35);
+}
+.help-tip-popper .help-tip-content {
+  color: var(--mut, #8b97a8);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.help-tip-popper.el-popper .el-popper__arrow::before {
+  background: var(--card, #171c22);
+  border-color: var(--bd-strong, var(--bd, #242c36));
+}
+@media (max-width: 760px) {
+  .help-tip-btn { width: 24px; height: 24px; min-width: 24px; font-size: 13px; }
+}

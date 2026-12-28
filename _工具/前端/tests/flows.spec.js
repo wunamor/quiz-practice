@@ -10,6 +10,9 @@ import { useUiStore } from '../stores/ui.js';
 import { useJumpStore } from '../stores/jump.js';
 import { useBackupStore } from '../stores/backup.js';
 import { ANCHOR_LEAD } from '../utils/constants.js';
+import {
+  displayOptions, hashSeed, optionOrder, seededRng,
+} from '../utils/quiz.js';
 
 let env = null;
 let quiz = null;
@@ -325,12 +328,309 @@ describe('记录备份与重新刷题', () => {
     expect(quiz.resetAction('open')).toBe(true);
     expect(quiz.resetBackup).toBe(true);
     expect(quiz.resetHard).toBe(false);
+    expect(quiz.resetScope).toBe('all');
     const spy = vi.spyOn(globalThis.URL, 'createObjectURL');
     quiz.resetAction('confirm');
     expect(spy).toHaveBeenCalled();
     expect(ui.modal).toBe('');
     expect(Object.keys(quiz.st.attempts).length).toBe(1);
     spy.mockRestore();
+  });
+
+  it('仅错题集温和重置只清错题状态，不清普通已刷题进度', async () => {
+    const progress = useProgressStore();
+    const normal = quiz.poolList[0];
+    const wrong = quiz.poolList[1];
+    progress.recordAttempt(normal, true, 'A');
+    progress.recordAttempt(wrong, false, 'B');
+    quiz.st.done[normal.id] = 1;
+    quiz.st.revealed[normal.id] = 1;
+    quiz.st.picks[normal.id] = ['A'];
+    quiz.st.notes[normal.id] = '普通题草稿';
+    quiz.st.done[wrong.id] = 0;
+    quiz.st.revealed[wrong.id] = 1;
+    quiz.st.picks[wrong.id] = ['B'];
+    quiz.st.notes[wrong.id] = '错题草稿';
+    const attemptsBefore = JSON.parse(JSON.stringify(quiz.st.attempts));
+    quiz.setCollection('wrong');
+    await whenIdle();
+    expect(quiz.resetAction('open')).toBe(true);
+    expect(quiz.resetScope).toBe('wrong');
+    quiz.resetBackup = false;
+    expect(quiz.resetAction('confirm')).toBe(true);
+    await whenIdle();
+    expect(ui.modal).toBe('');
+    // 错题集内：本轮状态清空，错题记录与答题统计保留。
+    expect(quiz.st.done[wrong.id]).toBeUndefined();
+    expect(quiz.st.revealed[wrong.id]).toBeUndefined();
+    expect(quiz.st.picks[wrong.id]).toBeUndefined();
+    expect(quiz.st.notes[wrong.id]).toBeUndefined();
+    expect(quiz.st.wrong[wrong.id]).toBeTruthy();
+    expect(quiz.st.attempts).toEqual(attemptsBefore);
+    // 普通已刷题进度不受影响。
+    expect(quiz.st.done[normal.id]).toBe(1);
+    expect(quiz.st.revealed[normal.id]).toBe(1);
+    expect(quiz.st.picks[normal.id]).toEqual(['A']);
+    expect(quiz.st.notes[normal.id]).toBe('普通题草稿');
+    expect(quiz.st.right[normal.id]).toBe(1);
+  });
+
+  it('仅错题集温和重置会清掉错题的已掌握标记，错题重新回到「剩余错题」', async () => {
+    const progress = useProgressStore();
+    const wrong = quiz.poolList[0];
+    const normal = quiz.poolList[1];
+    progress.recordAttempt(wrong, false, 'B');
+    progress.recordAttempt(normal, true, 'A');
+    // 模拟错题被答对但按设置仍保留在错题集里，此时它暂时不属于「剩余错题」。
+    quiz.st.right[wrong.id] = 1;
+    quiz.st.done[wrong.id] = 1;
+    quiz.st.revealed[wrong.id] = 1;
+    quiz.st.picks[wrong.id] = ['A'];
+    quiz.st.notes[wrong.id] = '错题草稿';
+    const attemptsBefore = JSON.parse(JSON.stringify(quiz.st.attempts));
+    quiz.setCollection('wrong');
+    await whenIdle();
+    expect(quiz.poolList.map(q => q.id)).toContain(wrong.id);
+    expect(quiz.resetAction('open')).toBe(true);
+    expect(quiz.resetScope).toBe('wrong');
+    quiz.resetBackup = false;
+    expect(quiz.resetAction('confirm')).toBe(true);
+    await whenIdle();
+    expect(quiz.st.right[wrong.id]).toBeUndefined();
+    expect(quiz.st.wrong[wrong.id]).toBeTruthy();
+    expect(quiz.st.attempts).toEqual(attemptsBefore);
+    expect(quiz.st.done[wrong.id]).toBeUndefined();
+    expect(quiz.st.revealed[wrong.id]).toBeUndefined();
+    expect(quiz.st.picks[wrong.id]).toBeUndefined();
+    expect(quiz.st.notes[wrong.id]).toBeUndefined();
+    // 普通题进度与已掌握标记不受影响。
+    expect(quiz.st.right[normal.id]).toBe(1);
+    expect(quiz.st.attempts[normal.id]).toBeTruthy();
+    quiz.setCollection('wrongRemain');
+    await whenIdle();
+    expect(quiz.poolList.map(q => q.id)).toContain(wrong.id);
+  });
+
+  it('完成卡「再刷一轮」在错题集先弹确认，确认后错题回到剩余错题并保留题型', async () => {
+    const progress = useProgressStore();
+    const q = quiz.poolList[0];
+    progress.recordAttempt(q, false, 'B');
+    quiz.st.right[q.id] = 1;
+    quiz.st.done[q.id] = 0;
+    quiz.st.revealed[q.id] = 1;
+    quiz.st.picks[q.id] = ['B'];
+    quiz.st.notes[q.id] = '错题草稿';
+    quiz.st.types = ['single'];
+    quiz.setCollection('wrongRemain');
+    await whenIdle();
+    expect(quiz.poolList).toEqual([]);
+    expect(quiz.roundFinished).toBe(true);
+    expect(quiz.boxView.kind).toBe('done');
+    const attemptsBefore = JSON.parse(JSON.stringify(quiz.st.attempts));
+    expect(quiz.openDoneAgainModal()).toBe(true);
+    expect(ui.modal).toBe('reset');
+    expect(quiz.resetScope).toBe('wrong');
+    expect(quiz.resetFromDone).toBe(true);
+    // 取消不产生任何重置。
+    expect(quiz.resetAction('cancel')).toBe(false);
+    expect(ui.modal).toBe('');
+    expect(quiz.resetFromDone).toBe(false);
+    expect(quiz.st.collection).toBe('wrongRemain');
+    expect(quiz.st.types).toEqual(['single']);
+    expect(quiz.st.right[q.id]).toBe(1);
+    // 再次打开并确认：切回「剩余错题」，错题重新可刷，题型筛选保留。
+    expect(quiz.openDoneAgainModal()).toBe(true);
+    quiz.resetBackup = false;
+    expect(quiz.resetAction('confirm')).toBe(true);
+    await whenIdle();
+    expect(ui.modal).toBe('');
+    expect(quiz.resetFromDone).toBe(false);
+    expect(quiz.st.collection).toBe('wrongRemain');
+    expect(quiz.st.types).toEqual(['single']);
+    expect(quiz.st.wrong[q.id]).toBeTruthy();
+    expect(quiz.st.attempts).toEqual(attemptsBefore);
+    expect(quiz.st.right[q.id]).toBeUndefined();
+    expect(quiz.st.done[q.id]).toBeUndefined();
+    expect(quiz.st.revealed[q.id]).toBeUndefined();
+    expect(quiz.st.picks[q.id]).toBeUndefined();
+    expect(quiz.st.notes[q.id]).toBeUndefined();
+    expect(quiz.poolList.map(x => x.id)).toContain(q.id);
+    expect(quiz.boxView.kind).toBe('question');
+    expect(ui.toast.text).toContain('剩余错题');
+    expect(ui.toast.text).toContain('题型');
+  });
+
+  it('完成卡「再刷一轮」在剩余题默认重置全部并切到「剩余题」，保留题型', async () => {
+    const progress = useProgressStore();
+    const multi = quiz.poolList.find(q => q.type === 'multi');
+    progress.recordAttempt(multi, true, 'AB');
+    quiz.st.types = ['multi'];
+    quiz.setCollection('remain');
+    await whenIdle();
+    expect(quiz.roundFinished).toBe(true);
+    expect(quiz.openDoneAgainModal()).toBe(true);
+    expect(quiz.resetScope).toBe('all');
+    expect(quiz.resetFromDone).toBe(true);
+    quiz.resetBackup = false;
+    expect(quiz.resetAction('confirm')).toBe(true);
+    await whenIdle();
+    expect(quiz.st.collection).toBe('remain');
+    expect(quiz.st.types).toEqual(['multi']);
+    expect(quiz.st.right[multi.id]).toBe(1);
+    expect(quiz.st.attempts[multi.id]).toBeTruthy();
+    expect(quiz.st.done[multi.id]).toBeUndefined();
+    expect(quiz.st.revealed[multi.id]).toBeUndefined();
+    expect(ui.toast.text).toContain('剩余题');
+    expect(ui.toast.text).toContain('题型');
+  });
+
+  it('仅错题集彻底重置只清错题统计，普通题进度与统计保留', async () => {
+    const progress = useProgressStore();
+    const normal = quiz.poolList[0];
+    const wrong = quiz.poolList[1];
+    progress.recordAttempt(normal, true, 'A');
+    progress.recordAttempt(wrong, false, 'B');
+    const normalAttempts = JSON.parse(JSON.stringify(quiz.st.attempts[normal.id]));
+    window.__setConfirm(true);
+    expect(quiz.resetProgress(true, 'wrong')).toBe(true);
+    await whenIdle();
+    expect(quiz.st.wrong[wrong.id]).toBeUndefined();
+    expect(quiz.st.attempts[wrong.id]).toBeUndefined();
+    expect(quiz.st.right[wrong.id]).toBeUndefined();
+    expect(quiz.st.wrong[normal.id]).toBeUndefined();
+    expect(quiz.st.right[normal.id]).toBe(1);
+    expect(quiz.st.attempts[normal.id]).toEqual(normalAttempts);
+    expect(Object.keys(quiz.st.wrong)).toEqual([]);
+  });
+
+  it('重新刷题刷新选项乱序缓存，打破同会话固定顺序', async () => {
+    const q = quiz.poolList[0];
+    const before = optionOrder(q, quiz.activeKey);
+    expect(optionOrder(q, quiz.activeKey)).toBe(before);
+    quiz.resetProgress(false);
+    await whenIdle();
+    const after = optionOrder(q, quiz.activeKey);
+    expect(after).not.toBe(before);
+    expect(optionOrder(q, quiz.activeKey)).toBe(after);
+  });
+});
+
+describe('剩余题最后一题进入结束页', () => {
+  const smallQuestions = () => [1, 2, 3].map(id => makeQuestion(id));
+  async function bootSmall() {
+    await boot({ questions: smallQuestions(), subject: { questionCount: 3 } });
+  }
+
+  it('remain 最后一题点下一题进入结束页，往前回看与筛选/集合/跳转/重置复位正常', async () => {
+    await bootSmall();
+    quiz.setCollection('remain');
+    await whenIdle();
+    expect(quiz.poolList.length).toBe(3);
+    quiz.st.idx = 2;
+    quiz.syncView();
+    quiz.next();
+    expect(quiz.filters.roundEnded).toBe(true);
+    expect(quiz.roundFinished).toBe(true);
+    expect(quiz.boxView.kind).toBe('done');
+    expect(quiz.boxView.title).toContain('本轮已刷完');
+    // 结束页再点下一题只给轻提示，不离开结束页。
+    quiz.next();
+    expect(quiz.filters.roundEnded).toBe(true);
+    expect(quiz.boxView.kind).toBe('done');
+    expect(ui.toast.text).toContain('剩余题已刷完');
+    // 上一题退出结束页回到最后一题。
+    quiz.prev();
+    expect(quiz.filters.roundEnded).toBe(false);
+    expect(quiz.boxView.kind).toBe('question');
+    expect(quiz.currentQuestion.id).toBe(3);
+    // 切换集合复位结束页。
+    quiz.st.idx = 2; quiz.syncView(); quiz.next();
+    expect(quiz.boxView.kind).toBe('done');
+    quiz.setCollection('all');
+    await whenIdle();
+    expect(quiz.filters.roundEnded).toBe(false);
+    expect(quiz.boxView.kind).toBe('question');
+    // 修改筛选复位结束页。
+    quiz.setCollection('remain');
+    await whenIdle();
+    quiz.st.idx = quiz.poolList.length - 1;
+    quiz.syncView();
+    quiz.next();
+    expect(quiz.boxView.kind).toBe('done');
+    quiz.setTypeChecked('single', true);
+    await whenIdle();
+    expect(quiz.filters.roundEnded).toBe(false);
+    expect(quiz.boxView.kind).toBe('question');
+    // 跳转题号复位结束页。
+    quiz.st.idx = quiz.poolList.length - 1;
+    quiz.syncView();
+    quiz.next();
+    expect(quiz.boxView.kind).toBe('done');
+    expect(quiz.jumpToLocalId(1)).toBe(true);
+    expect(quiz.filters.roundEnded).toBe(false);
+    expect(quiz.boxView.kind).toBe('question');
+    expect(quiz.currentQuestion.id).toBe(1);
+    // 重置复位结束页。
+    quiz.st.idx = quiz.poolList.length - 1;
+    quiz.syncView();
+    quiz.next();
+    expect(quiz.boxView.kind).toBe('done');
+    quiz.resetProgress(false);
+    await whenIdle();
+    expect(quiz.filters.roundEnded).toBe(false);
+    expect(quiz.boxView.kind).toBe('question');
+  });
+
+  it('wrongRemain 最后一题点下一题进入结束页，完成卡再刷一轮保留题型并回到剩余错题', async () => {
+    await bootSmall();
+    const progress = useProgressStore();
+    progress.recordAttempt(quiz.poolList[0], false, 'B');
+    progress.recordAttempt(quiz.poolList[1], false, 'B');
+    quiz.setTypeChecked('single', true);
+    quiz.setCollection('wrongRemain');
+    await whenIdle();
+    expect(quiz.poolList.length).toBe(2);
+    quiz.st.idx = 1;
+    quiz.syncView();
+    quiz.next();
+    expect(quiz.filters.roundEnded).toBe(true);
+    expect(quiz.boxView.kind).toBe('done');
+    expect(quiz.boxView.title).toContain('本轮已刷完');
+    expect(quiz.poolList.length).toBe(2);
+    expect(quiz.openDoneAgainModal()).toBe(true);
+    expect(ui.modal).toBe('reset');
+    expect(quiz.resetScope).toBe('wrong');
+    expect(quiz.resetFromDone).toBe(true);
+    quiz.resetBackup = false;
+    expect(quiz.resetAction('confirm')).toBe(true);
+    await whenIdle();
+    expect(quiz.filters.roundEnded).toBe(false);
+    expect(quiz.st.collection).toBe('wrongRemain');
+    expect(quiz.st.types).toEqual(['single']);
+    expect(quiz.st.wrong[1]).toBeTruthy();
+    expect(quiz.st.wrong[2]).toBeTruthy();
+    expect(quiz.st.right[1]).toBeUndefined();
+    expect(quiz.st.right[2]).toBeUndefined();
+    expect(quiz.poolList.map(q => q.id)).toEqual([1, 2]);
+    expect(quiz.boxView.kind).toBe('question');
+  });
+
+  it('remain 最后一题答对后自动下一题进入结束页', async () => {
+    await bootSmall();
+    quiz.setCollection('remain');
+    await whenIdle();
+    quiz.st.idx = 2;
+    quiz.syncView();
+    const q = quiz.currentQuestion;
+    expect(q.id).toBe(3);
+    const disp = quiz.displayOptionsOf(q).find(o => o.canon === q.options[0].key);
+    quiz.chooseKey(disp.key);
+    expect(quiz.filters.verdict.ok).toBe(true);
+    expect(quiz.filters.roundEnded).toBe(false);
+    vi.advanceTimersByTime(700);
+    expect(quiz.filters.roundEnded).toBe(true);
+    expect(quiz.boxView.kind).toBe('done');
+    expect(quiz.boxView.title).toContain('本轮已刷完');
   });
 });
 
@@ -538,5 +838,181 @@ describe('界面显示配置', () => {
     window.__setMediaMatches('(max-width: 760px)', true);
     quiz.setUiCompact(true);
     expect(document.body.classList.contains('ui-compact')).toBe(false);
+  });
+});
+
+describe('答对后自动移出错题集开关', () => {
+  beforeEach(async () => { await boot(); });
+
+  it('切换开关只保存偏好并本地重绘，不重新请求题目列表', async () => {
+    const before = env.api.methodOf('/questions').length;
+    const currentId = quiz.currentQuestion.id;
+    quiz.setDropWrongOnCorrect(false);
+    await whenIdle();
+    expect(quiz.st.opts.dropWrongOnCorrect).toBe(false);
+    expect(JSON.parse(localStorage.getItem('xxtquiz::test')).opts.dropWrongOnCorrect).toBe(false);
+    expect(quiz.bank.needReload).toBe(false);
+    expect(env.api.methodOf('/questions').length).toBe(before);
+    expect(quiz.boxView.kind).toBe('question');
+    expect(quiz.currentQuestion.id).toBe(currentId);
+    quiz.setDropWrongOnCorrect(true);
+    await whenIdle();
+    expect(quiz.st.opts.dropWrongOnCorrect).toBe(true);
+    expect(env.api.methodOf('/questions').length).toBe(before);
+  });
+});
+
+describe('选项乱序开关', () => {
+  beforeEach(async () => { await boot(); });
+
+  it('默认开启并按题固定乱序；关闭后严格原序并持久化，刷新恢复', async () => {
+    const q = quiz.currentQuestion;
+    expect(quiz.st.opts.shuffleOptions).toBe(true);
+    const order = optionOrder(q, quiz.activeKey);
+    expect(order).not.toEqual(['A', 'B', 'C', 'D']);
+    expect(quiz.displayOptionsOf(q).map(o => o.canon)).toEqual(order);
+    expect(quiz.boxView.options.map(o => o.canon)).toEqual(order);
+
+    quiz.setShuffleOptions(false);
+    expect(quiz.st.opts.shuffleOptions).toBe(false);
+    expect(optionOrder(q, quiz.activeKey)).toEqual(['A', 'B', 'C', 'D']);
+    expect(quiz.boxView.options.map(o => o.canon)).toEqual(['A', 'B', 'C', 'D']);
+    const saved = localStorage.getItem('xxtquiz::test');
+    expect(JSON.parse(saved).opts.shuffleOptions).toBe(false);
+
+    // 模拟整页刷新：保留存档后重新装配模块，关闭状态与原序应一起恢复。
+    env.restore();
+    env = setupApp();
+    localStorage.setItem('xxtquiz::test', saved);
+    quiz = useQuizStore();
+    ui = useUiStore();
+    await quiz.bootstrap();
+    await whenIdle();
+    const q2 = quiz.currentQuestion;
+    expect(quiz.st.opts.shuffleOptions).toBe(false);
+    expect(optionOrder(q2, quiz.activeKey)).toEqual(['A', 'B', 'C', 'D']);
+    expect(quiz.boxView.options.map(o => o.canon)).toEqual(['A', 'B', 'C', 'D']);
+  });
+
+  it('错题集共用选项乱序开关', async () => {
+    const progress = useProgressStore();
+    const q = quiz.currentQuestion;
+    quiz.setShuffleOptions(false);
+    progress.recordAttempt(q, false, 'B');
+    quiz.setCollection('wrong');
+    await whenIdle();
+    const cur = quiz.currentQuestion;
+    expect(cur.id).toBe(q.id);
+    expect(optionOrder(cur, quiz.activeKey)).toEqual(['A', 'B', 'C', 'D']);
+    expect(quiz.boxView.options.map(o => o.canon)).toEqual(['A', 'B', 'C', 'D']);
+    quiz.setShuffleOptions(true);
+    expect(quiz.st.opts.shuffleOptions).toBe(true);
+    const order = optionOrder(cur, quiz.activeKey);
+    expect(order).not.toEqual(['A', 'B', 'C', 'D']);
+    expect(quiz.boxView.options.map(o => o.canon)).toEqual(order);
+  });
+
+  it('重新开启乱序会换盐并清缓存，同会话按新盐重洗', () => {
+    const q = quiz.currentQuestion;
+    quiz.setShuffleOptions(false);
+    expect(optionOrder(q, quiz.activeKey)).toEqual(['A', 'B', 'C', 'D']);
+    const spy = vi.spyOn(Math, 'random').mockReturnValue(0.987654321);
+    try {
+      quiz.setShuffleOptions(true);
+    } finally {
+      spy.mockRestore();
+    }
+    const salt = (0.987654321).toString(36).slice(2);
+    const cacheKey = q.uid || `${quiz.activeKey}:${q.id}`;
+    const origin = q.options.map(o => o.key);
+    const expected = origin.slice();
+    const rng = seededRng(hashSeed(salt + ':' + cacheKey));
+    for (let i = expected.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [expected[i], expected[j]] = [expected[j], expected[i]];
+    }
+    if (expected.join('') === origin.join('')) [expected[0], expected[1]] = [expected[1], expected[0]];
+    const order = optionOrder(q, quiz.activeKey);
+    expect(order).toEqual(expected);
+    expect(order).not.toEqual(origin);
+    expect(optionOrder(q, quiz.activeKey)).toBe(order);
+  });
+
+  it('乱序下 chooseKey / judge / 展示 / 历史回显 / 错题导出都按展示字母映射', async () => {
+    const q = quiz.currentQuestion;
+    const disp = quiz.displayOptionsOf(q);
+    const wrongOpt = disp.find(o => o.canon !== 'A' && o.key !== o.canon);
+    expect(wrongOpt).toBeTruthy();
+    const correctKey = disp.find(o => o.canon === 'A').key;
+    quiz.chooseKey(wrongOpt.key);
+    expect(quiz.st.picks[q.id]).toEqual([wrongOpt.canon]);
+    expect(quiz.filters.verdict).toMatchObject({ id: q.id, ok: false, picked: wrongOpt.canon, ans: 'A' });
+    expect(quiz.boxView.verdict.detail).toContain(`你选：${wrongOpt.key}`);
+    expect(quiz.boxView.verdict.detail).toContain(`正确：${correctKey}`);
+
+    const text = await quiz.exportBook();
+    expect(text).toBeTruthy();
+    disp.forEach(o => {
+      const line = `   ${o.key}. ${o.text}${o.canon === 'A' ? '   ← 正确' : ''}${o.canon === wrongOpt.canon ? '   ← 你选的' : ''}`;
+      expect(text).toContain(line);
+    });
+    expect(text).toContain(`   答案：${correctKey}`);
+
+    // 关掉乱序后历史回显立即按原序重绘。
+    quiz.setShuffleOptions(false);
+    expect(quiz.boxView.verdict.detail).toContain(`你选：${wrongOpt.canon}`);
+    expect(quiz.boxView.verdict.detail).toContain('正确：A');
+    expect(quiz.boxView.options.map(o => o.canon)).toEqual(['A', 'B', 'C', 'D']);
+  });
+
+  it('切科时按目标科目存档同步选项乱序开关', async () => {
+    env.restore();
+    env = setupApp({
+      subjects: [
+        { key: 'a', name: '科目甲', questionCount: 70, status: 'active' },
+        { key: 'b', name: '科目乙', questionCount: 70, status: 'active' },
+      ],
+    });
+    localStorage.setItem('xxtquiz::a', JSON.stringify({ opts: { shuffleOptions: true, optsAt: 10 } }));
+    localStorage.setItem('xxtquiz::b', JSON.stringify({ opts: { shuffleOptions: false, optsAt: 20 } }));
+    quiz = useQuizStore();
+    ui = useUiStore();
+    await quiz.bootstrap();
+    await whenIdle();
+    expect(quiz.activeKey).toBe('a');
+    expect(optionOrder(quiz.currentQuestion, 'a')).not.toEqual(['A', 'B', 'C', 'D']);
+    quiz.switchSubject('b', { history: false });
+    await whenIdle();
+    expect(quiz.activeKey).toBe('b');
+    expect(quiz.st.opts.shuffleOptions).toBe(false);
+    expect(optionOrder(quiz.currentQuestion, 'b')).toEqual(['A', 'B', 'C', 'D']);
+    expect(quiz.boxView.options.map(o => o.canon)).toEqual(['A', 'B', 'C', 'D']);
+    quiz.switchSubject('a', { history: false });
+    await whenIdle();
+    expect(quiz.activeKey).toBe('a');
+    expect(quiz.st.opts.shuffleOptions).toBe(true);
+    expect(optionOrder(quiz.currentQuestion, 'a')).not.toEqual(['A', 'B', 'C', 'D']);
+  });
+
+  it('导入记录覆盖 opts.shuffleOptions 时同步模块开关并重绘题卡', async () => {
+    const backup = useBackupStore();
+    expect(optionOrder(quiz.currentQuestion, quiz.activeKey)).not.toEqual(['A', 'B', 'C', 'D']);
+    backup.recordAction('import', JSON.stringify({
+      app: 'xxtquiz-record', subjectKey: 'test',
+      state: { idx: 0, opts: { shuffleOptions: false, optsAt: 99 } },
+    }));
+    await whenIdle();
+    expect(quiz.st.opts.shuffleOptions).toBe(false);
+    expect(optionOrder(quiz.currentQuestion, quiz.activeKey)).toEqual(['A', 'B', 'C', 'D']);
+    expect(quiz.boxView.options.map(o => o.canon)).toEqual(['A', 'B', 'C', 'D']);
+    backup.recordAction('import', JSON.stringify({
+      app: 'xxtquiz-record', subjectKey: 'test',
+      state: { idx: 0, opts: { shuffleOptions: true, optsAt: 100 } },
+    }));
+    await whenIdle();
+    expect(quiz.st.opts.shuffleOptions).toBe(true);
+    const order = optionOrder(quiz.currentQuestion, quiz.activeKey);
+    expect(order).not.toEqual(['A', 'B', 'C', 'D']);
+    expect(quiz.boxView.options.map(o => o.canon)).toEqual(order);
   });
 });

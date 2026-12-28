@@ -16,7 +16,7 @@ import { useUiStore } from '../stores/ui.js';
 import { useFiltersStore } from '../stores/filters.js';
 import { useProgressStore } from '../stores/progress.js';
 import { useBackupStore } from '../stores/backup.js';
-import { resetCloudForTest } from '../stores/cloud.js';
+import { resetCloudForTest, useCloudStore } from '../stores/cloud.js';
 
 let env = null;
 let wrapper = null;
@@ -513,9 +513,34 @@ describe('统计与记录弹窗', () => {
     expect(document.getElementById('resetModal').hidden).toBe(false);
     expect(document.getElementById('resetBackup').checked).toBe(true);
     expect(document.getElementById('resetHard').checked).toBe(false);
+    expect(document.getElementById('resetScopeAll').checked).toBe(true);
+    expect(document.getElementById('resetScopeWrong').checked).toBe(false);
     document.getElementById('resetCancel').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await nextTick();
     expect(useUiStore().modal).toBe('');
+  });
+
+  it('错题集打开重新刷题默认仅错题集并随范围更新文案', async () => {
+    const r = await mountView();
+    wrapper = r.app;
+    const quiz = r.quiz;
+    const progress = useProgressStore();
+    progress.recordAttempt(quiz.currentQuestion, false, 'B');
+    quiz.setCollection('wrong');
+    await whenIdle();
+    quiz.resetAction('open');
+    await nextTick();
+    expect(document.getElementById('resetScopeWrong').checked).toBe(true);
+    expect(document.getElementById('resetScopeAll').checked).toBe(false);
+    expect(document.getElementById('resetText').textContent).toContain('错题集');
+    expect(document.getElementById('resetHard').closest('label').textContent).toContain('错题集内');
+    const all = document.getElementById('resetScopeAll');
+    all.checked = true;
+    all.dispatchEvent(new Event('change', { bubbles: true }));
+    await nextTick();
+    expect(quiz.resetScope).toBe('all');
+    expect(document.getElementById('resetText').textContent).toContain('当前科目');
+    expect(document.getElementById('resetHard').closest('label').textContent).not.toContain('错题集内');
   });
 });
 
@@ -551,6 +576,79 @@ describe('设置区下拉框单层边框', () => {
     expect(fv).toBeTruthy();
     expect(fv[1]).toMatch(/outline\s*:\s*none/);
     expect(css).toMatch(/\.filter-practice\s+select\s*\{[^}]*min-height\s*:\s*40px[^}]*font-size\s*:\s*16px/s);
+  });
+});
+
+describe('设置区排版结构契约', () => {
+  it('设置项与说明独立成组，填空判定选项文案精简', async () => {
+    const r = await mountView();
+    wrapper = r.app;
+    const practice = document.querySelector('.filter-practice');
+    expect(practice.querySelector('.practice-group-practice')).toBeTruthy();
+    expect(practice.querySelector('.practice-group-sync')).toBeTruthy();
+    const items = Array.from(practice.querySelectorAll('.practice-group-practice > .practice-item'));
+    expect(items.length).toBe(3);
+    const modeSelect = document.getElementById('cfgAnswerMode');
+    const modeItem = modeSelect.closest('.practice-item');
+    expect(modeItem).toBeTruthy();
+    expect(modeItem.contains(modeSelect)).toBe(true);
+    const modeTip = modeItem.querySelector('.help-tip-btn');
+    expect(modeTip).toBeTruthy();
+    expect(modeTip.getAttribute('aria-label')).toBe('填空判定说明');
+    // 移动端 ? 与 select 同处控件行，不相对包含标题的整个 label 居中。
+    expect(modeTip.parentElement.classList.contains('filter-select-row')).toBe(true);
+    expect(modeTip.parentElement.contains(modeSelect)).toBe(true);
+    expect(modeTip.closest('.filter-select')).toBeNull();
+    expect(Array.from(modeSelect.options).map(o => o.textContent)).toEqual(['宽松（忽略大小写/标点/空白）', '严格（合并连续空白）']);
+    const dropItem = document.getElementById('cfgDropWrong').closest('.practice-item');
+    expect(dropItem.querySelector('.help-tip-btn').getAttribute('aria-label')).toBe('答对后自动移出错题集说明');
+    expect(practice.querySelectorAll('.practice-group-practice .filter-practice-note').length).toBe(0);
+    expect(practice.querySelectorAll('.practice-group-practice .help-tip-btn').length).toBe(3);
+    const autoSyncItem = document.getElementById('cfgAutoSync').closest('.practice-item');
+    expect(autoSyncItem.contains(document.getElementById('syncInfo'))).toBe(true);
+    expect(document.getElementById('cfgShuffleOptions').closest('.filter-practice')).toBe(practice);
+  });
+
+  it('HelpTip 为圆形 ? 按钮且不误触复选框，移动端点击切换并支持点外部关闭', async () => {
+    const r = await mountView();
+    wrapper = r.app;
+    const cb = document.getElementById('cfgShuffleOptions');
+    const btn = cb.closest('.practice-item').querySelector('.help-tip-btn');
+    expect(btn.type).toBe('button');
+    expect(btn.textContent).toBe('?');
+    expect(btn.getAttribute('aria-label')).toBe('选项乱序说明');
+    expect(cb.checked).toBe(true);
+    window.__setMediaMatches('(hover: hover) and (pointer: fine)', false);
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await nextTick();
+    expect(cb.checked).toBe(true);
+    expect(btn.getAttribute('aria-expanded')).toBe('true');
+    expect(document.body.textContent).toContain('错题集共用此设置');
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await nextTick();
+    expect(btn.getAttribute('aria-expanded')).toBe('false');
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await nextTick();
+    expect(btn.getAttribute('aria-expanded')).toBe('true');
+    document.body.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await nextTick();
+    expect(btn.getAttribute('aria-expanded')).toBe('false');
+    expect(cb.checked).toBe(true);
+  });
+
+  it('样式包含移动端题型 2×2、下拉宽度约束与重排整行布局', () => {
+    const entryCss = readFileSync(path.resolve(process.cwd(), 'styles', 'legacy.css'), 'utf8');
+    const imports = Array.from(entryCss.matchAll(/@import\s+['"]([^'"]+)['"]\s*;/g)).map(x => x[1]);
+    const css = imports.map(rel => readFileSync(path.resolve(process.cwd(), 'styles', rel), 'utf8')).join('\n');
+    expect(css).toMatch(/\.types\s*\{[^}]*grid-template-columns\s*:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/s);
+    expect(css).toMatch(/\.types>\.ctl-label\s*\{[^}]*grid-column\s*:\s*1\s*\/\s*-1/s);
+    expect(css).toMatch(/\.shuffle-wrap\s*\{[^}]*grid-column\s*:\s*1\s*\/\s*-1/s);
+    expect(css).toMatch(/\.filter-select\s*\{[^}]*min-width\s*:\s*0[^}]*max-width\s*:\s*100%/s);
+    expect(css).toMatch(/\.filter-practice\s+select\s*\{[^}]*min-width\s*:\s*0[^}]*max-width\s*:\s*100%/s);
+    expect(css).toMatch(/\.practice-group-practice\s*\{[^}]*grid-template-columns\s*:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/s);
+    expect(css).toMatch(/\.practice-item-auto-sync\s*\{[^}]*flex\s*:\s*0\s+0\s+auto/s);
+    expect(css).toMatch(/\.practice-item-head-mode\s*\{[^}]*flex-direction\s*:\s*column/s);
+    expect(css).toMatch(/\.filter-select-row\s*\{[^}]*align-items\s*:\s*center/s);
   });
 });
 
@@ -629,5 +727,266 @@ describe('阶段 3B 模板化渲染契约', () => {
     expect(document.querySelector('#box [data-e="again"]')).toBeTruthy();
     expect(document.querySelector('#box [data-e="mem"]')).toBeTruthy();
     expect(document.querySelector('#box [data-e="wrong"]')).toBeTruthy();
+  });
+});
+
+describe('选项边框与答案解析对比度', () => {
+  it('hover 仅对未命中状态生效并受 hover 媒体查询保护，.ans 使用高对比边框', () => {
+    const css = readFileSync(path.resolve(process.cwd(), 'styles', 'question.css'), 'utf8');
+    const media = /@media\s*\(hover:\s*hover\)\s*\{([\s\S]*?)\n\}/.exec(css);
+    expect(media).toBeTruthy();
+    const hoverBlock = media[1];
+    expect(hoverBlock).toContain('.opt:not(.right):not(.wrong):not(.sel):hover');
+    expect(hoverBlock).toContain('.opt.locked:not(.right):not(.wrong):not(.sel):hover');
+    expect(hoverBlock).toContain('.opt.readonly:not(.right):not(.wrong):not(.sel):hover');
+    // 旧的高优先级 locked/readonly hover 规则已移除，且媒体块外不再残留选项 hover 描边规则。
+    expect(css).not.toMatch(/\.opt\.locked:hover\s*\{/);
+    expect(css).not.toMatch(/\.opt\.readonly:hover\s*\{/);
+    const outside = css.replace(media[0], '');
+    expect(outside).not.toMatch(/\.opt[^\n{]*:hover\s*\{/);
+    const ans = /\.ans\s*\{([^}]*)\}/.exec(css);
+    expect(ans).toBeTruthy();
+    expect(ans[1]).toMatch(/border\s*:\s*1px solid var\(--bd-strong\)/);
+  });
+});
+
+describe('选项乱序、完成卡与页面生命周期装配', () => {
+  function pressKey(key) {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+  }
+
+  it('完成卡「再刷一轮」在错题集先弹确认，取消不重置，确认后回到剩余错题并保留题型', async () => {
+    const r = await mountView('/practice');
+    wrapper = r.app;
+    const quiz = r.quiz;
+    const ui = useUiStore();
+    const progress = useProgressStore();
+    const q = quiz.currentQuestion;
+    progress.recordAttempt(q, false, 'B');
+    quiz.st.right[q.id] = 1;
+    quiz.st.done[q.id] = 0;
+    quiz.st.revealed[q.id] = 1;
+    quiz.st.picks[q.id] = ['B'];
+    quiz.st.notes[q.id] = '错题草稿';
+    quiz.st.types = ['single'];
+    quiz.setCollection('wrongRemain');
+    await whenIdle();
+    await nextTick();
+    expect(document.querySelector('#box .done-card')).toBeTruthy();
+    document.querySelector('#box [data-a="done-again"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+    expect(ui.modal).toBe('reset');
+    expect(document.getElementById('resetModal').hidden).toBe(false);
+    const note = document.getElementById('resetDoneNote');
+    expect(note).toBeTruthy();
+    expect(note.textContent).toContain('剩余错题');
+    expect(document.getElementById('resetScopeWrong').checked).toBe(true);
+    // 取消：不重置也不切集合。
+    document.getElementById('resetCancel').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+    expect(ui.modal).toBe('');
+    expect(document.getElementById('resetModal').hidden).toBe(true);
+    expect(quiz.st.right[q.id]).toBe(1);
+    expect(quiz.st.collection).toBe('wrongRemain');
+    // 再次打开并确认。
+    document.querySelector('#box [data-a="done-again"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+    expect(document.getElementById('resetScopeWrong').checked).toBe(true);
+    quiz.resetBackup = false;
+    document.getElementById('resetConfirm').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await whenIdle();
+    await nextTick();
+    expect(ui.modal).toBe('');
+    expect(quiz.st.types).toEqual(['single']);
+    expect(quiz.st.collection).toBe('wrongRemain');
+    expect(quiz.st.right[q.id]).toBeUndefined();
+    expect(quiz.st.done[q.id]).toBeUndefined();
+    expect(document.querySelector('#box .done-card')).toBeNull();
+    expect(document.querySelector('#box .card[data-id="' + q.id + '"]')).toBeTruthy();
+  });
+
+  it('完成卡「再刷一轮」在剩余题默认重置全部并切到剩余题，保留题型', async () => {
+    const r = await mountView('/practice');
+    wrapper = r.app;
+    const quiz = r.quiz;
+    const ui = useUiStore();
+    const progress = useProgressStore();
+    const multi = quiz.poolList.find(q => q.type === 'multi');
+    progress.recordAttempt(multi, true, 'AB');
+    quiz.st.types = ['multi'];
+    quiz.setCollection('remain');
+    await whenIdle();
+    await nextTick();
+    expect(document.querySelector('#box .done-card')).toBeTruthy();
+    document.querySelector('#box [data-a="done-again"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+    expect(document.getElementById('resetDoneNote').textContent).toContain('剩余题');
+    expect(document.getElementById('resetScopeAll').checked).toBe(true);
+    quiz.resetBackup = false;
+    document.getElementById('resetConfirm').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await whenIdle();
+    await nextTick();
+    expect(ui.modal).toBe('');
+    expect(quiz.st.collection).toBe('remain');
+    expect(quiz.st.types).toEqual(['multi']);
+    expect(quiz.st.right[multi.id]).toBe(1);
+    expect(quiz.st.attempts[multi.id]).toBeTruthy();
+    expect(quiz.st.done[multi.id]).toBeUndefined();
+    expect(quiz.st.revealed[multi.id]).toBeUndefined();
+  });
+
+  it('剩余题最后一题点下一题/键盘下一题进入结束页，完成卡按钮可用且快捷键不误改题目', async () => {
+    const r = await mountView('/practice');
+    wrapper = r.app;
+    const quiz = r.quiz;
+    quiz.setCollection('remain');
+    await whenIdle();
+    quiz.setKeyword('题目 7');
+    await whenIdle();
+    expect(quiz.poolList.length).toBe(2);
+    const last = quiz.poolList[1];
+    quiz.st.idx = 1;
+    quiz.syncView();
+    await nextTick();
+    // 按钮点击进入结束页（池内仍保留会话回看的题）。
+    document.querySelector('#box .q-dock [data-a="next"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+    expect(quiz.filters.roundEnded).toBe(true);
+    expect(quiz.poolList.length).toBe(2);
+    expect(document.querySelector('#box .done-card')).toBeTruthy();
+    expect(document.querySelector('#box .done-card').textContent).toContain('本轮已刷完');
+    // 结束页按答题键不会误判最后一题。
+    pressKey('a');
+    expect(quiz.st.picks[last.id]).toBeUndefined();
+    expect(quiz.st.revealed[last.id]).toBeUndefined();
+    // 键盘上一题退出结束页回到最后一题，键盘下一题再进入结束页。
+    pressKey('ArrowLeft');
+    await nextTick();
+    expect(quiz.filters.roundEnded).toBe(false);
+    expect(quiz.boxView.kind).toBe('question');
+    expect(quiz.currentQuestion.id).toBe(last.id);
+    pressKey('ArrowRight');
+    await nextTick();
+    expect(quiz.filters.roundEnded).toBe(true);
+    expect(document.querySelector('#box .done-card')).toBeTruthy();
+    // 「去错题集」按钮可用并复位结束页。
+    document.querySelector('#box [data-a="done-wrong"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await whenIdle();
+    await nextTick();
+    expect(quiz.st.collection).toBe('wrong');
+    expect(quiz.filters.roundEnded).toBe(false);
+    expect(quiz.boxView.kind).not.toBe('done');
+  });
+
+  it('#cfgShuffleOptions 位于筛选设置区，默认勾选，取消后 DOM 选项严格按原序', async () => {
+    const r = await mountView('/practice');
+    wrapper = r.app;
+    const quiz = r.quiz;
+    const cb = document.getElementById('cfgShuffleOptions');
+    expect(cb).toBeTruthy();
+    expect(cb.checked).toBe(true);
+    expect(cb.closest('label.chk')).toBeTruthy();
+    expect(cb.closest('.filter-practice')).toBeTruthy();
+    const q = quiz.currentQuestion;
+    expect(quiz.boxView.options.map(o => o.canon)).not.toEqual(['A', 'B', 'C', 'D']);
+    cb.checked = false;
+    cb.dispatchEvent(new Event('change', { bubbles: true }));
+    await nextTick();
+    expect(quiz.st.opts.shuffleOptions).toBe(false);
+    expect(quiz.boxView.options.map(o => o.canon)).toEqual(['A', 'B', 'C', 'D']);
+    expect(Array.from(document.querySelectorAll('#box .opt')).map(el => el.dataset.k)).toEqual(['A', 'B', 'C', 'D']);
+    expect(Array.from(document.querySelectorAll('#box .opt .k')).map(el => el.textContent.trim())).toEqual(['A', 'B', 'C', 'D']);
+    // 重新开启：状态恢复且选项按新乱序渲染。
+    cb.checked = true;
+    cb.dispatchEvent(new Event('change', { bubbles: true }));
+    await nextTick();
+    expect(quiz.st.opts.shuffleOptions).toBe(true);
+    const order = quiz.displayOptionsOf(q).map(o => o.canon);
+    expect(order).not.toEqual(['A', 'B', 'C', 'D']);
+    expect(quiz.boxView.options.map(o => o.canon)).toEqual(order);
+    expect(Array.from(document.querySelectorAll('#box .opt')).map(el => el.dataset.k)).toEqual(['A', 'B', 'C', 'D']);
+  });
+
+  it('乱序下数字键按展示位置映射到 canonical 选项并正确判分', async () => {
+    const r = await mountView('/practice');
+    wrapper = r.app;
+    const quiz = r.quiz;
+    const q = quiz.currentQuestion;
+    const disp = quiz.displayOptionsOf(q);
+    const wrongOpt = disp.find(o => o.canon !== 'A' && o.key !== o.canon);
+    expect(wrongOpt).toBeTruthy();
+    const pos = disp.findIndex(o => o.key === wrongOpt.key);
+    pressKey(String(pos + 1));
+    expect(quiz.st.picks[q.id]).toEqual([wrongOpt.canon]);
+    expect(quiz.filters.verdict).toMatchObject({ id: q.id, ok: false, picked: wrongOpt.canon, ans: 'A' });
+    expect(quiz.boxView.verdict.detail).toContain(`你选：${wrongOpt.key}`);
+    expect(quiz.boxView.verdict.detail).toContain(`正确：${disp.find(o => o.canon === 'A').key}`);
+  });
+
+  it('关闭乱序后数字键按原序映射（2 对应 B）', async () => {
+    const r = await mountView('/practice');
+    wrapper = r.app;
+    const quiz = r.quiz;
+    quiz.setShuffleOptions(false);
+    await nextTick();
+    const q = quiz.currentQuestion;
+    expect(q.id).toBe(1);
+    pressKey('2');
+    expect(quiz.st.picks[q.id]).toEqual(['B']);
+    expect(quiz.filters.verdict).toMatchObject({ id: q.id, ok: false, picked: 'B', ans: 'A' });
+    expect(quiz.boxView.verdict.detail).toContain('你选：B');
+    expect(quiz.boxView.verdict.detail).toContain('正确：A');
+  });
+
+  it('切换乱序开关后历史答题回显按新顺序重绘', async () => {
+    const r = await mountView('/practice');
+    wrapper = r.app;
+    const quiz = r.quiz;
+    const q = quiz.currentQuestion;
+    const disp = quiz.displayOptionsOf(q);
+    const movedWrong = disp.find(o => o.canon !== 'A' && o.key !== o.canon);
+    expect(movedWrong).toBeTruthy();
+    quiz.chooseKey(movedWrong.key);
+    await nextTick();
+    expect(document.querySelector('#box .verdict').textContent).toContain(`你选：${movedWrong.key}`);
+    quiz.setShuffleOptions(false);
+    await nextTick();
+    const detail = document.querySelector('#box .verdict').textContent;
+    expect(detail).toContain(`你选：${movedWrong.canon}`);
+    expect(detail).toContain('正确：A');
+    expect(quiz.boxView.verdict.detail).toContain(`你选：${movedWrong.canon}`);
+  });
+
+  it('QuizView 监听 pagehide/pageshow/visibilitychange 并同步自动备份，卸载时移除监听', async () => {
+    const r = await mountView('/practice');
+    wrapper = r.app;
+    const cloud = useCloudStore();
+    const leave = vi.spyOn(cloud, 'triggerAutoSyncOnLeave').mockResolvedValue(null);
+    const resume = vi.spyOn(cloud, 'triggerAutoSyncOnResume').mockResolvedValue(null);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(leave).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(new Event('pageshow'));
+    expect(resume).toHaveBeenCalledTimes(1);
+    const origHidden = Object.getOwnPropertyDescriptor(document, 'hidden');
+    const origState = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    try {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(leave).toHaveBeenCalledTimes(2);
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(resume).toHaveBeenCalledTimes(2);
+    } finally {
+      if (origHidden) Object.defineProperty(document, 'hidden', origHidden); else delete document.hidden;
+      if (origState) Object.defineProperty(document, 'visibilityState', origState); else delete document.visibilityState;
+    }
+    wrapper.unmount();
+    wrapper = null;
+    window.dispatchEvent(new Event('pagehide'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(leave).toHaveBeenCalledTimes(2);
+    expect(resume).toHaveBeenCalledTimes(2);
   });
 });

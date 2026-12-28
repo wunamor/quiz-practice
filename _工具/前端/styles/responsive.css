@@ -324,8 +324,20 @@
     font-size: 15px;
   }
   .types {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
     margin-bottom: 10px;
+    align-items: stretch;
+  }
+  .types>.ctl-label {
+    grid-column: 1 / -1;
+    margin-right: 0;
+  }
+  .types>.chk {
+    width: 100%;
+    min-width: 0;
+    justify-content: flex-start;
   }
   .chk {
     min-height: 42px;
@@ -366,10 +378,93 @@
     min-height: 44px;
     font-size: 16px;
   }
+  .filter-select {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+  }
+  .filter-select select {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .filter-practice {
+    gap: 10px;
+  }
+  .practice-group,
+  .practice-group-practice,
+  .practice-group-sync {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    width: 100%;
+    min-width: 0;
+  }
+  .practice-group-sync {
+    padding-top: 10px;
+  }
+  .practice-item {
+    width: 100%;
+    min-width: 0;
+  }
+  /* 清掉桌面端自动备份项为横向排布写的 flex-basis，避免在纵向列布局里把间隔推远。 */
+  .practice-group-sync>.practice-item,
+  .practice-item-auto-sync {
+    flex: 0 0 auto;
+  }
+  .practice-item-head {
+    width: 100%;
+    gap: 6px;
+  }
+  .practice-item-head>.chk {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+  }
+  /* 填空判定在移动端：标题独立一行，? 与 select 同处一行并垂直居中。 */
+  .practice-item-head-mode {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+  .filter-select-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+  }
+  .filter-select-row>.filter-select {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+  }
+  .filter-practice .chk {
+    width: 100%;
+    min-width: 0;
+    justify-content: flex-start;
+  }
+  .filter-practice .filter-practice-note {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .filter-practice .link-btn {
+    width: 100%;
+    min-height: 40px;
+  }
   .filter-practice select {
     min-height: 40px;
     font-size: 16px;
     padding: 6px 9px;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
   }
   .point-picker {
     flex: 1 1 auto;
@@ -405,22 +500,22 @@
   .chapter-stats-grid {
     grid-template-columns: 1fr;
   }
+  /* 重排按钮独占整行并横向铺满，不再以半宽按钮孤立停在左侧。 */
   .shuffle-wrap {
+    grid-column: 1 / -1;
     display: flex;
-    flex-direction: column;
-    gap: 4px;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
     min-width: 0;
   }
-  /* 无字占位标签：只撑出与左侧“顺序”等标签相同的一行高度，让按钮与下拉框底部对齐。 */
   .shuffle-label {
-    display: block;
-    visibility: hidden;
-    font-size: 13px;
-    line-height: inherit;
-    margin: 0;
+    display: none;
   }
   .shuffle-wrap>button {
-    margin-top: auto;
+    flex: 1 1 auto;
+    width: 100%;
+    margin-top: 0;
   }
   #wrongBar {
     order: 4;

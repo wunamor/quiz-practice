@@ -2,6 +2,7 @@
 import { defineStore } from 'pinia';
 import { NOTE_SAVE_DEBOUNCE } from '../utils/constants.js';
 import { QuizCore } from '../utils/storage/core.js';
+import { setOptionShuffle } from '../utils/quiz.js';
 import { useCatalogStore } from './catalog.js';
 import { writeLastSubjectKey } from '../utils/runtime.js';
 
@@ -22,17 +23,26 @@ export const useProgressStore = defineStore('progress', {
   getters: {
     dropWrongOnCorrect: s => !(s.st.opts && s.st.opts.dropWrongOnCorrect === false),
     answerMode: s => (s.st.opts && s.st.opts.answerMode === 'strict' ? 'strict' : 'lenient'),
+    // 选项乱序默认开启；旧存档没有该字段时按 true 处理。
+    shuffleOptions: s => !(s.st.opts && s.st.opts.shuffleOptions === false),
   },
   actions: {
     loadFor(runtime) {
-      if (!runtime) { this.st = QuizCore.normalizeState({}); return this.st; }
+      if (!runtime) {
+        this.st = QuizCore.normalizeState({});
+        setOptionShuffle(this.shuffleOptions);
+        return this.st;
+      }
       const next = QuizCore.normalizeState(runtime.adapter.load());
       runtime.st = next;
       this.st = next;
+      // 切科/启动加载后把该科目的乱序开关同步给选项渲染模块。
+      setOptionShuffle(this.shuffleOptions);
       return next;
     },
     setSt(next) {
       this.st = QuizCore.normalizeState(next);
+      setOptionShuffle(this.shuffleOptions);
       const catalog = useCatalogStore();
       const rt = catalog.activeRuntime;
       if (rt) rt.st = this.st;
@@ -62,6 +72,14 @@ export const useProgressStore = defineStore('progress', {
       this.snapshotLocal();
       if (afterSaveHook) { try { afterSaveHook(); } catch (e) { /* 忽略云标记失败 */ } }
       if (uiHooks.setSaveHint) uiHooks.setSaveHint('已保存到本机浏览器', 'ok');
+      return ok;
+    },
+    // 页面隐藏/离开前同步落盘：取消防抖定时器，把状态与草稿写入 localStorage、补本地快照并标脏。
+    flushPendingSave() {
+      this.cancelNoteTimer();
+      const ok = this.saveLocalOnly();
+      this.snapshotLocal();
+      if (afterSaveHook) { try { afterSaveHook(); } catch (e) { /* 忽略云标记失败 */ } }
       return ok;
     },
     saveNoteDraft(id, value) {

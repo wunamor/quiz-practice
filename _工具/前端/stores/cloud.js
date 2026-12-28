@@ -15,6 +15,10 @@ let managerSubject = '';
 let autoTimer = null;
 // 自动合并带回的 sync.auto / everyMin 与合并前不同：由 handleAutoSyncDone 统一重挂定时器。
 let autoMergeSyncChanged = false;
+// 页面切后台/离开与回前台共用的自动同步锁与时间节流：避免 hidden→pagehide→visible→pageshow 连发多轮请求。
+let lifecycleSyncBusy = false;
+let lastLifecycleSyncAt = 0;
+const LIFECYCLE_SYNC_THROTTLE_MS = 10000;
 let hooks = { onAuthChange: null, onSyncDone: null, onApplied: null, sanitize: null };
 
 export function setCloudHooks(next) {
@@ -297,6 +301,35 @@ export const useCloudStore = defineStore('cloud', {
       if (syncChanged) this.applyAutoSync();
       this.refreshSyncInfo();
     },
+    // 页面隐藏/离开（visibilitychange hidden 或 pagehide）：取消草稿防抖并同步落盘 + 本地快照标脏，
+    // 再在「已登录 + 自动备份开启」时补一次云端同步；不做 beforeunload 发请求。
+    triggerAutoSyncOnLeave() {
+      const progress = useProgressStore();
+      progress.flushPendingSave();
+      return this.runLifecycleSync();
+    },
+    // 回到前台（visibilitychange visible 或 pageshow）：先冲刷待落盘草稿，再按节流/防重锁补一次自动同步。
+    triggerAutoSyncOnResume() {
+      const progress = useProgressStore();
+      progress.flushPendingSave();
+      return this.runLifecycleSync();
+    },
+    // 生命周期自动同步：未登录/关闭自动备份/非当前科目时跳过；10 秒节流 + 单轮锁保证只发一轮。
+    runLifecycleSync() {
+      if (lifecycleSyncBusy) return Promise.resolve(null);
+      const now = Date.now();
+      if (now - lastLifecycleSyncAt < LIFECYCLE_SYNC_THROTTLE_MS) return Promise.resolve(null);
+      const catalog = useCatalogStore();
+      const progress = useProgressStore();
+      const sync = progress.st && progress.st.sync;
+      if (!this.me || !sync || sync.auto === false || !catalog.activeRuntime) return Promise.resolve(null);
+      lifecycleSyncBusy = true;
+      lastLifecycleSyncAt = now;
+      return Promise.resolve()
+        .then(() => this.triggerAutoSyncNow())
+        .catch(() => {})
+        .finally(() => { lifecycleSyncBusy = false; });
+    },
     // 立即执行一次自动同步 tick（定时器到点与页面隐藏时调用）。
     async triggerAutoSyncNow() {
       const catalog = useCatalogStore();
@@ -559,7 +592,15 @@ export const useCloudStore = defineStore('cloud', {
   },
 });
 
-export function resetCloudForTest() { stopAutoSyncTimerForTest(); manager = null; managerSubject = ''; autoMergeSyncChanged = false; hooks = { onAuthChange: null, onSyncDone: null, onApplied: null, sanitize: null }; }
+export function resetCloudForTest() {
+  stopAutoSyncTimerForTest();
+  manager = null;
+  managerSubject = '';
+  autoMergeSyncChanged = false;
+  lifecycleSyncBusy = false;
+  lastLifecycleSyncAt = 0;
+  hooks = { onAuthChange: null, onSyncDone: null, onApplied: null, sanitize: null };
+}
 
 // 只停掉下沉进来的自动同步定时器（不触碰 manager/hooks/其它云状态）。
 // 供 quiz 的 resetQuizModuleForTest() 兜底调用：有些单测只调 quiz 复位、不调 resetCloudForTest()，

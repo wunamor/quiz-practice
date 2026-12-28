@@ -34,5 +34,7 @@ export default defineConfig({
     globals: true,
     include: ['tests/**/*.spec.js'],
     setupFiles: ['tests/setup.js'],
+    // Element Plus 按需引入会在测试里带入组件样式，内联给 Vite 处理避免 Node 直接加载 .css 报错。
+    server: { deps: { inline: ['element-plus'] } },
   },
 });

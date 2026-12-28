@@ -217,9 +217,6 @@ button.primary .kbd-hint {
 .opt.locked:not(.right):not(.wrong):not(.sel) {
   filter: saturate(.85);
 }
-.opt.locked:hover {
-  border-color: var(--bd);
-}
 .stem {
   font-size: 16px;
   margin: 12px 0 14px;
@@ -237,14 +234,18 @@ button.primary .kbd-hint {
   cursor: pointer;
   transition: .12s;
 }
-.opt:hover {
-  border-color: var(--ac);
-}
 .opt.readonly {
   cursor: default;
 }
-.opt.readonly:hover {
-  border-color: var(--bd);
+/* 悬停只对未命中状态描边，并仅在支持 hover 的设备生效，避免移动端粘滞 hover 或覆盖 right/wrong/sel 边框。 */
+@media (hover: hover) {
+  .opt:not(.right):not(.wrong):not(.sel):hover {
+    border-color: var(--ac);
+  }
+  .opt.readonly:not(.right):not(.wrong):not(.sel):hover,
+  .opt.locked:not(.right):not(.wrong):not(.sel):hover {
+    border-color: var(--bd);
+  }
 }
 .opt .k {
   font-weight: 700;
@@ -271,7 +272,8 @@ button.primary .kbd-hint {
   padding: 7px 10px;
   border-radius: 9px;
   background: #111820;
-  border: 1px solid var(--bd);
+  /* 深色模式下用更亮的边框色，保证答案解析展开后与题卡背景边界清晰。 */
+  border: 1px solid var(--bd-strong);
   word-break: break-word;
   line-height: 1.5;
 }

@@ -161,6 +161,12 @@ h1 {
   color: var(--mut);
   white-space: nowrap;
 }
+/* 设置区下拉外层与内部 select 宽度约束：防止长选项在窄容器中撑破边框。 */
+.filter-select,
+.filter-select select {
+  min-width: 0;
+  max-width: 100%;
+}
 select {
   background: var(--input);
   color: var(--fg);

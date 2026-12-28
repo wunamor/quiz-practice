@@ -74,11 +74,22 @@ function onPopState() {
   const key = readSubjectFromUrl();
   if (key && catalog.findSubject(key) && key !== catalog.activeKey) quiz.switchSubject(key, { history: false });
 }
-// 页面切到后台时补一次自动备份（不做 beforeunload 发请求，避免卸载打断上传）。
+// 页面切到后台/离开（hidden + pagehide）：取消防抖落盘草稿+本地快照，已登录且开启自动备份时补一次同步；
+// 不做 beforeunload 发请求，避免卸载打断上传。
+function onPageLeave() {
+  quiz.triggerAutoSyncOnLeave();
+}
+// 回到前台（visible + pageshow）：同样冲刷草稿后按节流补一次自动同步/备份。
+function onPageResume() {
+  quiz.triggerAutoSyncOnResume();
+}
 function onVisibilityChange() {
   const hidden = typeof document !== 'undefined' && (document.hidden === true || document.visibilityState === 'hidden');
-  if (hidden) quiz.triggerAutoSyncNow();
+  if (hidden) onPageLeave();
+  else onPageResume();
 }
+function onPageHide() { onPageLeave(); }
+function onPageShow() { onPageResume(); }
 
 watch(() => route.params.preset, preset => {
   const conf = ROUTE_PRESETS[preset];
@@ -103,6 +114,8 @@ onMounted(async () => {
     window.addEventListener('resize', onWindowResize);
     window.addEventListener('scroll', onWindowScroll, { passive: true });
     window.addEventListener('popstate', onPopState);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
   }
   onWindowResize();
 });
@@ -117,6 +130,8 @@ onBeforeUnmount(() => {
     window.removeEventListener('resize', onWindowResize);
     window.removeEventListener('scroll', onWindowScroll);
     window.removeEventListener('popstate', onPopState);
+    window.removeEventListener('pagehide', onPageHide);
+    window.removeEventListener('pageshow', onPageShow);
   }
 });
 </script>
