@@ -224,6 +224,64 @@ const global = globalThis;
     return b.syncAt > a.syncAt ? copySync(b) : copySync(a);
   }
 
+  // 全局共用配置（跨所有科目共享，并单独走 global-settings 云记录同步）。
+  // uiAt 独立记录界面配置的最后修改时间（含「恢复默认」置 null），避免旧设备覆盖重置操作。
+  function normalizeSettings(raw) {
+    const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+    const ui = normalizeUi(src.ui);
+    const uiAt = Number.isFinite(+src.uiAt) ? Math.max(0, +src.uiAt) : (ui ? ui.updatedAt : 0);
+    return {
+      version: 1,
+      opts: normalizeOpts(src.opts),
+      sync: normalizeSync(src.sync),
+      ui,
+      uiAt,
+      modeTipDismissed: !!src.modeTipDismissed,
+      modeTipAt: Number.isFinite(+src.modeTipAt) ? Math.max(0, +src.modeTipAt) : 0,
+    };
+  }
+
+  function hasSettingsData(s) {
+    if (!s || typeof s !== 'object') return false;
+    return !!((s.opts && +s.opts.optsAt > 0)
+      || (s.sync && +s.sync.syncAt > 0)
+      || (s.ui && +s.ui.updatedAt > 0)
+      || (+s.uiAt > 0)
+      || (+s.modeTipAt > 0)
+      || s.modeTipDismissed);
+  }
+
+  // 按各分组时间戳独立取较新值，避免在手机改界面、在电脑改乱序开关时互相覆盖。
+  function mergeSettings(localRaw, cloudRaw) {
+    const a = normalizeSettings(localRaw);
+    const b = normalizeSettings(cloudRaw);
+    let ui = a.ui;
+    let uiAt = a.uiAt;
+    if (b.uiAt > a.uiAt) {
+      ui = copyUi(b.ui);
+      uiAt = b.uiAt;
+    } else if (a.uiAt === b.uiAt) {
+      ui = pickNewerUi(a.ui, b.ui);
+    }
+    let modeTipDismissed = a.modeTipDismissed;
+    let modeTipAt = a.modeTipAt;
+    if (b.modeTipAt > a.modeTipAt) {
+      modeTipDismissed = b.modeTipDismissed;
+      modeTipAt = b.modeTipAt;
+    } else if (a.modeTipAt === 0 && b.modeTipAt === 0) {
+      modeTipDismissed = a.modeTipDismissed || b.modeTipDismissed;
+    }
+    return {
+      version: 1,
+      opts: pickNewerOpts(a.opts, b.opts),
+      sync: pickNewerSync(a.sync, b.sync),
+      ui,
+      uiAt,
+      modeTipDismissed,
+      modeTipAt,
+    };
+  }
+
   // 按题合并本机与云端记录：进度统计取并集；界面/当前题号等设置保留本机，界面配置取最近修改的一边。
   function mergeStates(localRaw, cloudRaw) {
     const a = normalizeState(localRaw);
@@ -372,6 +430,7 @@ const global = globalThis;
   }
 
   export const QuizCore = {
-    TYPE_DEFS, UI_MODULE_KEYS, objCopy, normalizeUi, normalizeOpts, normalizeSync, normalizeState, hasData,
+    TYPE_DEFS, UI_MODULE_KEYS, objCopy, normalizeUi, normalizeOpts, normalizeSync, normalizeState,
+    normalizeSettings, hasSettingsData, mergeSettings, hasData,
     utf8ByteLength, stateSizeBytes, mergeStates, SNAP_MAX, SNAP_MIN, createSnapshotStore,
   };

@@ -4,6 +4,7 @@ import { NOTE_SAVE_DEBOUNCE } from '../utils/constants.js';
 import { QuizCore } from '../utils/storage/core.js';
 import { setOptionShuffle } from '../utils/quiz.js';
 import { useCatalogStore } from './catalog.js';
+import { useSettingsStore } from './settings.js';
 import { writeLastSubjectKey } from '../utils/runtime.js';
 
 let noteSaveTimer = null;
@@ -28,20 +29,24 @@ export const useProgressStore = defineStore('progress', {
   },
   actions: {
     loadFor(runtime) {
+      const settings = useSettingsStore();
+      settings.ensureLoaded();
       if (!runtime) {
-        this.st = QuizCore.normalizeState({});
+        this.st = settings.applyToState(QuizCore.normalizeState({}));
         setOptionShuffle(this.shuffleOptions);
         return this.st;
       }
-      const next = QuizCore.normalizeState(runtime.adapter.load());
+      const next = settings.applyToState(QuizCore.normalizeState(runtime.adapter.load()));
       runtime.st = next;
       this.st = next;
-      // 切科/启动加载后把该科目的乱序开关同步给选项渲染模块。
+      // 切科/启动加载后把全局共用乱序开关同步给选项渲染模块。
       setOptionShuffle(this.shuffleOptions);
       return next;
     },
     setSt(next) {
-      this.st = QuizCore.normalizeState(next);
+      const settings = useSettingsStore();
+      settings.ensureLoaded();
+      this.st = settings.applyToState(QuizCore.normalizeState(next));
       setOptionShuffle(this.shuffleOptions);
       const catalog = useCatalogStore();
       const rt = catalog.activeRuntime;

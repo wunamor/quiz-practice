@@ -7,6 +7,7 @@ import { isNarrowViewport } from '../utils/runtime.js';
 import { useCatalogStore } from './catalog.js';
 import { useProgressStore, setProgressUiHooks } from './progress.js';
 import { useFiltersStore } from './filters.js';
+import { useSettingsStore } from './settings.js';
 import { getQuizHost } from './quizHost.js';
 
 let toastTimer = null;
@@ -80,28 +81,25 @@ export const useUiStore = defineStore('ui', {
       }
       if (!hostPcCloudEntryVisible(this)) this.closePcCloud();
     },
-    // 切换精简版预设：按运行时预设重置模块开关，写入当前科目记录并经宿主落盘。
+    // 切换精简版预设：写入全局共用配置并同步到所有科目与云端。
     setUiCompact(checked) {
       const base = this.presetUi(!!checked);
-      useProgressStore().st.ui = { compact: !!checked, modules: base.modules, updatedAt: Date.now() };
-      saveUiConfig();
+      useSettingsStore().setUi({ compact: !!checked, modules: base.modules, updatedAt: Date.now() });
       this.applyUiDom();
     },
-    // 切换单个界面模块显隐：以当前生效配置为基底覆盖，写入当前科目记录并落盘。
+    // 切换单个界面模块显隐：以当前生效配置为基底覆盖，写入全局共用配置。
     setUiModule(key, checked) {
       const eff = this.effectiveUi;
-      useProgressStore().st.ui = {
+      useSettingsStore().setUi({
         compact: eff.compact,
         modules: Object.assign({}, eff.modules, { [key]: !!checked }),
         updatedAt: Date.now(),
-      };
-      saveUiConfig();
+      });
       this.applyUiDom();
     },
-    // 恢复默认界面配置：清掉当前科目的 st.ui 并落盘。
+    // 恢复默认界面配置：清空全局 ui 并更新 uiAt 时间戳，防止旧设备同步时覆盖重置。
     resetUi() {
-      useProgressStore().st.ui = null;
-      saveUiConfig();
+      useSettingsStore().resetUi();
       this.applyUiDom();
     },
     // ---------- 弹窗与焦点编排 ----------

@@ -16,6 +16,8 @@ const global = globalThis;
     const Core = QuizCore;
     const metaKey = (opts.localKey || 'xxtquiz') + '::cloud';
     const normalize = opts.normalize || (Core && Core.normalizeState) || (x => x);
+    const merge = opts.merge || (Core && Core.mergeStates) || (a => a);
+    const hasData = opts.hasData || (Core && Core.hasData) || (() => false);
 
     // 读取同步元数据：{user, version, dirty, syncedAt, sizeBytes}；损坏时当作没有。
     function readMeta() {
@@ -133,7 +135,7 @@ const global = globalThis;
       const localState = getState();
       const cloud = await fetchCloud();
       if (!cloud) {
-        if (!meta.dirty && !(Core && Core.hasData(localState))) return {status: 'empty'};
+        if (!meta.dirty && !hasData(localState)) return {status: 'empty'};
         const record = await push(localState, 0, meta);
         return {status: 'uploaded', version: record.version, sizeBytes: record.size_bytes};
       }
@@ -168,7 +170,7 @@ const global = globalThis;
         return {status: 'uploaded', version: record.version, sizeBytes: record.size_bytes};
       }
       if (choice === 'merge') {
-        const merged = normalize(Core.mergeStates(getState(), cloud.state));
+        const merged = normalize(merge(getState(), cloud.state));
         applyState(merged, (options && options.auto) ? {source: 'auto-merge'} : {source: 'manual'});
         const record = await push(merged, cloud.version, meta);
         return {status: 'merged', version: record.version, sizeBytes: record.size_bytes};

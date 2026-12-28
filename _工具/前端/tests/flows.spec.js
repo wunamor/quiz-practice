@@ -979,14 +979,17 @@ describe('选项乱序开关', () => {
     ui = useUiStore();
     await quiz.bootstrap();
     await whenIdle();
+    // 首次迁移取各科目最新时间戳（b 的 optsAt:20 > a 的 optsAt:10），随后所有科目共用同一份配置。
     expect(quiz.activeKey).toBe('a');
-    expect(optionOrder(quiz.currentQuestion, 'a')).not.toEqual(['A', 'B', 'C', 'D']);
+    expect(quiz.st.opts.shuffleOptions).toBe(false);
+    expect(optionOrder(quiz.currentQuestion, 'a')).toEqual(['A', 'B', 'C', 'D']);
     quiz.switchSubject('b', { history: false });
     await whenIdle();
     expect(quiz.activeKey).toBe('b');
     expect(quiz.st.opts.shuffleOptions).toBe(false);
     expect(optionOrder(quiz.currentQuestion, 'b')).toEqual(['A', 'B', 'C', 'D']);
-    expect(quiz.boxView.options.map(o => o.canon)).toEqual(['A', 'B', 'C', 'D']);
+    // 在科目 b 开启选项乱序后，切回科目 a 也立即共用新配置。
+    quiz.setShuffleOptions(true);
     quiz.switchSubject('a', { history: false });
     await whenIdle();
     expect(quiz.activeKey).toBe('a');

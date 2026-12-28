@@ -16,6 +16,7 @@ import {
 import { QuizCore } from '../utils/storage/core.js';
 import { useCatalogStore } from './catalog.js';
 import { useProgressStore, setAfterSaveHook } from './progress.js';
+import { useSettingsStore, setSettingsHooks, resetSettingsForTest } from './settings.js';
 import { useFiltersStore } from './filters.js';
 import { useUiStore } from './ui.js';
 import { useCloudStore, setCloudHooks, stopAutoSyncTimerForTest } from './cloud.js';
@@ -265,6 +266,36 @@ export const useQuizStore = defineStore('quiz', {
       const catalog = useCatalogStore();
       const cloud = useCloudStore();
       catalog.init();
+      const settings = useSettingsStore();
+      settings.init(catalog.subjects);
+      setSettingsHooks({
+        isCloudReady: () => cloud.available && !!cloud.me,
+        applyToAll: () => {
+          const progress = useProgressStore();
+          settings.applyToState(progress.st);
+          catalog.subjects.forEach(s => {
+            const rt = catalog.runtimeOf(s.key);
+            if (rt && rt.st) settings.applyToState(rt.st);
+          });
+        },
+        persistLocalCurrent: () => {
+          const progress = useProgressStore();
+          progress.saveLocalOnly();
+          if (catalog.activeRuntime) catalog.activeRuntime.st = progress.st;
+        },
+        onRemoteApplied: ({ shuffleChanged, syncChanged }) => {
+          const progress = useProgressStore();
+          settings.applyToState(progress.st);
+          catalog.subjects.forEach(s => {
+            const rt = catalog.runtimeOf(s.key);
+            if (rt && rt.st) settings.applyToState(rt.st);
+          });
+          setOptionShuffle(progress.shuffleOptions);
+          this.applyUiDom();
+          if (syncChanged) this.applyAutoSync();
+          if (shuffleChanged) this.syncView();
+        },
+      });
       setAfterSaveHook(() => {
         try { cloud.markDirty(); cloud.refreshSyncInfo(); } catch (e) { /* 忽略 */ }
       });
@@ -395,33 +426,26 @@ export const useQuizStore = defineStore('quiz', {
       return before !== after;
     },
     setShuffleOptions(checked) {
-      this.st.opts = Object.assign({}, this.st.opts, { shuffleOptions: !!checked, optsAt: Date.now() });
+      useSettingsStore().patchOpts({ shuffleOptions: !!checked });
       setOptionShuffle(!!checked);
-      this.save();
       // 选项顺序变化会影响当前题卡/历史回显/快捷键映射，重绘即可。
       this.syncView();
     },
     setDropWrongOnCorrect(checked) {
-      this.st.opts = Object.assign({}, this.st.opts, { dropWrongOnCorrect: !!checked, optsAt: Date.now() });
-      this.save();
+      useSettingsStore().patchOpts({ dropWrongOnCorrect: !!checked });
       // 该开关只影响后续判题是否移出错题集，不改变当前题池，本地重绘即可，不重拉题库。
       this.syncView();
     },
     setAnswerMode(mode) {
-      this.st.opts = Object.assign({}, this.st.opts, {
-        answerMode: mode === 'strict' ? 'strict' : 'lenient', optsAt: Date.now(),
-      });
-      this.save();
+      useSettingsStore().patchOpts({ answerMode: mode === 'strict' ? 'strict' : 'lenient' });
       this.syncView();
     },
     setAutoSync(on) {
-      this.st.sync = QuizCore.normalizeSync(Object.assign({}, this.st.sync, { auto: !!on, syncAt: Date.now() }));
-      this.save();
+      useSettingsStore().patchSync({ auto: !!on });
       this.applyAutoSync();
     },
     setSyncEvery(min) {
-      this.st.sync = QuizCore.normalizeSync(Object.assign({}, this.st.sync, { everyMin: Number(min) || 5, syncAt: Date.now() }));
-      this.save();
+      useSettingsStore().patchSync({ everyMin: Number(min) || 5 });
       this.applyAutoSync();
     },
 
@@ -908,7 +932,7 @@ export const useQuizStore = defineStore('quiz', {
         const next = this.pendingMode;
         const run = pendingModeRun;
         pendingModeRun = null;
-        if (this.modeTipNo) this.st.modeTipDismissed = true;
+        if (this.modeTipNo) useSettingsStore().setModeTipDismissed(true);
         this.pendingMode = '';
         this.ui.closeModal('mode');
         if (run) run(); else this.applyModeSwitch(next);
@@ -1197,6 +1221,8 @@ export const useQuizStore = defineStore('quiz', {
     // applyImportedState 属核心状态重放（清 bank/exam/视图 + 落盘 + 重绘），保留在 quiz，供 backup 经宿主回调。
     applyImportedState(nextState) {
       const progress = useProgressStore();
+      const settings = useSettingsStore();
+      settings.absorbFromState(nextState);
       progress.setSt(QuizCore.normalizeState(nextState));
       this.sanitizeActiveTags();
       this.resetTransientForReload({ clearTransient: true });
@@ -1245,6 +1271,8 @@ export function resetQuizModuleForTest() {
   endHint = { sig: '', at: 0 };
   // 自动同步定时器已下沉到 cloud.js，但部分单测只调本函数、不调 resetCloudForTest()，这里兜底清一次。
   stopAutoSyncTimerForTest();
+  // 复位全局配置 store 的模块级缓存/定时器。
+  resetSettingsForTest();
   // 复位宿主桥，避免跨用例拿到上一个 store 实例的能力闭包。
   resetQuizHost();
 }

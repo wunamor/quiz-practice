@@ -278,9 +278,9 @@ describe('自动备份', () => {
     quiz.setAutoSync(false);
     expect(quiz.autoSync.on).toBe(false);
     expect(quiz.st.sync.auto).toBe(false);
-    const uploaded = env.api.calls.filter(c => c.method === 'PUT').length;
+    const uploaded = env.api.calls.filter(c => c.method === 'PUT' && c.path.endsWith('/records/test')).length;
     await quiz.triggerAutoSyncNow();
-    expect(env.api.calls.filter(c => c.method === 'PUT').length).toBe(uploaded);
+    expect(env.api.calls.filter(c => c.method === 'PUT' && c.path.endsWith('/records/test')).length).toBe(uploaded);
   });
 
   it('切科后旧定时器让位给新科目', async () => {
@@ -307,10 +307,10 @@ describe('自动备份', () => {
     quiz.save();
     expect(cloud.getManager().readMeta().dirty).toBe(true);
     quiz.setAutoSync(false);
-    const before = env.api.calls.length;
+    const before = env.api.calls.filter(c => c.path.endsWith('/records/test')).length;
     await vi.advanceTimersByTimeAsync(31 * 60000);
     await whenIdle();
-    expect(env.api.calls.length).toBe(before);
+    expect(env.api.calls.filter(c => c.path.endsWith('/records/test')).length).toBe(before);
   });
 
   it('切科后旧科目管理器内部定时器已停，不再用旧科发请求', async () => {
@@ -432,10 +432,10 @@ describe('自动备份', () => {
     expect(quiz.st.sync.auto).toBe(false);
     expect(cloud.autoSync.on).toBe(false);
     quiz.save();
-    const before = env.api.calls.length;
+    const before = env.api.calls.filter(c => c.path.endsWith('/records/test')).length;
     await vi.advanceTimersByTimeAsync(31 * 60000);
     await whenIdle();
-    expect(env.api.calls.length).toBe(before);
+    expect(env.api.calls.filter(c => c.path.endsWith('/records/test')).length).toBe(before);
   });
 
   it('自动合并带回新 everyMin 时按新间隔重挂定时器', async () => {
@@ -608,5 +608,56 @@ describe('前后台切换自动备份与选项开关云合并', () => {
     expect(optionOrder(q, 'test')).toEqual(['A', 'B', 'C', 'D']);
     expect(quiz.boxView.options.map(o => o.canon)).toEqual(['A', 'B', 'C', 'D']);
     expect(quiz.boxView).not.toBe(beforeBox);
+  });
+
+  it('全局共用配置独立同步到 /records/global-settings 并跨科/跨端生效', async () => {
+    env.restore();
+    env = setupApp({ subjects: [
+      { key: 'a', name: '科目甲', questionCount: 5 },
+      { key: 'b', name: '科目乙', questionCount: 5 },
+    ] });
+    quiz = useQuizStore();
+    cloud = useCloudStore();
+    await quiz.bootstrap();
+    await whenIdle();
+    await cloud.doAuth('tester', 'password123');
+    // 预设云端已有另一台设备写入的全局配置
+    env.api.state.records.set('global-settings', {
+      version: 2,
+      size_bytes: 120,
+      state: {
+        version: 1,
+        opts: { dropWrongOnCorrect: false, answerMode: 'strict', shuffleOptions: false, optsAt: Date.now() + 10000 },
+        sync: { auto: true, everyMin: 15, snaps: 10, syncAt: Date.now() + 10000 },
+        ui: { compact: false, modules: { shortcutHint: false }, updatedAt: Date.now() + 10000 },
+        uiAt: Date.now() + 10000,
+        modeTipDismissed: true,
+        modeTipAt: Date.now() + 10000,
+      },
+    });
+    await cloud.runSync();
+    await whenIdle();
+    expect(quiz.st.opts.shuffleOptions).toBe(false);
+    expect(quiz.st.opts.dropWrongOnCorrect).toBe(false);
+    expect(quiz.st.opts.answerMode).toBe('strict');
+    expect(quiz.st.sync.everyMin).toBe(15);
+    expect(quiz.st.ui.modules.shortcutHint).toBe(false);
+    expect(quiz.st.modeTipDismissed).toBe(true);
+    // 切到另一科目，立即共用同一份全局配置
+    quiz.switchSubject('b', { history: false });
+    await whenIdle();
+    expect(quiz.st.opts.shuffleOptions).toBe(false);
+    expect(quiz.st.opts.answerMode).toBe('strict');
+    expect(quiz.st.sync.everyMin).toBe(15);
+    expect(quiz.st.ui.modules.shortcutHint).toBe(false);
+    expect(quiz.st.modeTipDismissed).toBe(true);
+    // 恢复默认界面配置时记录 uiAt，防止旧云端覆盖重置
+    quiz.resetUi();
+    expect(quiz.st.ui).toBeNull();
+    await vi.advanceTimersByTimeAsync(900);
+    await whenIdle();
+    const remote = env.api.state.records.get('global-settings');
+    expect(remote.state.ui).toBeNull();
+    expect(remote.state.uiAt).toBeGreaterThan(0);
   });
 });

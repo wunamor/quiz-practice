@@ -7,6 +7,7 @@ import { globalConfirm, globalPrompt, canCloudProbe } from '../utils/runtime.js'
 import { fmtBytes } from '../utils/format.js';
 import { useCatalogStore } from './catalog.js';
 import { useProgressStore } from './progress.js';
+import { useSettingsStore } from './settings.js';
 import { useUiStore } from './ui.js';
 
 let manager = null;
@@ -66,15 +67,19 @@ export function authErrorText(err) {
 // 只回写状态并由 onApplied 轻量处理，不触发题号/题库窗口/模考状态重建。
 function applyCloudStateFor(rt, nextState, meta) {
   if (!rt) return;
+  const settings = useSettingsStore();
   const next = QuizCore.normalizeState(nextState);
+  const autoMerge = !!(meta && meta.source === 'auto-merge');
+  const progress = useProgressStore();
+  const prevSync = autoMerge ? QuizCore.normalizeSync(progress.st && progress.st.sync) : null;
+  // 按时间戳吸收远端科目记录里可能较新的配置字段，再把全局共用配置回填到本科目状态。
+  settings.absorbFromState(next);
+  settings.applyToState(next);
   rt.st = next;
   rt.adapter.save(next);
   if (typeof hooks.sanitize === 'function') hooks.sanitize(rt);
   const catalog = useCatalogStore();
   if (catalog.activeKey !== rt.key) return;
-  const progress = useProgressStore();
-  const autoMerge = !!(meta && meta.source === 'auto-merge');
-  const prevSync = autoMerge ? QuizCore.normalizeSync(progress.st && progress.st.sync) : null;
   progress.st = next;
   if (autoMerge) {
     const nextSync = QuizCore.normalizeSync(next.sync);
@@ -199,6 +204,8 @@ export const useCloudStore = defineStore('cloud', {
     enterLoggedIn(user) {
       this.me = user;
       this.ensureMetaForMe();
+      useSettingsStore().ensureMetaForUser(user);
+      useSettingsStore().syncNow({ auto: true });
       if (user.role === 'admin') this.loadAdmin();
       if (typeof hooks.onAuthChange === 'function') hooks.onAuthChange(true);
     },
@@ -341,6 +348,7 @@ export const useCloudStore = defineStore('cloud', {
       const key = catalog.activeKey;
       try {
         const res = await mgr.autoSyncTick();
+        await useSettingsStore().autoSyncTick();
         if (res) await this.handleAutoSyncDone(null, res, key);
       } catch (err) { await this.handleAutoSyncDone(err, null, key); }
     },
@@ -400,6 +408,7 @@ export const useCloudStore = defineStore('cloud', {
           this.feedback('云端记录有更新，请选择冲突处理方式。', 'warn', source);
           return;
         }
+        await useSettingsStore().syncNow({ auto: true });
         this.feedback(syncResultText(res), 'ok', source);
         await this.refreshMe();
         this.refreshSyncInfo();
@@ -445,6 +454,7 @@ export const useCloudStore = defineStore('cloud', {
       try {
         const res = await mgr.resolveConflict(action, this.pendingConflict);
         this.closeConflict();
+        await useSettingsStore().syncNow({ auto: true });
         this.setMsg(syncResultText(res), 'ok');
         await this.refreshMe();
         this.refreshSyncInfo();

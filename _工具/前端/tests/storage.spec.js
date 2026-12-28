@@ -198,3 +198,32 @@ describe('最后答题科目本地记录', () => {
     setSpy.mockRestore();
   });
 });
+
+describe('全局共用配置规范化与合并', () => {
+  it('按分组时间戳独立合并，并保留 ui 重置时间戳', () => {
+    const a = QuizCore.normalizeSettings({
+      opts: { shuffleOptions: false, answerMode: 'lenient', optsAt: 200 },
+      sync: { auto: true, everyMin: 5, snaps: 10, syncAt: 100 },
+      ui: { compact: true, modules: { stat: false }, updatedAt: 100 },
+      modeTipDismissed: false,
+      modeTipAt: 100,
+    });
+    const b = QuizCore.normalizeSettings({
+      opts: { shuffleOptions: true, answerMode: 'strict', optsAt: 100 },
+      sync: { auto: false, everyMin: 15, snaps: 10, syncAt: 300 },
+      ui: null,
+      uiAt: 400,
+      modeTipDismissed: true,
+      modeTipAt: 250,
+    });
+    const merged = QuizCore.mergeSettings(a, b);
+    expect(merged.opts.shuffleOptions).toBe(false);
+    expect(merged.sync.auto).toBe(false);
+    expect(merged.sync.everyMin).toBe(15);
+    expect(merged.ui).toBeNull();
+    expect(merged.uiAt).toBe(400);
+    expect(merged.modeTipDismissed).toBe(true);
+    expect(QuizCore.hasSettingsData(merged)).toBe(true);
+    expect(QuizCore.hasSettingsData(QuizCore.normalizeSettings({}))).toBe(false);
+  });
+});
