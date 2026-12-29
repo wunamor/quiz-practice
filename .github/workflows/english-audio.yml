@@ -1,0 +1,59 @@
+name: Sync English Neural Audio
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '题目/英语/数据/questions.json'
+      - '_工具/generate_english_audio.py'
+      - '.github/workflows/english-audio.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: english-audio-sync
+  cancel-in-progress: false
+
+jobs:
+  generate-audio:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install edge-tts
+        run: python -m pip install --upgrade edge-tts
+
+      - name: Generate missing English MP3 clips incrementally
+        run: python -X utf8 _工具/generate_english_audio.py
+
+      - name: Mirror generated audio to quiz/audio/english
+        run: |
+          if [ -d "_工具/前端/public/audio/english" ]; then
+            rm -rf quiz/audio/english
+            mkdir -p quiz/audio
+            cp -r _工具/前端/public/audio/english quiz/audio/english
+          fi
+
+      - name: Commit and push updated audio
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add _工具/前端/public/audio/english quiz/audio/english
+          if git diff --cached --quiet; then
+            echo "No audio changes to commit."
+            exit 0
+          fi
+          git commit -m "chore(english): sync generated neural audio"
+          git pull --rebase origin "${{ github.ref_name }}"
+          git push origin "HEAD:${{ github.ref_name }}"

@@ -45,8 +45,17 @@
 
 ```powershell
 npm test              # Vitest（jsdom + 假 /api/cloud）：必须全绿
-npm run build         # 产物写到 ..\..\_部署\quiz\
+npm run build         # 仅验证编译；⚠ 会用 public/config.js（subjects: []）覆盖 ..\..\_部署\quiz\config.js
 ```
+
+> [!IMPORTANT]
+> **更新 `_部署\quiz\` 后必须自动重建配置并重载本地预览**：
+> 单独运行 `npm run build` 会用开发占位 `public\config.js`（`subjects: []`）覆盖 `_部署\quiz\config.js`，导致本地预览页一直卡在「筛选加载中...」且科目下拉为空、页面加载不出来。
+> 凡是改动前端代码并需要更新 `_部署\quiz\` 时，**必须改用**（或紧接着运行）：
+> ```powershell
+> python -X utf8 ..\build_quiz.py --dir ..\..\题目\大数据分析 --static
+> ```
+> 让脚本在 `npm run build` 后自动重写完整的 `_部署\quiz\config.js`；若本地预览服务正在运行，随后提醒或触发其「重建前端并重载」（控制页 `http://127.0.0.1:8765/__local` 或终端按 `[B]`）。
 
 回归顺序：`npm test` → `node ..\自测\_local_preview_test.js` → 若动了 `legacy\` 再跑 `node ..\自测\_spa_test.js`。
 

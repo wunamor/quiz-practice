@@ -96,10 +96,14 @@ export function createShortcutHandler() {
           const cur = quiz.currentQuestion;
           if (!cur) return;
           const vv = filters.verdict;
+          const ansShown = filters.answerHiddenId !== cur.id && !!quiz.st.revealed[cur.id];
           // 已判定：Enter 不再判第二次，直接翻下一题（与选项锁定同口径）。
           if ((vv && vv.id === cur.id) || quiz.isJudgeLocked(cur)) { quiz.next(); return; }
           if ((quiz.st.notes[cur.id] || '').trim()) quiz.judgeBlank(cur, quiz.st.notes[cur.id] || '');
+          else if (ansShown) { quiz.next(); return; }
           else quiz.reveal(cur);
+          // 显示答案或判题后立即退出聚焦，后续再按 Enter / 方向键可直接翻题或使用全局快捷键。
+          if (typeof nt.blur === 'function') nt.blur();
           return;
         }
       }
@@ -169,7 +173,9 @@ export function createShortcutHandler() {
     else if (k === 'enter' || k === ' ') {
       e.preventDefault();
       const v = filters.verdict;
-      if (v && v.id === q.id) { quiz.next(); return; }
+      const ansShown = filters.answerHiddenId !== q.id
+        && !!(quiz.st.revealed[q.id] || (quiz.st.done && quiz.st.done[q.id]));
+      if ((v && v.id === q.id) || quiz.isJudgeLocked(q) || ansShown) { quiz.next(); return; }
       if (q.type === 'single' || q.type === 'judge' || q.type === 'multi') {
         const p = quiz.st.picks[q.id] || [];
         p.length ? quiz.judge(p) : quiz.reveal(q);

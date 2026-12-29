@@ -1207,6 +1207,8 @@ def build(data_dir, out_dir, verbose=True):
         json.dump({'generatedFrom': generated_from, 'counts': dict(counts),
                    'subjectKey': meta['key'], 'subjectName': meta['name'],
                    'questions': qs}, f, ensure_ascii=False, indent=1)
+    if meta['key'] == 'english':
+        _sync_english_audio()
     write_md(out_dir, qs)
     write_html(os.path.join(out_dir, '刷题.html'), qs, out_dir)
     return qs
@@ -1523,14 +1525,34 @@ def _run_npm_build():
     return proc.returncode == 0, '\n'.join(tail)
 
 
+def _sync_english_audio():
+    """增量同步英语 Neural MP3 音频（--soft 模式：缺依赖或离线只告警不阻断构建）。"""
+    import subprocess
+
+    script = os.path.join(HERE, 'generate_english_audio.py')
+    if not os.path.isfile(script):
+        return
+    flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if os.name == 'nt' else 0
+    try:
+        proc = subprocess.run([sys.executable, '-X', 'utf8', script, '--soft'],
+                              cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, encoding='utf-8', errors='replace',
+                              creationflags=flags, timeout=300)
+        if proc.stdout and proc.stdout.strip():
+            print(proc.stdout.strip())
+    except Exception as e:
+        print(f'[英语音频] 自动增量同步跳过：{e}')
+
+
 def _write_spa_vue(quiz_dir, catalog):
-    """Vite 产物目录就是 _部署\\quiz：先构建，再补写 config.js。"""
+    """Vite 产物目录就是 _部署\\quiz：先增量同步英语音频并构建，再补写 config.js。"""
     if not os.path.isdir(VUE_DIR):
         print(f'缺少 Vue 工程目录：{VUE_DIR}')
         return None
     if not os.path.isdir(os.path.join(VUE_DIR, 'node_modules')):
         print(f'Vue 工程依赖未安装，请先在 {VUE_DIR} 执行 npm install')
         return None
+    _sync_english_audio()
     print('正在构建 Vue 前端（npm run build，输出到 _部署\\quiz）…')
     ok, log = _run_npm_build()
     if not ok:

@@ -77,12 +77,12 @@ select option {
   background: var(--input);
   color: var(--fg);
 }
-button:focus-visible,.opt:focus-visible,input:focus-visible,textarea:focus-visible {
+button:focus-visible,.opt:focus-visible {
   outline: 2px solid var(--ac);
   outline-offset: 2px;
 }
-/* 下拉框只用单层高亮边框/阴影表示键盘焦点，避免与 outline 叠加成双层方框。 */
-select:focus-visible {
+/* 输入框/文本框/下拉框只用单层高亮边框/阴影表示键盘焦点，避免与 outline 叠加成双层方框。 */
+input:focus-visible,textarea:focus-visible,select:focus-visible {
   outline: none;
   border-color: var(--ac);
   box-shadow: 0 0 0 2px rgba(76,154,255,.28);

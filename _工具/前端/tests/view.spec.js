@@ -267,6 +267,46 @@ describe('题卡交互委托', () => {
     await nextTick();
     expect(document.activeElement).not.toBe(ta);
   });
+
+  it('填空题按 Enter 判题或显示答案后自动失焦，再按 Enter 直接进入下一题', async () => {
+    const r = await mountView('/practice');
+    wrapper = r.app;
+    const quiz = r.quiz;
+    // 默认题库 id=4 为填空、id=5 为简答，切到全部题 pool 后可严格验证翻到下一题
+    quiz.st.idx = 3;
+    quiz.syncView();
+    await whenIdle();
+    await nextTick();
+    expect(quiz.currentQuestion.id).toBe(4);
+    const ta1 = document.querySelector('#box textarea[data-note]');
+    ta1.focus();
+    ta1.value = 'wrong-answer';
+    ta1.dispatchEvent(new Event('input', { bubbles: true }));
+    ta1.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await nextTick();
+    expect(quiz.filters.verdict.id).toBe(4);
+    expect(quiz.filters.verdict.ok).toBe(false);
+    expect(document.activeElement).not.toBe(ta1);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await nextTick();
+    expect(quiz.currentQuestion.id).toBe(5);
+
+    // 回到 id=4（重做清理后为空草稿）：Enter 显示答案并失焦，再按全局 Enter 直接翻到 id=5
+    quiz.st.idx = 3;
+    quiz.syncView();
+    await nextTick();
+    expect(quiz.currentQuestion.id).toBe(4);
+    const ta2 = document.querySelector('#box textarea[data-note]');
+    ta2.focus();
+    ta2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await nextTick();
+    expect(quiz.st.revealed[4]).toBe(1);
+    expect(quiz.filters.verdict).toBeNull();
+    expect(document.activeElement).not.toBe(ta2);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await nextTick();
+    expect(quiz.currentQuestion.id).toBe(5);
+  });
 });
 
 describe('快捷键', () => {
@@ -575,6 +615,13 @@ describe('设置区下拉框单层边框', () => {
     const fv = /select:focus-visible\s*\{([^}]*)\}/.exec(css);
     expect(fv).toBeTruthy();
     expect(fv[1]).toMatch(/outline\s*:\s*none/);
+    const tfv = /textarea:focus-visible[^{]*\{([^}]*)\}/.exec(css);
+    expect(tfv).toBeTruthy();
+    expect(tfv[1]).toMatch(/outline\s*:\s*none/);
+    const taRule = /(?:^|\n)textarea\s*\{([^}]*)\}/.exec(css);
+    expect(taRule).toBeTruthy();
+    expect(taRule[1]).toMatch(/max-width\s*:\s*100%/);
+    expect(taRule[1]).toMatch(/resize\s*:\s*vertical/);
     expect(css).toMatch(/\.filter-practice\s+select\s*\{[^}]*min-height\s*:\s*40px[^}]*font-size\s*:\s*16px/s);
   });
 });

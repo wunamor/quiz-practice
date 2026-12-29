@@ -129,10 +129,15 @@ node 自测\_spa_test.js                         # 旧版统一单页（--static
 node 自测\_cloud_test.js                       # 前端存储模块回归：必须「ALL PASSED」
 node 自测\_local_preview_test.js               # 本地预发布预览回归：真实启动 启动刷题.cmd --port 0，必须 ALL PASSED（33 checks）
 cd 前端; npm test                              # 统一 /quiz/ 的 Vue 工程回归（Vitest + jsdom + 假 /api/cloud）：必须全部 passed
-cd 前端; npm run build                         # 只构建前端（产物直接写 _部署\quiz\，config.js 仍由 build_quiz.py --static 写）
+cd 前端; npm run build                         # 仅验证 Vite 编译（⚠ 会用空占位 public\config.js 覆盖 _部署\quiz\config.js，不能替代 --static！）
 cd ..\云端存储; node 自测\api_test.js          # 云端后端接口回归（内存仓库，不连 MySQL）
 cd ..\云端存储; node scripts\import_questions.mjs  # 真实 MySQL 导入各科题库（需 .env 与 subjects/questions 表）
 ```
+
+> [!IMPORTANT]
+> **构建 `_部署\quiz\` 后必须补写 `config.js` 并重载本地预览**：
+> 单独执行 `npm run build` 会把 `前端\public\config.js`（`subjects: []`）拷到 `_部署\quiz\config.js`，导致刷题页卡在「筛选加载中...」、科目下拉为空。
+> 每次更新前端并构建到 `_部署\quiz\` 后，**必须**改走（或补跑）`build_quiz.py --dir ..\题目\大数据分析 --static` 重新生成真实 `config.js`，并在本地预览运行中时触发「重建前端并重载」（`http://127.0.0.1:8765/__local` 或终端按 `[B]`）。
 
 ### SSH 与发布访问（只记地址与密钥路径，不记明文凭据）
 

@@ -36,16 +36,22 @@ function buildFrontend() {
   if (result.status !== 0) throw new Error('npm run build 失败，exit=' + result.status);
 }
 
-// 只替换 Vite 产物；config.js 与仓库根 index.html 不参与本次覆盖。
+// 只替换 Vite 产物（index.html / assets / audio）；config.js 与仓库根 index.html 不参与本次覆盖。
 function publishBuild() {
   const sourceIndex = path.join(tempQuizDir, 'index.html');
   const sourceAssets = path.join(tempQuizDir, 'assets');
+  const sourceAudio = path.join(tempQuizDir, 'audio');
   if (!fs.existsSync(sourceIndex) || !fs.existsSync(sourceAssets)) {
     throw new Error('Vue 构建产物缺少 index.html 或 assets/，拒绝覆盖线上 quiz 目录');
   }
   fs.rmSync(path.join(targetQuizDir, 'assets'), { recursive: true, force: true });
   fs.copyFileSync(sourceIndex, path.join(targetQuizDir, 'index.html'));
   fs.cpSync(sourceAssets, path.join(targetQuizDir, 'assets'), { recursive: true });
+  const targetAudio = path.join(targetQuizDir, 'audio');
+  fs.rmSync(targetAudio, { recursive: true, force: true });
+  if (fs.existsSync(sourceAudio)) {
+    fs.cpSync(sourceAudio, targetAudio, { recursive: true });
+  }
 }
 
 function main() {

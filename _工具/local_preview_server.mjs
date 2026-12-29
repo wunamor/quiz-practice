@@ -104,6 +104,7 @@ const MIME_TYPES = {
   '.woff': 'font/woff',
   '.woff2': 'font/woff2',
   '.ttf': 'font/ttf',
+  '.mp3': 'audio/mpeg',
   '.map': 'application/json; charset=utf-8',
   '.txt': 'text/plain; charset=utf-8',
 };
@@ -214,13 +215,13 @@ function createRequestHandler(getApp, controls) {
     if (req.method === 'POST' && pathname === '/__local/reload') {
       Promise.resolve(controls.reload())
         .then(info => sendJson(res, 200, Object.assign({ok: true}, info)))
-        .catch(err => sendJson(res, 500, {ok: false, error: err && err.message ? err.message : String(err)}));
+        .catch(err => sendJson(res, err && err.code === 'BUSY' ? 409 : 500, {ok: false, error: err && err.message ? err.message : String(err)}));
       return;
     }
     if (req.method === 'POST' && pathname === '/__local/rebuild') {
       Promise.resolve(controls.rebuildAndReload())
         .then(info => sendJson(res, 200, Object.assign({ok: true}, info)))
-        .catch(err => sendJson(res, 500, {ok: false, error: err && err.message ? err.message : String(err)}));
+        .catch(err => sendJson(res, err && err.code === 'BUSY' ? 409 : 500, {ok: false, error: err && err.message ? err.message : String(err)}));
       return;
     }
     if (req.method === 'GET' && (pathname === '/quiz/' || pathname === '/quiz/index.html')) {
@@ -325,7 +326,35 @@ btnRebuild.onclick = () => call('/__local/rebuild', '重建前端并重载');
 </html>`;
 }
 
+const BUILD_TIMEOUT_MS = 180000;
+const HOTKEY_HINT = '快捷键：[R] 快速重载题库  [B] 重建前端并重载  [O] 打开浏览器  [Q/Ctrl+C] 停止  [Enter] 查看状态';
+
+function nowTag() {
+  return '[' + new Date().toLocaleTimeString('zh-CN', {hour12: false}) + ']';
+}
+
+function busyError() {
+  const err = new Error('正在执行上一次重载/重建，请稍候');
+  err.code = 'BUSY';
+  return err;
+}
+
+// 终止可能挂住的构建子进程树（Windows 下用 taskkill /T /F 清理 npm/vite 孙进程）。
+function killChildTree(child) {
+  if (!child || !child.pid) return;
+  if (process.platform === 'win32') {
+    try {
+      spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+        stdio: 'ignore', windowsHide: true,
+      }).unref();
+    } catch (e) { /* 忽略清理失败 */ }
+    return;
+  }
+  try { child.kill('SIGTERM'); } catch (e) { /* 忽略清理失败 */ }
+}
+
 // 运行 build_quiz.py --static 重建 _部署\quiz 产物，仅在用户主动触发重建时调用。
+// 带超时与进程树清理，避免构建卡住导致 busy 锁永久不释放。
 function runStaticBuild() {
   const bundledPy = 'C:\\Users\\Study\\.dsh\\dsh-runtimes\\dsh-primary-runtime\\dependencies\\python\\python.exe';
   const py = fs.existsSync(bundledPy) ? bundledPy : 'python';
@@ -335,43 +364,88 @@ function runStaticBuild() {
       cwd: HERE, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
     });
     let out = '';
+    let settled = false;
+    const finish = (err, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) reject(err);
+      else resolve(val);
+    };
+    const timer = setTimeout(() => {
+      killChildTree(child);
+      finish(new Error(`build_quiz.py --static 超时（>${Math.round(BUILD_TIMEOUT_MS / 1000)}s），已终止子进程`));
+    }, BUILD_TIMEOUT_MS);
+    timer.unref();
     child.stdout.on('data', c => { out += c.toString('utf8'); });
     child.stderr.on('data', c => { out += c.toString('utf8'); });
-    child.on('error', reject);
+    child.on('error', err => finish(err));
     child.on('close', code => {
-      if (code === 0) resolve(out.trim());
-      else reject(new Error(`build_quiz.py --static 退出码 ${code}\n${out.trim().slice(-500)}`));
+      if (code === 0) finish(null, out.trim());
+      else finish(new Error(`build_quiz.py --static 退出码 ${code}\n${out.trim().slice(-500)}`));
     });
   });
 }
 
-// 绑定交互式终端快捷键（仅 TTY）：R 重载题库，B 重建前端并重载，O 打开浏览器，Q 退出。
+// 绑定交互式终端快捷键（仅 TTY）：兼容 raw 模式单键与回退行缓冲（如 r\r\n）；
+// 每次重载/重建结束后重新确认 raw 模式，避免 Windows 终端在子进程结束后失灵。
 function bindHotkeys(url, controls, shutdown) {
-  if (!process.stdin || !process.stdin.isTTY) return;
-  try { process.stdin.setRawMode(true); } catch (e) { return; }
-  process.stdin.resume();
-  process.stdin.setEncoding('utf8');
-  console.log('快捷键：[R] 快速重载题库  [B] 重建前端并重载  [O] 打开浏览器  [Q/Ctrl+C] 停止');
+  if (!process.stdin || !process.stdin.isTTY) return () => {};
+  const ensureRaw = () => {
+    if (!process.stdin || !process.stdin.isTTY) return;
+    try { process.stdin.setRawMode(true); } catch (e) { /* 部分宿主不支持 raw 模式，退回行输入 */ }
+    process.stdin.resume();
+    process.stdin.setEncoding('utf8');
+  };
+  const restoreNormal = () => {
+    if (!process.stdin || !process.stdin.isTTY) return;
+    try { process.stdin.setRawMode(false); } catch (e) { /* 忽略 */ }
+    try { process.stdin.pause(); } catch (e) { /* 忽略 */ }
+  };
+  ensureRaw();
+  console.log(HOTKEY_HINT);
   process.stdin.on('data', (chunk) => {
-    const key = String(chunk || '');
-    if (key === '\u0003' || key.toLowerCase() === 'q') {
+    const raw = String(chunk || '');
+    const norm = raw.trim().toLowerCase();
+    if (raw.includes('\u0003') || norm === 'q') {
       shutdown();
       return;
     }
-    if (key.toLowerCase() === 'r') {
-      console.log('\n正在重载本地题库…');
+    if (norm === 'r') {
+      if (controls.isBusy()) {
+        console.log(`${nowTag()} [等待] 正在执行上一次重载/重建，请稍候…`);
+        return;
+      }
+      console.log(`\n${nowTag()} 正在重载本地题库…`);
       controls.reload()
-        .then(info => console.log(`✔ ${info.message}`))
-        .catch(err => console.error('✘ 重载失败：' + (err && err.message ? err.message : err)));
-    } else if (key.toLowerCase() === 'b') {
-      console.log('\n正在重建前端并重载本地题库…');
+        .then(info => console.log(`${nowTag()} [OK] ${info.message}`))
+        .catch(err => console.error(`${nowTag()} [ERR] 重载失败：${err && err.message ? err.message : err}`))
+        .finally(() => {
+          ensureRaw();
+          console.log(HOTKEY_HINT);
+        });
+    } else if (norm === 'b') {
+      if (controls.isBusy()) {
+        console.log(`${nowTag()} [等待] 正在执行上一次重载/重建，请稍候…`);
+        return;
+      }
+      console.log(`\n${nowTag()} 正在重建前端并重载本地题库…`);
       controls.rebuildAndReload()
-        .then(info => console.log(`✔ ${info.message}`))
-        .catch(err => console.error('✘ 重建失败：' + (err && err.message ? err.message : err)));
-    } else if (key.toLowerCase() === 'o') {
+        .then(info => console.log(`${nowTag()} [OK] ${info.message}`))
+        .catch(err => console.error(`${nowTag()} [ERR] 重建失败：${err && err.message ? err.message : err}`))
+        .finally(() => {
+          ensureRaw();
+          console.log(HOTKEY_HINT);
+        });
+    } else if (norm === 'o') {
+      console.log(`${nowTag()} [OK] 正在打开浏览器：${url}`);
       openBrowser(url);
+    } else if (raw === '\r' || raw === '\n' || raw === '\r\n' || norm === 'h' || norm === '?') {
+      const state = controls.isBusy() ? '正在重载/重建中…' : '就绪，等待操作';
+      console.log(`${nowTag()} [状态] ${state} | ${HOTKEY_HINT}`);
     }
   });
+  return restoreNormal;
 }
 
 // 入口：装载本地数据与页面、启动服务、打印地址并按需打开浏览器。
@@ -387,8 +461,9 @@ async function main() {
     return `已装载 ${count} 个 active 科目，共 ${total} 题`;
   };
   const controls = {
+    isBusy() { return busy; },
     async reload() {
-      if (busy) throw new Error('正在执行上一次重载/重建，请稍候');
+      if (busy) throw busyError();
       busy = true;
       try {
         current = await createLocalBackend();
@@ -396,7 +471,7 @@ async function main() {
       } finally { busy = false; }
     },
     async rebuildAndReload() {
-      if (busy) throw new Error('正在执行上一次重载/重建，请稍候');
+      if (busy) throw busyError();
       busy = true;
       try {
         await runStaticBuild();
@@ -415,11 +490,18 @@ async function main() {
   console.log('当前显示的是本工作区未发布版本（本地题库 + 本地页面）；关闭本窗口或按 Ctrl+C 停止。');
   if (opts.open) openBrowser(url);
 
+  let closing = false;
+  let restoreStdin = () => {};
   const shutdown = () => {
+    if (closing) return;
+    closing = true;
+    restoreStdin();
+    console.log(`\n${nowTag()} 正在停止本地预览服务…`);
     server.close(() => process.exit(0));
+    if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
     setTimeout(() => process.exit(0), 500).unref();
   };
-  bindHotkeys(url, controls, shutdown);
+  restoreStdin = bindHotkeys(url, controls, shutdown);
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }

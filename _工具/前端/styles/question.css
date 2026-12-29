@@ -280,6 +280,41 @@ button.primary .kbd-hint {
 .ans b {
   color: var(--ok);
 }
+/* 英语科目朗读小喇叭：纯图标圆形按钮，固定贴在行最右侧；播放时高亮并切换为停止方块。 */
+.stem.has-speak,.ans-answer.has-speak {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.speak-row-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.speak-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
+  padding: 0;
+  border: 1px solid var(--bd-strong);
+  border-radius: 50%;
+  background: #141c25;
+  color: #8fc0ff;
+  cursor: pointer;
+}
+.speak-btn:hover {
+  border-color: var(--ac);
+  color: #cfe6ff;
+}
+.speak-btn.is-playing,.speak-btn[aria-pressed="true"] {
+  background: #1d3a5e;
+  border-color: var(--ac);
+  color: #fff;
+}
 /* 只在实际文本块保留换行，容器不再继承 pre-wrap，避免子元素间空白被渲染成空行。 */
 .ans-answer,.ans-explain,.ans-source,.ans-note {
   margin: 0;
@@ -324,7 +359,9 @@ button.primary .kbd-hint {
 }
 textarea {
   width: 100%;
+  max-width: 100%;
   min-height: 110px;
+  resize: vertical;
   background: #111820;
   color: var(--fg);
   border: 1px solid var(--bd);
@@ -431,4 +468,57 @@ kbd {
 }
 .hint.match-hint {
   display: block;
+}
+/* 简答/翻译题 Anki 风格逐词对照块：仅辅助自评，不替代用户手动判定。 */
+.anki-diff {
+  margin: 8px 0;
+  padding: 9px 12px;
+  border: 1px solid var(--bd-strong);
+  border-radius: 9px;
+  background: #0e141b;
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+.anki-diff-head {
+  margin-bottom: 5px;
+}
+.anki-diff-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 3px;
+}
+.anki-diff-label {
+  flex: 0 0 auto;
+  min-width: 32px;
+  font-size: 11px;
+  color: var(--mut);
+}
+.anki-diff-tokens {
+  flex: 1 1 auto;
+  min-width: 0;
+  word-break: break-word;
+}
+.diff-tok.diff-eq {
+  color: #7ef0a8;
+}
+.diff-tok.diff-del {
+  color: #ff8f9a;
+  background: rgba(255, 92, 92, .16);
+  text-decoration: line-through;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+.diff-tok.diff-ins {
+  color: #ffd08a;
+  background: rgba(255, 184, 76, .16);
+  font-weight: 600;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+.diff-tok.diff-gap {
+  color: var(--mut);
+  font-size: 11px;
+  border-bottom: 1px dashed var(--warn);
+  padding: 0 2px;
 }

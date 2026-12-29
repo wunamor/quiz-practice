@@ -73,7 +73,17 @@
         <div class="card-tags card-meta" data-ui="cardTags">
           <span v-for="(m, i) in v.metaTags" :key="i" :class="m.cls">{{ m.text }}</span>
         </div>
-        <div class="stem rich-text"><RichText :blocks="v.stemBlocks" /></div>
+        <div class="stem rich-text" :class="{ 'has-speak': !!v.stemSpeech }"><span class="speak-row-text"><RichText :blocks="v.stemBlocks" /></span><button
+            v-if="v.stemSpeech"
+            type="button"
+            class="speak-btn"
+            :class="{ 'is-playing': isSpeaking('stem:' + v.id) }"
+            :aria-pressed="isSpeaking('stem:' + v.id) ? 'true' : 'false'"
+            :title="isSpeaking('stem:' + v.id) ? '停止朗读' : '朗读完整句子（美音）'"
+            :aria-label="isSpeaking('stem:' + v.id) ? '停止朗读' : '朗读完整句子'"
+            data-a="speak-stem"
+            @click.stop="onSpeak('stem:' + v.id, v.stemSpeech)"
+          ><svg v-if="isSpeaking('stem:' + v.id)" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect fill="currentColor" x="6" y="6" width="12" height="12" rx="2"/></svg><svg v-else viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M3 9v6h4l5 4V5L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4.03v8.05A4.5 4.5 0 0 0 16.5 12zM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06a9 9 0 0 0 0-17.54z"/></svg></button></div>
         <template v-if="v.options.length">
           <div
             v-for="o in v.options"
@@ -96,9 +106,32 @@
         ></textarea>
         <div v-if="v.verdict" :class="v.verdict.cls" data-ui="verdict">{{ v.verdict.main }}<span>{{ v.verdict.detail }}</span></div>
         <div v-if="v.matchHint" :class="v.matchHint.cls" data-ui="matchHint">{{ v.matchHint.text }}</div>
+        <div v-if="v.answerDiff" class="anki-diff" data-ui="answerDiff">
+          <div class="anki-diff-head">
+            <span class="stat">逐词对照（{{ v.answerDiff.modeName }} · 命中 {{ v.answerDiff.matched }} / {{ v.answerDiff.total }}，请手动判定）</span>
+          </div>
+          <div class="anki-diff-row">
+            <span class="anki-diff-label">你填</span>
+            <span class="anki-diff-tokens"><template v-for="(t, i) in v.answerDiff.userTokens" :key="'u' + i">{{ t.space }}<span :class="'diff-tok diff-' + t.kind">{{ t.text }}</span></template></span>
+          </div>
+          <div v-if="!v.answerDiff.exact" class="anki-diff-row">
+            <span class="anki-diff-label">参考</span>
+            <span class="anki-diff-tokens"><template v-for="(t, i) in v.answerDiff.refTokens" :key="'r' + i">{{ t.space }}<span :class="'diff-tok diff-' + t.kind">{{ t.text }}</span></template></span>
+          </div>
+        </div>
         <div v-if="v.lockedBar" class="bar"><span class="stat">本题已判定，翻题后可重做</span></div>
         <div class="ans" :style="{ display: v.ans.visible ? 'block' : 'none' }">
-          <div class="ans-answer"><b>答案：</b><RichText :inline="v.ans.answerInline" /></div>
+          <div class="ans-answer" :class="{ 'has-speak': !!v.ans.speechText }"><span class="speak-row-text"><b>答案：</b><RichText :inline="v.ans.answerInline" /></span><button
+              v-if="v.ans.speechText"
+              type="button"
+              class="speak-btn"
+              :class="{ 'is-playing': isSpeaking('ans:' + v.id) }"
+              :aria-pressed="isSpeaking('ans:' + v.id) ? 'true' : 'false'"
+              :title="isSpeaking('ans:' + v.id) ? '停止朗读' : '朗读英文答案（美音）'"
+              :aria-label="isSpeaking('ans:' + v.id) ? '停止朗读' : '朗读英文答案'"
+              data-a="speak-ans"
+              @click.stop="onSpeak('ans:' + v.id, v.ans.speechText)"
+            ><svg v-if="isSpeaking('ans:' + v.id)" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect fill="currentColor" x="6" y="6" width="12" height="12" rx="2"/></svg><svg v-else viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M3 9v6h4l5 4V5L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4.03v8.05A4.5 4.5 0 0 0 16.5 12zM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06a9 9 0 0 0 0-17.54z"/></svg></button></div>
           <div v-if="v.ans.explain" class="ans-explain" data-ui="explain"><span class="stat">解析{{ v.ans.explainSourceText }}：</span><RichText :blocks="v.ans.explain" /></div>
           <div class="ans-source" data-ui="source"><span class="stat">来源：{{ v.ans.sources }}</span></div>
           <div v-if="v.ans.note" class="ans-note" data-ui="answerNote"><span class="stat">{{ v.ans.note }}</span></div>
@@ -136,24 +169,45 @@
 <script setup>
 // 刷题 / 背题题卡容器：依据 view.boxView 结构化视图模型模板渲染，事件直接绑定组件方法。
 // 草稿输入框绑定渲染快照 :value="v.note.draft"，输入事件只写 st.notes 不改 boxView，避免打字重绘丢光标。
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import RichText from './RichText.vue';
 import { useQuizStore } from '../stores/quiz.js';
+import { useUiStore } from '../stores/ui.js';
 import { useViewStore } from '../stores/view.js';
+import { activeSpeechId, prefetchEnglishManifest, speechState, stopSpeech, toggleSpeak } from '../utils/speech.js';
 
 const quiz = useQuizStore();
+const ui = useUiStore();
 const view = useViewStore();
 const v = computed(() => view.boxView || { kind: 'none' });
 const noteInput = ref(null);
+
+function isSpeaking(id) {
+  return activeSpeechId.value === id && speechState.value !== 'idle';
+}
+
+function onSpeak(id, text) {
+  toggleSpeak(id, text, () => ui.showToast('发音播放失败，请检查网络或浏览器语音支持', 'warn'));
+}
 
 function focusDraftIfNeeded() {
   nextTick(() => view.applyAutoFocus(noteInput.value));
 }
 
 watch(() => view.focusTick, focusDraftIfNeeded);
+watch(() => v.value.id, () => {
+  stopSpeech();
+  if (v.value && (v.value.stemSpeech || (v.value.ans && v.value.ans.speechText))) {
+    prefetchEnglishManifest();
+  }
+});
+onBeforeUnmount(() => stopSpeech());
 onMounted(() => {
   if (view.boxView && view.boxView.kind === 'question' && view.focusId === view.boxView.id) {
     focusDraftIfNeeded();
+  }
+  if (v.value && (v.value.stemSpeech || (v.value.ans && v.value.ans.speechText))) {
+    prefetchEnglishManifest();
   }
 });
 

@@ -1,0 +1,1032 @@
+{
+ "generatedFrom": [
+  "Unit 1 PPT 完形填空",
+  "Unit 1 PPT 翻译",
+  "Unit 2 PPT 完形填空",
+  "Unit 2 PPT 翻译",
+  "Unit 5 PPT 完形填空",
+  "Unit 5 PPT 翻译"
+ ],
+ "counts": {
+  "blank": 26,
+  "short": 13
+ },
+ "subjectKey": "english",
+ "subjectName": "英语",
+ "questions": [
+  {
+   "answer": "identification",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "identification",
+   "explain": "空格前有 The、后有 of，需填名词；identify 的名词形式是 identification（识别；确认）。",
+   "explainSource": "AI整理",
+   "number": 1,
+   "rawId": "u1-cloze-1",
+   "type": "blank",
+   "stem": "The ________ of the accident victims took some time. (identify)",
+   "options": [],
+   "score": "",
+   "source": "Unit 1 PPT 完形填空",
+   "sources": [
+    "Unit 1 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 1,
+   "uid": "english:1",
+   "chapter": "u1",
+   "points": [
+    "u1-cloze"
+   ]
+  },
+  {
+   "answer": "neurology",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "neurology",
+   "explain": "between psychology and ... 并列学科名称，需填名词；neuron 对应的学科名词是 neurology（神经学）。",
+   "explainSource": "AI整理",
+   "number": 2,
+   "rawId": "u1-cloze-2",
+   "type": "blank",
+   "stem": "Freud’s work stands at the crossroads between psychology and ________. (neuron)",
+   "options": [],
+   "score": "",
+   "source": "Unit 1 PPT 完形填空",
+   "sources": [
+    "Unit 1 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 2,
+   "uid": "english:2",
+   "chapter": "u1",
+   "points": [
+    "u1-cloze"
+   ]
+  },
+  {
+   "answer": "dramatic",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "dramatic",
+   "explain": "修饰名词 escape，需填形容词；drama 的形容词形式是 dramatic（戏剧性的；惊险的）。",
+   "explainSource": "AI整理",
+   "number": 3,
+   "rawId": "u1-cloze-3",
+   "type": "blank",
+   "stem": "He recalled his ________ escape from the building. (drama)",
+   "options": [],
+   "score": "",
+   "source": "Unit 1 PPT 完形填空",
+   "sources": [
+    "Unit 1 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 3,
+   "uid": "english:3",
+   "chapter": "u1",
+   "points": [
+    "u1-cloze"
+   ]
+  },
+  {
+   "answer": "courtesy",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "courtesy",
+   "explain": "have the ... to call 中需填名词；courteous 的名词形式是 courtesy（礼貌）。",
+   "explainSource": "AI整理",
+   "number": 4,
+   "rawId": "u1-cloze-4",
+   "type": "blank",
+   "stem": "You think he’d at least have the ________ to call to say he’d be late. (courteous)",
+   "options": [],
+   "score": "",
+   "source": "Unit 1 PPT 完形填空",
+   "sources": [
+    "Unit 1 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 4,
+   "uid": "english:4",
+   "chapter": "u1",
+   "points": [
+    "u1-cloze"
+   ]
+  },
+  {
+   "answer": "unfairly",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "unfairly",
+   "explain": "修饰过去分词 dismissed，需填副词；fair 的副词形式是 unfairly（不公正地）。",
+   "explainSource": "AI整理",
+   "number": 5,
+   "rawId": "u1-cloze-5",
+   "type": "blank",
+   "stem": "The tribunal decided that Mr. Matthews had been ________ dismissed. (fair)",
+   "options": [],
+   "score": "",
+   "source": "Unit 1 PPT 完形填空",
+   "sources": [
+    "Unit 1 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 5,
+   "uid": "english:5",
+   "chapter": "u1",
+   "points": [
+    "u1-cloze"
+   ]
+  },
+  {
+   "answer": "immensity",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "immensity",
+   "explain": "The ... of the budget crisis 中需填名词；immense 的名词形式是 immensity（巨大）。",
+   "explainSource": "AI整理",
+   "number": 6,
+   "rawId": "u1-cloze-6",
+   "type": "blank",
+   "stem": "The ________ of the budget crisis was a surprise to everyone. (immense)",
+   "options": [],
+   "score": "",
+   "source": "Unit 1 PPT 完形填空",
+   "sources": [
+    "Unit 1 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 6,
+   "uid": "english:6",
+   "chapter": "u1",
+   "points": [
+    "u1-cloze"
+   ]
+  },
+  {
+   "answer": "stimulating",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "stimulating",
+   "explain": "修饰名词 material，需填形容词；stimulate 的形容词形式是 stimulating（启发性的；刺激的）。",
+   "explainSource": "AI整理",
+   "number": 7,
+   "rawId": "u1-cloze-7",
+   "type": "blank",
+   "stem": "The programme contains some creative and visually ________ material. (stimulate)",
+   "options": [],
+   "score": "",
+   "source": "Unit 1 PPT 完形填空",
+   "sources": [
+    "Unit 1 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 7,
+   "uid": "english:7",
+   "chapter": "u1",
+   "points": [
+    "u1-cloze"
+   ]
+  },
+  {
+   "answer": "definition",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "definition",
+   "explain": "The ... of this word 需填名词；define 的名词形式是 definition（释义；定义）。",
+   "explainSource": "AI整理",
+   "number": 1,
+   "rawId": "u2-cloze-1",
+   "type": "blank",
+   "stem": "The ________ of this word is different from what it is in the dictionary. (define)",
+   "options": [],
+   "score": "",
+   "source": "Unit 2 PPT 完形填空",
+   "sources": [
+    "Unit 2 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 8,
+   "uid": "english:8",
+   "chapter": "u2",
+   "points": [
+    "u2-cloze"
+   ]
+  },
+  {
+   "answer": "powerful",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "powerful",
+   "explain": "修饰名词 computer，需填形容词；power 的形容词形式是 powerful（功能强大的）。",
+   "explainSource": "AI整理",
+   "number": 2,
+   "rawId": "u2-cloze-2",
+   "type": "blank",
+   "stem": "A ________ computer works fast. (power)",
+   "options": [],
+   "score": "",
+   "source": "Unit 2 PPT 完形填空",
+   "sources": [
+    "Unit 2 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 9,
+   "uid": "english:9",
+   "chapter": "u2",
+   "points": [
+    "u2-cloze"
+   ]
+  },
+  {
+   "answer": "interpersonal",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "interpersonal",
+   "explain": "修饰 relationship，需填形容词；personal 在此变为 interpersonal（人际的）。",
+   "explainSource": "AI整理",
+   "number": 3,
+   "rawId": "u2-cloze-3",
+   "type": "blank",
+   "stem": "Good ________ relationship makes life more enjoyable. (personal)",
+   "options": [],
+   "score": "",
+   "source": "Unit 2 PPT 完形填空",
+   "sources": [
+    "Unit 2 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 10,
+   "uid": "english:10",
+   "chapter": "u2",
+   "points": [
+    "u2-cloze"
+   ]
+  },
+  {
+   "answer": "enhancement",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "enhancement",
+   "explain": "much 后需填名词，表示“改进/提升”；enhance 的名词形式是 enhancement。",
+   "explainSource": "AI整理",
+   "number": 4,
+   "rawId": "u2-cloze-4",
+   "type": "blank",
+   "stem": "The taste of the food needs much ________. (enhance)",
+   "options": [],
+   "score": "",
+   "source": "Unit 2 PPT 完形填空",
+   "sources": [
+    "Unit 2 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 11,
+   "uid": "english:11",
+   "chapter": "u2",
+   "points": [
+    "u2-cloze"
+   ]
+  },
+  {
+   "answer": "guiltless",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "guiltless",
+   "explain": "He is ... 需填形容词；guilt 加后缀 -less 构成 guiltless（无罪的；无辜的）。",
+   "explainSource": "AI整理",
+   "number": 5,
+   "rawId": "u2-cloze-5",
+   "type": "blank",
+   "stem": "He did not steal his roommate’s mobile phone. He is ________. (guilt)",
+   "options": [],
+   "score": "",
+   "source": "Unit 2 PPT 完形填空",
+   "sources": [
+    "Unit 2 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 12,
+   "uid": "english:12",
+   "chapter": "u2",
+   "points": [
+    "u2-cloze"
+   ]
+  },
+  {
+   "answer": "recognition",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "recognition",
+   "explain": "beyond ... 需填名词；recognize 的名词形式是 recognition（认出；辨认）。",
+   "explainSource": "AI整理",
+   "number": 6,
+   "rawId": "u2-cloze-6",
+   "type": "blank",
+   "stem": "I haven’t seen her for years and she has changed beyond ________. (recognize)",
+   "options": [],
+   "score": "",
+   "source": "Unit 2 PPT 完形填空",
+   "sources": [
+    "Unit 2 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 13,
+   "uid": "english:13",
+   "chapter": "u2",
+   "points": [
+    "u2-cloze"
+   ]
+  },
+  {
+   "answer": "unfulfilled",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "unfulfilled",
+   "explain": "was ... 需填形容词/过去分词；fulfill 加否定前缀 un- 构成 unfulfilled（未满足的）。",
+   "explainSource": "AI整理",
+   "number": 7,
+   "rawId": "u2-cloze-7",
+   "type": "blank",
+   "stem": "When his need for a new toy car was ________, the boy began to cry. (fulfill)",
+   "options": [],
+   "score": "",
+   "source": "Unit 2 PPT 完形填空",
+   "sources": [
+    "Unit 2 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 14,
+   "uid": "english:14",
+   "chapter": "u2",
+   "points": [
+    "u2-cloze"
+   ]
+  },
+  {
+   "answer": "unhappiness",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "unhappiness",
+   "explain": "his ... on his face 需填名词；happy 变名词并加否定前缀为 unhappiness（不快；忧愁）。",
+   "explainSource": "AI整理",
+   "number": 8,
+   "rawId": "u2-cloze-8",
+   "type": "blank",
+   "stem": "He smiled to no one, and everybody could see his ________ on his face. (happy)",
+   "options": [],
+   "score": "",
+   "source": "Unit 2 PPT 完形填空",
+   "sources": [
+    "Unit 2 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 15,
+   "uid": "english:15",
+   "chapter": "u2",
+   "points": [
+    "u2-cloze"
+   ]
+  },
+  {
+   "answer": "confident",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "confident",
+   "explain": "be confident about 为固定搭配；confidence 的形容词形式是 confident（自信的）。",
+   "explainSource": "AI整理",
+   "number": 9,
+   "rawId": "u2-cloze-9",
+   "type": "blank",
+   "stem": "Class One was very ________ about winning the game. (confidence)",
+   "options": [],
+   "score": "",
+   "source": "Unit 2 PPT 完形填空",
+   "sources": [
+    "Unit 2 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 16,
+   "uid": "english:16",
+   "chapter": "u2",
+   "points": [
+    "u2-cloze"
+   ]
+  },
+  {
+   "answer": "understanding",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "understanding",
+   "explain": "a limited ... of 需填名词；understand 的名词形式是 understanding（理解）。",
+   "explainSource": "AI整理",
+   "number": 10,
+   "rawId": "u2-cloze-10",
+   "type": "blank",
+   "stem": "I have a limited ________ of the role relationship plays. (understand)",
+   "options": [],
+   "score": "",
+   "source": "Unit 2 PPT 完形填空",
+   "sources": [
+    "Unit 2 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 17,
+   "uid": "english:17",
+   "chapter": "u2",
+   "points": [
+    "u2-cloze"
+   ]
+  },
+  {
+   "answer": "innovative",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "innovative",
+   "explain": "修饰 system，需填形容词；innovation 的形容词形式是 innovative（创新的）。",
+   "explainSource": "AI整理",
+   "number": 1,
+   "rawId": "u5-cloze-1",
+   "type": "blank",
+   "stem": "The city has introduced an ________ system of traffic control. (innovation)",
+   "options": [],
+   "score": "",
+   "source": "Unit 5 PPT 完形填空",
+   "sources": [
+    "Unit 5 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 18,
+   "uid": "english:18",
+   "chapter": "u5",
+   "points": [
+    "u5-cloze"
+   ]
+  },
+  {
+   "answer": "promising",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "promising",
+   "explain": "修饰 warriors，需填形容词；promise 的形容词形式是 promising（有前途的）。",
+   "explainSource": "AI整理",
+   "number": 2,
+   "rawId": "u5-cloze-2",
+   "type": "blank",
+   "stem": "Small farms were assigned to sons of noblemen and ________ warriors, on condition they reported annually for military service. (promise)",
+   "options": [],
+   "score": "",
+   "source": "Unit 5 PPT 完形填空",
+   "sources": [
+    "Unit 5 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 19,
+   "uid": "english:19",
+   "chapter": "u5",
+   "points": [
+    "u5-cloze"
+   ]
+  },
+  {
+   "answer": "fortune",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "fortune",
+   "explain": "make a fortune 为固定搭配，意为“发大财”；副词 fortunately 对应的名词是 fortune。",
+   "explainSource": "AI整理",
+   "number": 3,
+   "rawId": "u5-cloze-3",
+   "type": "blank",
+   "stem": "He made a ________ selling property of Spain. (fortunately)",
+   "options": [],
+   "score": "",
+   "source": "Unit 5 PPT 完形填空",
+   "sources": [
+    "Unit 5 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 20,
+   "uid": "english:20",
+   "chapter": "u5",
+   "points": [
+    "u5-cloze"
+   ]
+  },
+  {
+   "answer": "communication/communicative",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "communication/communicative",
+   "explain": "修饰 skills，可用名词 communication 作定语，或形容词 communicative（沟通的）；PPT 给出两种答案。",
+   "explainSource": "AI整理",
+   "number": 4,
+   "rawId": "u5-cloze-4",
+   "type": "blank",
+   "stem": "It provides students with the language and ________ skills they will need in their professional lives. (communicate)",
+   "options": [],
+   "score": "",
+   "source": "Unit 5 PPT 完形填空",
+   "sources": [
+    "Unit 5 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 21,
+   "uid": "english:21",
+   "chapter": "u5",
+   "points": [
+    "u5-cloze"
+   ]
+  },
+  {
+   "answer": "unspoiled",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "unspoiled",
+   "explain": "village is largely ... 需填形容词/过去分词；spoil 加否定前缀变为 unspoiled（未受破坏的）。",
+   "explainSource": "AI整理",
+   "number": 5,
+   "rawId": "u5-cloze-5",
+   "type": "blank",
+   "stem": "There are very few new buildings so the village is largely ________. (spoil)",
+   "options": [],
+   "score": "",
+   "source": "Unit 5 PPT 完形填空",
+   "sources": [
+    "Unit 5 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 22,
+   "uid": "english:22",
+   "chapter": "u5",
+   "points": [
+    "u5-cloze"
+   ]
+  },
+  {
+   "answer": "consumption",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "consumption",
+   "explain": "high alcohol ... 需填名词；consume 的名词形式是 consumption（摄入；消费）。",
+   "explainSource": "AI整理",
+   "number": 6,
+   "rawId": "u5-cloze-6",
+   "type": "blank",
+   "stem": "Other factors can be, such as obesity, high alcohol ________ and lack of exercise. (consume)",
+   "options": [],
+   "score": "",
+   "source": "Unit 5 PPT 完形填空",
+   "sources": [
+    "Unit 5 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 23,
+   "uid": "english:23",
+   "chapter": "u5",
+   "points": [
+    "u5-cloze"
+   ]
+  },
+  {
+   "answer": "justification",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "justification",
+   "explain": "What ... can there be for... 需填名词；justify 的名词形式是 justification（正当理由）。",
+   "explainSource": "AI整理",
+   "number": 7,
+   "rawId": "u5-cloze-7",
+   "type": "blank",
+   "stem": "What ________ can there be for paying women lower wages? (justify)",
+   "options": [],
+   "score": "",
+   "source": "Unit 5 PPT 完形填空",
+   "sources": [
+    "Unit 5 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 24,
+   "uid": "english:24",
+   "chapter": "u5",
+   "points": [
+    "u5-cloze"
+   ]
+  },
+  {
+   "answer": "revolutionized",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "revolutionized",
+   "explain": "have 后接过去分词构成现在完成时；revolution 的动词形式 revolutionize 的过去分词是 revolutionized（彻底改变）。",
+   "explainSource": "AI整理",
+   "number": 8,
+   "rawId": "u5-cloze-8",
+   "type": "blank",
+   "stem": "Satellites have ________ the science of weather prediction. (revolution)",
+   "options": [],
+   "score": "",
+   "source": "Unit 5 PPT 完形填空",
+   "sources": [
+    "Unit 5 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 25,
+   "uid": "english:25",
+   "chapter": "u5",
+   "points": [
+    "u5-cloze"
+   ]
+  },
+  {
+   "answer": "uninvited",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "uninvited",
+   "explain": "uninvited 在此作状语，意为“不由自主地；不请自来地”；invite 加否定前缀并变过去分词为 uninvited。",
+   "explainSource": "AI整理",
+   "number": 9,
+   "rawId": "u5-cloze-9",
+   "type": "blank",
+   "stem": "It entered his mind ________ to wonder about the strangeness of human relationships. (invite)",
+   "options": [],
+   "score": "",
+   "source": "Unit 5 PPT 完形填空",
+   "sources": [
+    "Unit 5 PPT 完形填空"
+   ],
+   "count": 1,
+   "id": 26,
+   "uid": "english:26",
+   "chapter": "u5",
+   "points": [
+    "u5-cloze"
+   ]
+  },
+  {
+   "answer": "I was taken aback by his rudeness and blushed with anger.",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "I was taken aback by his rudeness and blushed with anger.",
+   "explain": "括号词组 be taken aback (by) 表示“对……感到吃惊/意外”；blush with anger 表示“气得满脸通红”。",
+   "explainSource": "AI整理",
+   "number": 1,
+   "rawId": "u1-trans-1",
+   "type": "short",
+   "stem": "我对他的粗鲁无礼感到吃惊，气得满脸通红。(be taken aback)",
+   "options": [],
+   "score": "",
+   "source": "Unit 1 PPT 翻译",
+   "sources": [
+    "Unit 1 PPT 翻译"
+   ],
+   "count": 1,
+   "id": 27,
+   "uid": "english:27",
+   "chapter": "u1",
+   "points": [
+    "u1-trans"
+   ]
+  },
+  {
+   "answer": "Commodity price is rising and the purchasing power is declining. The economy was on the edge of recession.",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "Commodity price is rising and the purchasing power is declining. The economy was on the edge of recession.",
+   "explain": "edge 用于 on the edge of recession，表示“濒临衰退”；purchasing power 为“购买力”。",
+   "explainSource": "AI整理",
+   "number": 2,
+   "rawId": "u1-trans-2",
+   "type": "short",
+   "stem": "物价上涨，购买力下降，经济正濒临衰退。(edge)",
+   "options": [],
+   "score": "",
+   "source": "Unit 1 PPT 翻译",
+   "sources": [
+    "Unit 1 PPT 翻译"
+   ],
+   "count": 1,
+   "id": 28,
+   "uid": "english:28",
+   "chapter": "u1",
+   "points": [
+    "u1-trans"
+   ]
+  },
+  {
+   "answer": "As a new arrival in the company, he is fully aware that his job mainly consists of answering phones and making coffee.",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "As a new arrival in the company, he is fully aware that his job mainly consists of answering phones and making coffee.",
+   "explain": "consist of 表示“主要是/由……组成”；new arrival 指“新人”。",
+   "explainSource": "AI整理",
+   "number": 3,
+   "rawId": "u1-trans-3",
+   "type": "short",
+   "stem": "作为一个公司新人，他很清楚他的工作主要是接电话和煮咖啡。(consist)",
+   "options": [],
+   "score": "",
+   "source": "Unit 1 PPT 翻译",
+   "sources": [
+    "Unit 1 PPT 翻译"
+   ],
+   "count": 1,
+   "id": 29,
+   "uid": "english:29",
+   "chapter": "u1",
+   "points": [
+    "u1-trans"
+   ]
+  },
+  {
+   "answer": "Economies cycle regularly between boom and bust, so there is no need for the general public to feel over-anxious.",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "Economies cycle regularly between boom and bust, so there is no need for the general public to feel over-anxious.",
+   "explain": "cycle between boom and bust 表示“在繁荣与萧条之间循环”；over-anxious 指“过度担忧”。",
+   "explainSource": "AI整理",
+   "number": 4,
+   "rawId": "u1-trans-4",
+   "type": "short",
+   "stem": "经济总是在繁荣与衰退之间定期循环，民众不需要过度担忧。(cycle)",
+   "options": [],
+   "score": "",
+   "source": "Unit 1 PPT 翻译",
+   "sources": [
+    "Unit 1 PPT 翻译"
+   ],
+   "count": 1,
+   "id": 30,
+   "uid": "english:30",
+   "chapter": "u1",
+   "points": [
+    "u1-trans"
+   ]
+  },
+  {
+   "answer": "Companies with the highest levels of customer satisfaction experienced a growth of 129 percent in profit margins on an annual basis.",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "Companies with the highest levels of customer satisfaction experienced a growth of 129 percent in profit margins on an annual basis.",
+   "explain": "on an annual basis 表示“每年”；profit margins 指“利润率”。",
+   "explainSource": "AI整理",
+   "number": 5,
+   "rawId": "u1-trans-5",
+   "type": "short",
+   "stem": "客户满意度最高的公司实现了利润率每年129%的增长。(basis)",
+   "options": [],
+   "score": "",
+   "source": "Unit 1 PPT 翻译",
+   "sources": [
+    "Unit 1 PPT 翻译"
+   ],
+   "count": 1,
+   "id": 31,
+   "uid": "english:31",
+   "chapter": "u1",
+   "points": [
+    "u1-trans"
+   ]
+  },
+  {
+   "answer": "She criticizes her students in a mild manner.",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "She criticizes her students in a mild manner.",
+   "explain": "mild 修饰 manner，in a mild manner 表示“温和地”。",
+   "explainSource": "AI整理",
+   "number": 1,
+   "rawId": "u2-trans-1",
+   "type": "short",
+   "stem": "她批评学生的方式很温和。(mild)",
+   "options": [],
+   "score": "",
+   "source": "Unit 2 PPT 翻译",
+   "sources": [
+    "Unit 2 PPT 翻译"
+   ],
+   "count": 1,
+   "id": 32,
+   "uid": "english:32",
+   "chapter": "u2",
+   "points": [
+    "u2-trans"
+   ]
+  },
+  {
+   "answer": "Young people, teenagers in particular, do not care much about their mutual needs.",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "Young people, teenagers in particular, do not care much about their mutual needs.",
+   "explain": "in particular 表示“尤其；特别是”；mutual needs 指“相互之间的需求”。",
+   "explainSource": "AI整理",
+   "number": 2,
+   "rawId": "u2-trans-2",
+   "type": "short",
+   "stem": "年轻人，特别是十几岁的青少年，对相互之间的需求都不十分在意。(in particular)",
+   "options": [],
+   "score": "",
+   "source": "Unit 2 PPT 翻译",
+   "sources": [
+    "Unit 2 PPT 翻译"
+   ],
+   "count": 1,
+   "id": 33,
+   "uid": "english:33",
+   "chapter": "u2",
+   "points": [
+    "u2-trans"
+   ]
+  },
+  {
+   "answer": "You may visit the website below with regard to online addiction.",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "You may visit the website below with regard to online addiction.",
+   "explain": "with regard to 表示“关于”；online addiction 指“网络成瘾”。",
+   "explainSource": "AI整理",
+   "number": 3,
+   "rawId": "u2-trans-3",
+   "type": "short",
+   "stem": "有关网络成瘾的问题，你可以访问下面这个网站。(with regard to)",
+   "options": [],
+   "score": "",
+   "source": "Unit 2 PPT 翻译",
+   "sources": [
+    "Unit 2 PPT 翻译"
+   ],
+   "count": 1,
+   "id": 34,
+   "uid": "english:34",
+   "chapter": "u2",
+   "points": [
+    "u2-trans"
+   ]
+  },
+  {
+   "answer": "He racked his brains for a long time but couldn’t come up with a solution.",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "He racked his brains for a long time but couldn’t come up with a solution.",
+   "explain": "rack one's brains 表示“绞尽脑汁”；come up with 表示“想出”。",
+   "explainSource": "AI整理",
+   "number": 1,
+   "rawId": "u5-trans-1",
+   "type": "short",
+   "stem": "他动了半天脑筋，也没想出个法子。(come up with)",
+   "options": [],
+   "score": "",
+   "source": "Unit 5 PPT 翻译",
+   "sources": [
+    "Unit 5 PPT 翻译"
+   ],
+   "count": 1,
+   "id": 35,
+   "uid": "english:35",
+   "chapter": "u5",
+   "points": [
+    "u5-trans"
+   ]
+  },
+  {
+   "answer": "Little John was so naughty that he literally became a pain in the neck to the whole family.",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "Little John was so naughty that he literally became a pain in the neck to the whole family.",
+   "explain": "so ... that ... 表示“如此……以至于”；a pain in the neck 表示“令人讨厌的人/烦人精”。",
+   "explainSource": "AI整理",
+   "number": 2,
+   "rawId": "u5-trans-2",
+   "type": "short",
+   "stem": "小约翰太调皮了，简直成了全家讨厌的人。(pain)",
+   "options": [],
+   "score": "",
+   "source": "Unit 5 PPT 翻译",
+   "sources": [
+    "Unit 5 PPT 翻译"
+   ],
+   "count": 1,
+   "id": 36,
+   "uid": "english:36",
+   "chapter": "u5",
+   "points": [
+    "u5-trans"
+   ]
+  },
+  {
+   "answer": "They must crank out reports and articles, make maps of the areas they visit, and engage in extensive, tedious data entry.",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "They must crank out reports and articles, make maps of the areas they visit, and engage in extensive, tedious data entry.",
+   "explain": "crank out 表示“大量快速写出”；engage in 表示“从事”；tedious data entry 指“乏味的数据录入”。",
+   "explainSource": "AI整理",
+   "number": 3,
+   "rawId": "u5-trans-3",
+   "type": "short",
+   "stem": "他们必须快速写出大量报告和文章，绘制当地的地图，长时间做乏味的数据录入。(crank out)",
+   "options": [],
+   "score": "",
+   "source": "Unit 5 PPT 翻译",
+   "sources": [
+    "Unit 5 PPT 翻译"
+   ],
+   "count": 1,
+   "id": 37,
+   "uid": "english:37",
+   "chapter": "u5",
+   "points": [
+    "u5-trans"
+   ]
+  },
+  {
+   "answer": "Thanks to recent research, effective treatments are available.",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "Thanks to recent research, effective treatments are available.",
+   "explain": "thanks to 表示“多亏”；effective treatments 指“有效的疗法”。",
+   "explainSource": "AI整理",
+   "number": 4,
+   "rawId": "u5-trans-4",
+   "type": "short",
+   "stem": "多亏近来的研究才有了有效的疗法。(thanks to)",
+   "options": [],
+   "score": "",
+   "source": "Unit 5 PPT 翻译",
+   "sources": [
+    "Unit 5 PPT 翻译"
+   ],
+   "count": 1,
+   "id": 38,
+   "uid": "english:38",
+   "chapter": "u5",
+   "points": [
+    "u5-trans"
+   ]
+  },
+  {
+   "answer": "The sense of injustice they engender is a threat to economic and political security.",
+   "answerLetters": "",
+   "answerSource": "PPT答案",
+   "myAnswer": "",
+   "correctAnswer": "The sense of injustice they engender is a threat to economic and political security.",
+   "explain": "engender 表示“产生；造成”；a threat to 表示“对……的威胁”。",
+   "explainSource": "AI整理",
+   "number": 5,
+   "rawId": "u5-trans-5",
+   "type": "short",
+   "stem": "他们造成的不公平感是对经济和政治安全的威胁。(engender)",
+   "options": [],
+   "score": "",
+   "source": "Unit 5 PPT 翻译",
+   "sources": [
+    "Unit 5 PPT 翻译"
+   ],
+   "count": 1,
+   "id": 39,
+   "uid": "english:39",
+   "chapter": "u5",
+   "points": [
+    "u5-trans"
+   ]
+  }
+ ]
+}

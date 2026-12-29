@@ -234,10 +234,12 @@ export const useViewStore = defineStore('view', {
     // 优先使用 QuestionPanel 传入的模板 ref，缺省回退 DOM 查询。
     focusNoteInput(q, el) {
       if (!q || q.type !== 'blank' || !hasPhysicalKeyboard()) return false;
-      const m = useProgressStore().st.mode;
+      const st = useProgressStore().st;
+      const m = st.mode;
       if (m === 'mem' || m === 'exam') return false;
       const host = getQuizHost();
       if (!host || typeof host.isJudgeLocked !== 'function' || host.isJudgeLocked(q)) return false;
+      if (st.revealed && st.revealed[q.id] && useFiltersStore().answerHiddenId !== q.id) return false;
       const ae = typeof document !== 'undefined' ? document.activeElement : null;
       if (ae && ae.tagName === 'INPUT') return false;
       const target = el || this.noteInputFor(q);

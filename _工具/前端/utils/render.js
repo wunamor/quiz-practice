@@ -6,6 +6,8 @@ import {
   answerMatches, answerModeName, answerNoteText, canonicalToDisplay, displayOptions, inAns,
   isShort, noAnswerText, questionBadgeText, rateText, sortTypeGroups,
 } from './quiz.js';
+import { buildEnglishSpeechTexts } from './speech.js';
+import { buildAnswerDiff } from './diff.js';
 
 // ---- 顶部上下文行：集合徽章 + 模式徽章 + 筛选摘要 ----
 export function contextView(st, mode, extra, eff) {
@@ -146,10 +148,11 @@ export function ansInline(q, subjectKey) {
   return parseInline(q.answer || noAnswerText(q));
 }
 
-function buildAnsView(q, visible, subjectKey) {
+function buildAnsView(q, visible, subjectKey, speechText) {
   return {
     visible: !!visible,
     answerInline: ansInline(q, subjectKey),
+    speechText: speechText || '',
     explain: q.explain ? parseRich(q.explain) : null,
     explainSourceText: q.explainSource ? `（${q.explainSource}）` : '',
     sources: (q.sources || []).join(' , '),
@@ -232,6 +235,16 @@ function buildMatchHint(q, st, ctx, mem, ansVisible, verdictShown) {
   };
 }
 
+// 简答/翻译题在显示答案且有草稿时产出 Anki 风格逐词对照；填空题走自动判题，不重复显示。
+function buildAnswerDiffView(q, st, ctx, mem, ansVisible) {
+  if (mem || !q || q.type !== 'short' || !ansVisible || !q.answer) return null;
+  const draft = ctx.draft == null ? (st.notes[q.id] || '') : ctx.draft;
+  if (!String(draft).trim()) return null;
+  const diff = buildAnswerDiff(draft, q.answer, ctx.answerMode);
+  if (!diff) return null;
+  return Object.assign({}, diff, { modeName: answerModeName(ctx.answerMode) });
+}
+
 function buildMainButtons(q, mem, ansVisible, locked, canSubmit, verdictShown, inWrong) {
   if (mem) return [];
   const btns = [];
@@ -274,6 +287,7 @@ export function questionView(q, m, ctx) {
   const inWrong = !!(st.wrong && st.wrong[q.id]);
   const canSubmit = q.type === 'multi' && picked.length > 0 && !verdictShown && !locked;
   const nextPrimary = mem || verdictShown || ansVisible;
+  const speech = buildEnglishSpeechTexts(q, ctx.subjectKey, ansVisible);
   return {
     kind: 'question',
     id: q.id,
@@ -286,12 +300,14 @@ export function questionView(q, m, ctx) {
     inWrong,
     metaTags: buildMetaTags(q, st, inWrong, ctx.dropWrongOnCorrect),
     stemBlocks: parseRich(q.stem),
+    stemSpeech: speech.stemSpeech,
     options: buildOptionsView(q, ctx, picked, showAns, done, mem, locked, hiddenAns),
     note: buildNoteView(q, st, ctx, mem, locked),
     verdict: buildVerdictView(q, v, ctx, mem),
     matchHint: buildMatchHint(q, st, ctx, mem, ansVisible, verdictShown),
+    answerDiff: buildAnswerDiffView(q, st, ctx, mem, ansVisible),
     lockedBar: locked,
-    ans: buildAnsView(q, ansVisible, ctx.subjectKey),
+    ans: buildAnsView(q, ansVisible, ctx.subjectKey, speech.answerSpeech),
     mainButtons: buildMainButtons(q, mem, ansVisible, locked, canSubmit, verdictShown, inWrong),
     nextCls: 'nav-btn' + (nextPrimary ? ' primary' : ''),
     moreError: null,
