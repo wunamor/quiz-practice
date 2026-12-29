@@ -25,9 +25,9 @@ window.__QUIZ_CONFIG__ = {
       "name": "MySQL数据库",
       "dir": "MySQL数据库",
       "order": 20,
-      "questionCount": 128,
+      "questionCount": 158,
       "counts": {
-        "single": 97,
+        "single": 127,
         "multi": 0,
         "judge": 0,
         "short": 31

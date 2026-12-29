@@ -19,7 +19,7 @@ const global = globalThis;
     const merge = opts.merge || (Core && Core.mergeStates) || (a => a);
     const hasData = opts.hasData || (Core && Core.hasData) || (() => false);
 
-    // 读取同步元数据：{user, version, dirty, syncedAt, sizeBytes}；损坏时当作没有。
+    // 读取同步元数据：{user, version, dirty, syncedAt, nextSyncAt, sizeBytes}；损坏时当作没有。
     function readMeta() {
       try {
         const m = JSON.parse(storage.getItem(metaKey) || 'null');
@@ -63,17 +63,28 @@ const global = globalThis;
       try { storage.removeItem(metaKey); } catch (e) {}
     }
 
-    // 同步成功后把元数据更新为云端版本号并清除脏标记；保留 userId 供改名后识别同一账号。
+    // 同步成功后把元数据更新为云端版本号并清除脏标记；保留 userId 与下次自动同步时间戳。
     function setSynced(meta, record) {
+      const ts = now();
       const out = {
         user: meta.user,
         version: record.version,
         dirty: false,
-        syncedAt: now(),
+        syncedAt: ts,
         sizeBytes: record.size_bytes || 0,
       };
+      if (lastIntervalMs > 0) out.nextSyncAt = ts + lastIntervalMs;
+      else if (Number(meta.nextSyncAt) > 0) out.nextSyncAt = Number(meta.nextSyncAt);
       if (meta.userId) out.userId = meta.userId;
       writeMeta(out);
+    }
+
+    // 写入下次自动同步时间戳（跨刷新/多标签共享）；未登录时不写。
+    function setNextSyncAt(ts) {
+      const meta = readMeta();
+      if (!meta || !meta.user) return;
+      meta.nextSyncAt = Math.max(0, Math.round(Number(ts) || 0));
+      writeMeta(meta);
     }
 
     // 构造带云端记录附件的 409 冲突错误，界面据此弹出三选一。
@@ -178,8 +189,10 @@ const global = globalThis;
       throw new Error('未知的冲突处理方式');
     }
 
-    let autoTimer = null; // 自动同步定时器（无 setInterval 环境保持 null）
+    let autoTimer = null; // 自动同步单次 setTimeout（无定时器环境保持 null）
     let autoBusy = false; // 防止上一轮自动同步未完成时重叠发起下一轮
+    let autoActive = false; // 停止标记：防止在途异步 tick 结束后重新挂载定时器
+    let lastIntervalMs = 0; // 当前生效的自动同步间隔（毫秒）
 
     // 本地是否有「已登录且待上传」的改动：自动同步只在 dirty 时才会真正发请求。
     function autoSyncPending() {
@@ -199,28 +212,77 @@ const global = globalThis;
       } finally { autoBusy = false; }
     }
 
-    // 启动定时自动同步：先停掉旧定时器；onResult(err, res) 在每轮结束时回调。
-    // intervalMs 最小 1000ms，缺省 5 分钟；返回定时器 id（无 setInterval 时返回 null）。
+    // 按 localStorage 中的 nextSyncAt 规划下一次自动同步：
+    // 跨刷新保留剩余等待时间；首次访问或已过期且有改动时立即检查；多标签页靠最新 nextSyncAt 去重。
     function scheduleAutoSync(opts) {
       stopAutoSync();
-      if (typeof setInterval !== 'function') return null;
+      if (typeof setTimeout !== 'function') return null;
       const everyMs = Math.max(1000, Number(opts && opts.intervalMs) || 5 * 60000);
+      const reset = !!(opts && opts.reset);
       const onResult = opts && typeof opts.onResult === 'function' ? opts.onResult : null;
-      autoTimer = setInterval(() => {
-        autoSyncTick().then(res => { if (res && onResult) onResult(null, res); })
-          .catch(err => { if (onResult) onResult(err, null); });
-      }, everyMs);
-      return autoTimer;
+      lastIntervalMs = everyMs;
+      autoActive = true;
+
+      const arm = (delayMs) => {
+        if (!autoActive) return null;
+        if (autoTimer != null && typeof clearTimeout === 'function') clearTimeout(autoTimer);
+        const wait = Math.max(0, Math.round(delayMs));
+        autoTimer = setTimeout(() => {
+          autoTimer = null;
+          if (!autoActive) return;
+          const fresh = readMeta();
+          const curNow = now();
+          const nextAt = Number(fresh && fresh.nextSyncAt) || 0;
+          // 另一标签页刚同步过并推进了 nextSyncAt：跳过本轮重复请求，顺延至新时间戳。
+          if (nextAt > curNow + 50) {
+            arm(nextAt - curNow);
+            return;
+          }
+          // 先抢占下一轮时间戳，降低多标签并发重复上传的概率。
+          setNextSyncAt(curNow + everyMs);
+          autoSyncTick()
+            .then(res => { if (res && onResult) onResult(null, res); })
+            .catch(err => { if (onResult) onResult(err, null); })
+            .finally(() => {
+              if (!autoActive) return;
+              const after = readMeta();
+              const target = Number(after && after.nextSyncAt) || (now() + everyMs);
+              arm(Math.max(1000, Math.min(everyMs, target - now())));
+            });
+        }, wait);
+        return autoTimer;
+      };
+
+      const curNow = now();
+      const meta = readMeta();
+      const storedNext = Number(meta && meta.nextSyncAt) || 0;
+      if (reset) {
+        setNextSyncAt(curNow + everyMs);
+        return arm(everyMs);
+      }
+      if (!storedNext) {
+        // 首次访问无时间戳：若本地已有未上传改动则立即触发一轮，否则预约一个完整周期。
+        if (autoSyncPending()) return arm(0);
+        setNextSyncAt(curNow + everyMs);
+        return arm(everyMs);
+      }
+      if (storedNext > curNow + everyMs) {
+        // 周期调短或系统时钟回调：夹紧到当前间隔上限，避免长时间卡住不同步。
+        setNextSyncAt(curNow + everyMs);
+        return arm(everyMs);
+      }
+      return arm(Math.max(0, storedNext - curNow));
     }
 
     // 停止自动同步定时器（切科/退出/关闭自动备份时调用）。
     function stopAutoSync() {
-      if (autoTimer != null && typeof clearInterval === 'function') clearInterval(autoTimer);
+      autoActive = false;
+      if (autoTimer != null && typeof clearTimeout === 'function') clearTimeout(autoTimer);
       autoTimer = null;
     }
 
     return {
-      metaKey, readMeta, ensureMeta, markDirty, clearMeta,
+      metaKey, readMeta, ensureMeta, markDirty, clearMeta, setNextSyncAt,
       sync, upload, download, resolveConflict,
       autoSyncTick, scheduleAutoSync, stopAutoSync,
     };

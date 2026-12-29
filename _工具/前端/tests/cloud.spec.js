@@ -660,4 +660,50 @@ describe('前后台切换自动备份与选项开关云合并', () => {
     expect(remote.state.ui).toBeNull();
     expect(remote.state.uiAt).toBeGreaterThan(0);
   });
+
+  it('localStorage nextSyncAt 已过期且有改动时重新挂载会立即补传', async () => {
+    await loginAndSync();
+    const base = puts();
+    quiz.st.notes[1] = '超期草稿';
+    quiz.save();
+    cloud.getManager().setNextSyncAt(Date.now() - 1000);
+    cloud.applyAutoSync();
+    await vi.advanceTimersByTimeAsync(50);
+    await whenIdle();
+    expect(puts()).toBe(base + 1);
+    expect(cloud.getManager().readMeta().dirty).toBe(false);
+    expect(cloud.getManager().readMeta().nextSyncAt).toBeGreaterThan(Date.now());
+  });
+
+  it('localStorage nextSyncAt 未到期时重挂只等待剩余时间而不重置整周期', async () => {
+    await loginAndSync();
+    const base = puts();
+    quiz.st.notes[1] = '剩余时间草稿';
+    quiz.save();
+    cloud.getManager().setNextSyncAt(Date.now() + 20 * 1000);
+    cloud.applyAutoSync();
+    await vi.advanceTimersByTimeAsync(15 * 1000);
+    await whenIdle();
+    expect(puts()).toBe(base);
+    await vi.advanceTimersByTimeAsync(6 * 1000);
+    await whenIdle();
+    expect(puts()).toBe(base + 1);
+    expect(cloud.getManager().readMeta().dirty).toBe(false);
+  });
+
+  it('其他标签页推进 nextSyncAt 后本页定时器跳过重复上传', async () => {
+    await loginAndSync();
+    const base = puts();
+    quiz.st.notes[1] = '多标签草稿';
+    quiz.save();
+    cloud.getManager().setNextSyncAt(Date.now() + 10 * 1000);
+    cloud.applyAutoSync();
+    // 模拟另一标签页在到点前抢先同步并推进了 nextSyncAt（这里先直接改 localStorage）
+    const meta = cloud.getManager().readMeta();
+    meta.nextSyncAt = Date.now() + 4 * 60000;
+    localStorage.setItem(cloud.getManager().metaKey, JSON.stringify(meta));
+    await vi.advanceTimersByTimeAsync(12 * 1000);
+    await whenIdle();
+    expect(puts()).toBe(base);
+  });
 });

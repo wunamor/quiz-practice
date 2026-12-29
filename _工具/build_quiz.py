@@ -864,10 +864,10 @@ def _clean_explain(text):
 
 
 def _auto_explain(qtype, answer, options):
-    """为缺少原页解析的客观题生成简洁的答案说明，并标明人工补充。"""
+    """为缺少原页解析的客观题生成简洁的答案说明，不带选项字母以兼容选项乱序。"""
     if qtype == 'judge':
-        return f"正确答案：{answer}（选项 {'A' if answer == '对' else 'B'}）。"
-    hits = [f"{o['key']}（{o['text']}）" for o in options if o['key'] in answer]
+        return f"正确答案：{answer}。"
+    hits = [f"「{o['text']}」" for o in options if o['key'] in answer]
     return '正确答案：' + '、'.join(hits) + '。' if hits else f'正确答案：{answer}。'
 
 
@@ -957,6 +957,35 @@ def _explain_cites_option(option_text, explain):
     return bool(re.search(r'(?:[A-J]\s*)?' + re.escape(opt) + r'\s*项', explain))
 
 
+# AI 整理解析禁选项字母指代（前端默认选项乱序）：覆盖 X项、选项X、选X、X、Y、(X)、X“…”、X说法/正误。
+AI_EXPLAIN_OPT_LETTER_RE = re.compile(
+    r'[A-F]\s*项|选项\s*[A-F]|选\s*[A-F](?![A-Za-z0-9])|'
+    r'[A-F]\s*(?:说法|表述|描述|正确|错误|不对|不正确|有误|排除|符合|不符合|是错|为误|为正确|为错误)|'
+    r'(?<![A-Za-z0-9/])[A-F]\s*[、,，/和及与]\s*[A-F](?![A-Za-z0-9/])|'
+    r'[（(\[]\s*[A-F]\s*[）)\]]|'
+    r'(?<![A-Za-z0-9_\-/(])[A-F](?=[“"「『])')
+
+
+def _explain_has_option_letter(q):
+    """检测解析是否含选项字母指代；先屏蔽题干自带的代数/实体名（如 R(A,B)、专家 A、data['a']）。"""
+    explain = q.get('explain') or ''
+    stem = q.get('stem') or ''
+    masked = explain
+    # 屏蔽关系模式/函数依赖表达式（如 R(A,B)、R(A,B,C,D)、F={A→C, AD→B}）及 Python/C 语言语境、实体名。
+    for pat in (r'\b[A-Z]\s*\([A-Z](?:\s*,\s*[A-Z])+\)', r'C\s*、\s*C\+\+', r'(?:专家|项目|关系|属性|表)\s*[A-F]'):
+        masked = re.sub(pat, '〇〇', masked)
+    has_schema_letters = bool(re.search(r'[A-Z]\s*\([A-Z](?:\s*,\s*[A-Z])+\)', stem))
+    for m in re.finditer(r'(?<![A-Za-z0-9_\-/(])[A-F]\s*[、,，/和及与]\s*[A-F](?![A-Za-z0-9/])', masked):
+        tok = m.group(0)
+        # 若字母对出现在题干中、题干是关系模式表达式（含各属性字母），或题干含数据值 'A'，视为题干符号。
+        letters = re.findall(r'[A-F]', tok)
+        if (tok.replace(' ', '') in stem.replace(' ', '')
+                or (has_schema_letters and all(ch in stem for ch in letters))
+                or ("'" + tok[0] + "'" in stem)):
+            masked = masked.replace(tok, '〇〇')
+    return [m.group(0) for m in AI_EXPLAIN_OPT_LETTER_RE.finditer(masked)]
+
+
 def _ai_explain_problems(q):
     """校验单道 AI 整理解析，返回不合格原因列表；无问题时返回空列表。"""
     explain = (q.get('explain') or '').strip()
@@ -966,6 +995,9 @@ def _ai_explain_problems(q):
     stem = re.sub(r'\s+', '', q.get('stem') or '')
     if re.sub(r'\s+', '', explain) in stem:
         problems.append('解析是题干子串')
+    letter_hits = _explain_has_option_letter(q)
+    if letter_hits:
+        problems.append('解析含选项字母指代（' + '、'.join(dict.fromkeys(letter_hits))[:24] + '）')
     qtype = q.get('type')
     if qtype == 'single':
         if not AI_EXPLAIN_CUE_RE.search(explain):
@@ -1005,6 +1037,13 @@ def build_structured_question(raw, override=None):
     if not qtype or not stem:
         return None
     options = [{'key': k, 'text': (v or '').strip()} for k, v in (raw.get('options') or [])]
+    # 允许 _人工校对.json 用 options 字典（如 {"D": "新文案"}）局部改写选项文本，避免改动原始学习通导出 JSON。
+    opt_override = override.get('options')
+    if isinstance(opt_override, dict):
+        options = [
+            {'key': o['key'], 'text': str(opt_override[o['key']]).strip() if o['key'] in opt_override else o['text']}
+            for o in options
+        ]
     fields = _resolve_question_answer(raw, qtype, override)
     explain, explain_source = _resolve_question_explain(raw, qtype, fields['answer'], options, override)
     fields.update({

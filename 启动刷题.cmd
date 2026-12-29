@@ -13,6 +13,7 @@ if not %errorlevel%==0 (
 )
 
 echo 正在启动期末刷题本地预览（当前工作区未发布版本），请稍候...
+echo 启动后支持：[R] 快速重载题库  [B] 重建前端并重载  [O] 打开浏览器  [Q] 退出
 if "%~1"=="" (
   node "%SERVER%" --open
 ) else (

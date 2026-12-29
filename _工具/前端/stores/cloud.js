@@ -273,7 +273,8 @@ export const useCloudStore = defineStore('cloud', {
       this.autoSync = { on: false, owner: '' };
     },
     // 按 st.sync 配置为当前科目挂自动备份定时器：仅「云端可用 + 已登录 + 开启 auto」三者齐备才挂。
-    applyAutoSync() {
+    // opts.resetSchedule=true 时按新间隔重新计算 nextSyncAt（如调整 everyMin 后）。
+    applyAutoSync(opts) {
       this.stopAutoSyncTimer();
       const catalog = useCatalogStore();
       const rt = catalog.activeRuntime;
@@ -284,8 +285,9 @@ export const useCloudStore = defineStore('cloud', {
       if (!mgr || typeof mgr.scheduleAutoSync !== 'function') return;
       const key = rt.key;
       const ms = (Number(sync.everyMin) || 5) * 60000;
+      const reset = !!(opts && opts.resetSchedule);
       let scheduled = null;
-      try { scheduled = mgr.scheduleAutoSync({ intervalMs: ms, onResult: (err, res) => this.handleAutoSyncDone(err, res, key) }); } catch (e) { scheduled = null; }
+      try { scheduled = mgr.scheduleAutoSync({ intervalMs: ms, reset, onResult: (err, res) => this.handleAutoSyncDone(err, res, key) }); } catch (e) { scheduled = null; }
       // 只有管理器没有真正挂上定时器时才用自有定时器兜底，避免两套定时器同时触发。
       if (scheduled == null) autoTimer = setInterval(() => { this.triggerAutoSyncNow(); }, Math.max(1000, ms));
       this.autoSync = { on: true, owner: key };
@@ -298,14 +300,14 @@ export const useCloudStore = defineStore('cloud', {
       if (err) {
         const text = (err && err.status === 401) ? '自动备份失败：登录已过期，请重新登录' : ('自动备份失败：' + (err && err.message ? err.message : '网络不可用'));
         if (catalog.activeKey === key) this.notify(text, 'warn');
-        if (syncChanged) this.applyAutoSync();
+        if (syncChanged) this.applyAutoSync({ resetSchedule: true });
         this.refreshSyncInfo();
         return;
       }
-      if (!res) { if (syncChanged) this.applyAutoSync(); return; }
+      if (!res) { if (syncChanged) this.applyAutoSync({ resetSchedule: true }); return; }
       const label = ({ uploaded: '已上传云端', downloaded: '已拉取云端更新', merged: '已按题合并并上传', latest: '已是最新', empty: '暂无记录' })[res.status] || '已同步';
       if (catalog.activeKey === key) this.notify('自动备份：' + label, 'ok');
-      if (syncChanged) this.applyAutoSync();
+      if (syncChanged) this.applyAutoSync({ resetSchedule: true });
       this.refreshSyncInfo();
     },
     // 页面隐藏/离开（visibilitychange hidden 或 pagehide）：取消草稿防抖并同步落盘 + 本地快照标脏，

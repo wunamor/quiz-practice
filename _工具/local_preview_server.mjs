@@ -189,7 +189,7 @@ async function createLocalBackend() {
 }
 
 // 处理一个 HTTP 请求：首页跳 /quiz/，静态页改写 API 基址，/api/cloud 走本地后端。
-function createRequestHandler(app) {
+function createRequestHandler(getApp, controls) {
   return (req, res) => {
     const rawUrl = req.url || '/';
     const parsed = new URL(rawUrl, 'http://127.0.0.1');
@@ -203,6 +203,24 @@ function createRequestHandler(app) {
     if (req.method === 'GET' && pathname === '/quiz') {
       res.writeHead(302, {Location: '/quiz/' + parsed.search, 'Cache-Control': 'no-store'});
       res.end();
+      return;
+    }
+    if (req.method === 'GET' && pathname === '/__local') {
+      const panel = renderLocalPanelHtml();
+      res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store'});
+      res.end(panel);
+      return;
+    }
+    if (req.method === 'POST' && pathname === '/__local/reload') {
+      Promise.resolve(controls.reload())
+        .then(info => sendJson(res, 200, Object.assign({ok: true}, info)))
+        .catch(err => sendJson(res, 500, {ok: false, error: err && err.message ? err.message : String(err)}));
+      return;
+    }
+    if (req.method === 'POST' && pathname === '/__local/rebuild') {
+      Promise.resolve(controls.rebuildAndReload())
+        .then(info => sendJson(res, 200, Object.assign({ok: true}, info)))
+        .catch(err => sendJson(res, 500, {ok: false, error: err && err.message ? err.message : String(err)}));
       return;
     }
     if (req.method === 'GET' && (pathname === '/quiz/' || pathname === '/quiz/index.html')) {
@@ -236,6 +254,7 @@ function createRequestHandler(app) {
       return;
     }
     if (pathname === '/api/cloud' || pathname.startsWith('/api/cloud/')) {
+      const app = getApp();
       Promise.resolve(app(req, res)).catch((err) => {
         if (!res.headersSent) {
           sendJson(res, 500, {error: '本地预览接口异常：' + (err && err.message ? err.message : err)});
@@ -250,20 +269,149 @@ function createRequestHandler(app) {
   };
 }
 
+// 本地控制页（/__local）：提供网页按钮触发题库重载/前端重建，不改动 _部署\quiz\index.html。
+function renderLocalPanelHtml() {
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>本地预览控制面板</title>
+<style>
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f172a;color:#e2e8f0;font:14px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+  .card{width:min(440px,90vw);background:#1e293b;border:1px solid #334155;border-radius:14px;padding:24px;box-shadow:0 20px 50px rgba(0,0,0,.35)}
+  h1{margin:0 0 8px;font-size:18px}
+  p{margin:0 0 18px;color:#94a3b8;font-size:13px}
+  .btns{display:flex;flex-wrap:wrap;gap:10px}
+  button,a.btn{cursor:pointer;border:1px solid #475569;border-radius:8px;padding:10px 14px;background:#0f172a;color:#f8fafc;font-size:14px;text-decoration:none}
+  button.primary{background:#2563eb;border-color:#2563eb}
+  button:disabled{opacity:.55;cursor:wait}
+  pre{margin:16px 0 0;padding:12px;background:#020617;border:1px solid #334155;border-radius:8px;white-space:pre-wrap;font-size:12px;color:#cbd5e1;min-height:44px}
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>期末刷题本地预览 · 快速重启</h1>
+    <p>仅作用于当前本地预览内存服务，不影响线上站点与正式题库文件。</p>
+    <div class="btns">
+      <button id="reload" class="primary">↻ 重载本地题库</button>
+      <button id="rebuild">🛠 重建前端并重载</button>
+      <a class="btn" href="/quiz/" target="_blank" rel="noopener">打开刷题页</a>
+    </div>
+    <pre id="log">就绪。</pre>
+  </div>
+<script>
+const log = document.getElementById('log');
+const btnReload = document.getElementById('reload');
+const btnRebuild = document.getElementById('rebuild');
+async function call(path, label) {
+  btnReload.disabled = btnRebuild.disabled = true;
+  log.textContent = label + '…';
+  try {
+    const r = await fetch(path, {method: 'POST'});
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    log.textContent = label + '完成\\n' + (d.message || '') + '\\n时间：' + new Date().toLocaleTimeString();
+  } catch (e) {
+    log.textContent = label + '失败：' + e.message;
+  } finally {
+    btnReload.disabled = btnRebuild.disabled = false;
+  }
+}
+btnReload.onclick = () => call('/__local/reload', '重载本地题库');
+btnRebuild.onclick = () => call('/__local/rebuild', '重建前端并重载');
+</script>
+</body>
+</html>`;
+}
+
+// 运行 build_quiz.py --static 重建 _部署\quiz 产物，仅在用户主动触发重建时调用。
+function runStaticBuild() {
+  const bundledPy = 'C:\\Users\\Study\\.dsh\\dsh-runtimes\\dsh-primary-runtime\\dependencies\\python\\python.exe';
+  const py = fs.existsSync(bundledPy) ? bundledPy : 'python';
+  const script = path.join(HERE, 'build_quiz.py');
+  return new Promise((resolve, reject) => {
+    const child = spawn(py, ['-X', 'utf8', script, '--dir', '..\\题目\\大数据分析', '--static'], {
+      cwd: HERE, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+    });
+    let out = '';
+    child.stdout.on('data', c => { out += c.toString('utf8'); });
+    child.stderr.on('data', c => { out += c.toString('utf8'); });
+    child.on('error', reject);
+    child.on('close', code => {
+      if (code === 0) resolve(out.trim());
+      else reject(new Error(`build_quiz.py --static 退出码 ${code}\n${out.trim().slice(-500)}`));
+    });
+  });
+}
+
+// 绑定交互式终端快捷键（仅 TTY）：R 重载题库，B 重建前端并重载，O 打开浏览器，Q 退出。
+function bindHotkeys(url, controls, shutdown) {
+  if (!process.stdin || !process.stdin.isTTY) return;
+  try { process.stdin.setRawMode(true); } catch (e) { return; }
+  process.stdin.resume();
+  process.stdin.setEncoding('utf8');
+  console.log('快捷键：[R] 快速重载题库  [B] 重建前端并重载  [O] 打开浏览器  [Q/Ctrl+C] 停止');
+  process.stdin.on('data', (chunk) => {
+    const key = String(chunk || '');
+    if (key === '\u0003' || key.toLowerCase() === 'q') {
+      shutdown();
+      return;
+    }
+    if (key.toLowerCase() === 'r') {
+      console.log('\n正在重载本地题库…');
+      controls.reload()
+        .then(info => console.log(`✔ ${info.message}`))
+        .catch(err => console.error('✘ 重载失败：' + (err && err.message ? err.message : err)));
+    } else if (key.toLowerCase() === 'b') {
+      console.log('\n正在重建前端并重载本地题库…');
+      controls.rebuildAndReload()
+        .then(info => console.log(`✔ ${info.message}`))
+        .catch(err => console.error('✘ 重建失败：' + (err && err.message ? err.message : err)));
+    } else if (key.toLowerCase() === 'o') {
+      openBrowser(url);
+    }
+  });
+}
+
 // 入口：装载本地数据与页面、启动服务、打印地址并按需打开浏览器。
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const {app, imported} = await createLocalBackend();
+  let current = await createLocalBackend();
   const htmlCheck = loadLocalSpaHtml();
   if (!htmlCheck) throw new Error('本地预览页为空');
-  const server = http.createServer(createRequestHandler(app));
+  let busy = false;
+  const summarize = (imp) => {
+    const count = (imp && imp.summary || []).filter(s => s.status === 'active' && s.total > 0).length;
+    const total = (imp && imp.totals) ? imp.totals.inserted : 0;
+    return `已装载 ${count} 个 active 科目，共 ${total} 题`;
+  };
+  const controls = {
+    async reload() {
+      if (busy) throw new Error('正在执行上一次重载/重建，请稍候');
+      busy = true;
+      try {
+        current = await createLocalBackend();
+        return {message: summarize(current.imported), totals: current.imported && current.imported.totals};
+      } finally { busy = false; }
+    },
+    async rebuildAndReload() {
+      if (busy) throw new Error('正在执行上一次重载/重建，请稍候');
+      busy = true;
+      try {
+        await runStaticBuild();
+        current = await createLocalBackend();
+        return {message: '前端已重建，' + summarize(current.imported), totals: current.imported && current.imported.totals};
+      } finally { busy = false; }
+    },
+  };
+  const server = http.createServer(createRequestHandler(() => current.app, controls));
   const port = await listenWithFallback(server, opts.port);
   const url = `http://127.0.0.1:${port}/quiz/`;
-  const total = imported && imported.totals
-    ? `导入本地题库完成（新增 ${imported.totals.inserted} / 更新 ${imported.totals.updated}）`
-    : '已装载本地题库';
-  console.log(total);
+  const panelUrl = `http://127.0.0.1:${port}/__local`;
+  console.log(summarize(current.imported));
   console.log('期末刷题本地预览已启动：' + url);
+  console.log('快速重启控制页（网页按钮）：' + panelUrl);
   console.log('当前显示的是本工作区未发布版本（本地题库 + 本地页面）；关闭本窗口或按 Ctrl+C 停止。');
   if (opts.open) openBrowser(url);
 
@@ -271,6 +419,7 @@ async function main() {
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 500).unref();
   };
+  bindHotkeys(url, controls, shutdown);
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }

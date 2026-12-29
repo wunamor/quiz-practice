@@ -292,7 +292,7 @@ export const useQuizStore = defineStore('quiz', {
           });
           setOptionShuffle(progress.shuffleOptions);
           this.applyUiDom();
-          if (syncChanged) this.applyAutoSync();
+          if (syncChanged) this.applyAutoSync({ resetSchedule: true });
           if (shuffleChanged) this.syncView();
         },
       });
@@ -446,7 +446,7 @@ export const useQuizStore = defineStore('quiz', {
     },
     setSyncEvery(min) {
       useSettingsStore().patchSync({ everyMin: Number(min) || 5 });
-      this.applyAutoSync();
+      this.applyAutoSync({ resetSchedule: true });
     },
 
     // ---------- 题库查询、分页窗口与锚定恢复（实现已下沉到 bank.js，这里保留同名薄门面） ----------
@@ -1233,7 +1233,7 @@ export const useQuizStore = defineStore('quiz', {
 
     // ---------- 自动云同步（实现已下沉到 cloud.js，这里保留同名薄门面，调用方与测试零改动） ----------
     stopAutoSyncTimer() { return useCloudStore().stopAutoSyncTimer(); },
-    applyAutoSync() { return useCloudStore().applyAutoSync(); },
+    applyAutoSync(opts) { return useCloudStore().applyAutoSync(opts); },
     async triggerAutoSyncNow() { return useCloudStore().triggerAutoSyncNow(); },
     triggerAutoSyncOnLeave() { return useCloudStore().triggerAutoSyncOnLeave(); },
     triggerAutoSyncOnResume() { return useCloudStore().triggerAutoSyncOnResume(); },
