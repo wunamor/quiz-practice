@@ -456,6 +456,14 @@ describe('抽屉与浮层', () => {
     document.getElementById('box').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await nextTick();
     expect(ui.pcSettingsOpen).toBe(false);
+    // 桌面设置菜单新增「本地导出 / 导入」，点击后收起菜单并直接打开备份弹窗。
+    document.getElementById('pcSettingsBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+    document.getElementById('pcRecordEntry').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+    expect(ui.pcSettingsOpen).toBe(false);
+    expect(ui.modal).toBe('record');
+    expect(document.getElementById('recordModal').hidden).toBe(false);
   });
 
   it('云同步浮层锚定到齿轮按钮下方', async () => {

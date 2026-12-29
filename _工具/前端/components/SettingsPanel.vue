@@ -33,6 +33,7 @@
       ><GearIcon :size="19" /></button>
       <div id="pcSettingsMenu" class="pc-settings-menu" role="menu" aria-label="设置" :hidden="!ui.pcSettingsOpen">
         <button type="button" role="menuitem" id="pcUiEntry" data-u="open" @click="openUiFromMenu">界面显示</button>
+        <button type="button" role="menuitem" id="pcRecordEntry" data-rec="modal" @click="openRecordFromMenu">本地导出 / 导入</button>
         <button
           type="button"
           role="menuitem"
@@ -113,6 +114,10 @@ function clearKw() {
 function openUiFromMenu() {
   quiz.closePcSettings();
   quiz.uiAction('open');
+}
+function openRecordFromMenu() {
+  quiz.closePcSettings();
+  quiz.openRecordModal();
 }
 
 // 刷题行为设置：答对移出错题集 / 填空判定模式 / 自动备份开关与间隔。
