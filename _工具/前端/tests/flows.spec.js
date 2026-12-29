@@ -581,7 +581,7 @@ describe('剩余题最后一题进入结束页', () => {
     expect(quiz.boxView.kind).toBe('question');
   });
 
-  it('wrongRemain 最后一题点下一题进入结束页，完成卡再刷一轮保留题型并回到剩余错题', async () => {
+  it('wrongRemain 最后一题点下一题进入结束页并清零下标；仍有未掌握错题时「再刷一轮」直接续刷不弹重置', async () => {
     await bootSmall();
     const progress = useProgressStore();
     progress.recordAttempt(quiz.poolList[0], false, 'B');
@@ -594,25 +594,49 @@ describe('剩余题最后一题进入结束页', () => {
     quiz.syncView();
     quiz.next();
     expect(quiz.filters.roundEnded).toBe(true);
+    expect(quiz.st.idx).toBe(0);
+    expect(quiz.st.lastId).toBe(0);
     expect(quiz.boxView.kind).toBe('done');
     expect(quiz.boxView.title).toContain('本轮已刷完');
     expect(quiz.poolList.length).toBe(2);
     expect(quiz.openDoneAgainModal()).toBe(true);
-    expect(ui.modal).toBe('reset');
-    expect(quiz.resetScope).toBe('wrong');
-    expect(quiz.resetFromDone).toBe(true);
-    quiz.resetBackup = false;
-    expect(quiz.resetAction('confirm')).toBe(true);
     await whenIdle();
+    expect(ui.modal).toBe('');
     expect(quiz.filters.roundEnded).toBe(false);
     expect(quiz.st.collection).toBe('wrongRemain');
     expect(quiz.st.types).toEqual(['single']);
+    expect(quiz.st.idx).toBe(0);
     expect(quiz.st.wrong[1]).toBeTruthy();
     expect(quiz.st.wrong[2]).toBeTruthy();
     expect(quiz.st.right[1]).toBeUndefined();
     expect(quiz.st.right[2]).toBeUndefined();
     expect(quiz.poolList.map(q => q.id)).toEqual([1, 2]);
     expect(quiz.boxView.kind).toBe('question');
+    expect(quiz.currentQuestion.id).toBe(1);
+    expect(ui.toast.text).toContain('继续刷');
+  });
+
+  it('wrongRemain 本轮掌握部分错题后点「再刷一轮」，直接从第 1 题只刷仍未掌握的错题', async () => {
+    await bootSmall();
+    const progress = useProgressStore();
+    progress.recordAttempt(quiz.poolList[0], false, 'B');
+    progress.recordAttempt(quiz.poolList[1], false, 'B');
+    quiz.setCollection('wrongRemain');
+    await whenIdle();
+    // 第 1 题答对移出（本会话暂留），第 2 题仍错。
+    quiz.markMastered(quiz.poolList[0]);
+    quiz.st.idx = 1;
+    quiz.syncView();
+    quiz.next();
+    expect(quiz.filters.roundEnded).toBe(true);
+    expect(quiz.st.idx).toBe(0);
+    expect(quiz.st.lastId).toBe(0);
+    expect(quiz.openDoneAgainModal()).toBe(true);
+    await whenIdle();
+    expect(ui.modal).toBe('');
+    expect(quiz.filters.roundEnded).toBe(false);
+    expect(quiz.poolList.map(q => q.id)).toEqual([2]);
+    expect(quiz.currentQuestion.id).toBe(2);
   });
 
   it('remain 最后一题答对后自动下一题进入结束页', async () => {

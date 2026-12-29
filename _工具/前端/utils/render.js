@@ -291,6 +291,7 @@ export function questionView(q, m, ctx) {
   return {
     kind: 'question',
     id: q.id,
+    subjectKey: ctx.subjectKey || '',
     type: q.type,
     badge: questionBadgeText(q),
     tags: questionTags(q, ctx.eff),

@@ -522,3 +522,38 @@ kbd {
   border-bottom: 1px dashed var(--warn);
   padding: 0 2px;
 }
+/* 英语科目阅读字号放大：只作用于 english 题卡，兼顾桌面精简模式与手机端，避免影响其他科目排版。 */
+.card[data-subject="english"] .stem,
+body.ui-compact .card[data-subject="english"] .stem {
+  font-size: 18px;
+  line-height: 1.8;
+}
+.card[data-subject="english"] textarea {
+  font-size: 16px;
+  line-height: 1.7;
+  font-family: "Segoe UI","Microsoft YaHei",Consolas,sans-serif;
+}
+.card[data-subject="english"] .anki-diff {
+  font-size: 15.5px;
+  line-height: 1.75;
+}
+.card[data-subject="english"] .ans {
+  font-size: 16px;
+  line-height: 1.75;
+}
+.card[data-subject="english"] .ans-answer {
+  font-size: 16.5px;
+  line-height: 1.75;
+}
+.card[data-subject="english"] .ans-explain,
+body.ui-compact .card[data-subject="english"] .ans-explain {
+  font-size: 16px;
+  line-height: 1.75;
+  margin-top: 6px;
+}
+.card[data-subject="english"] .ans .stat {
+  font-size: 14px;
+}
+.card[data-subject="english"] .ans-explain .stat {
+  font-size: 15px;
+}

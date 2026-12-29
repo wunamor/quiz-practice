@@ -27,7 +27,7 @@
     </div>
 
     <template v-else-if="v.kind === 'question'">
-      <div :key="'q-' + v.id" class="card" :data-id="v.id">
+      <div :key="'q-' + v.id" class="card" :data-id="v.id" :data-subject="v.subjectKey || null">
         <div class="card-head">
           <span class="qhead-badges"><span class="qtype-badge" :data-qtype="v.type">{{ v.badge }}</span></span>
           <span v-if="v.tags.length" class="q-tags" data-ui="cardTags">

@@ -734,13 +734,17 @@ export const useQuizStore = defineStore('quiz', {
       const a = this.poolList;
       return a.length > 0 && st.idx >= a.length - 1;
     },
-    // 进入本轮已刷完结束页：只置会话态 filters.roundEnded（不写 st），由 renderView 渲染完成卡。
+    // 进入本轮已刷完结束页：只置会话态 filters.roundEnded，并清零本轮位置下标，
+    // 这样刷新浏览器会从第 1 题开始，而不是停在上一轮的最后一题。
     enterRoundEnd() {
       const filters = useFiltersStore();
       clearAutoNextTimer();
       filters.verdict = null;
       filters.answerHiddenId = 0;
       filters.roundEnded = true;
+      this.st.idx = 0;
+      this.st.lastId = 0;
+      this.saveLocalOnly();
       this.syncView();
     },
     advanceAfterMore(rt, token, oldIdx) {
@@ -811,10 +815,13 @@ export const useQuizStore = defineStore('quiz', {
     prev() {
       const filters = useFiltersStore();
       if (filters.roundEnded) {
-        // 从结束页按上一题 / 点上一题：退出结束页回到最后一题，保留当前下标由 renderView 夹取。
+        // 从结束页按上一题 / 点上一题：退出结束页回到最后一题。
         filters.roundEnded = false;
         filters.verdict = null;
         filters.answerHiddenId = 0;
+        const a = this.poolList;
+        this.st.idx = a.length ? a.length - 1 : 0;
+        this.saveLocalOnly();
         this.syncView();
         return;
       }
@@ -1135,8 +1142,40 @@ export const useQuizStore = defineStore('quiz', {
       this.focusEl('resetCancel');
       return true;
     },
-    // 完成卡「再刷一轮」入口：复用重置弹窗并按当前集合预选范围。
-    openDoneAgainModal() { return this.openResetModal({ fromDone: true }); },
+    // 当前池内是否仍有错题本中未掌握的题：决定完成卡「再刷一轮」是直接续刷还是弹出重置确认。
+    hasPendingWrongInPool() {
+      if (!this.isWrongCollection) return false;
+      const st = this.st;
+      return this.poolList.some(q => {
+        if (!q || !st.wrong || !st.wrong[q.id]) return false;
+        return st.collection === 'wrongRemain' ? !st.right[q.id] : true;
+      });
+    },
+    // 完成卡「再刷一轮」：若错题集合仍有未掌握错题，直接清掉会话暂留并从第 1 题续刷（不弹重置弹窗）；
+    // 否则复用重置确认弹窗按当前集合预选范围。
+    openDoneAgainModal() {
+      if (this.hasPendingWrongInPool()) {
+        clearAutoNextTimer();
+        const filters = useFiltersStore();
+        filters.clearSessionKeptFor(this.activeKey);
+        filters.verdict = null;
+        filters.heldId = 0;
+        filters.answerHiddenId = 0;
+        filters.roundEnded = false;
+        this.st.idx = 0;
+        this.st.lastId = 0;
+        this.judgeReset();
+        preparedQuestionKey = '';
+        refreshOptionOrder();
+        useBankStore().markNeedReload();
+        this.invalidateJumpIndex();
+        this.save();
+        this.syncView();
+        this.ui.showToast('还有未掌握的错题，已从第 1 题继续刷', 'ok');
+        return true;
+      }
+      return this.openResetModal({ fromDone: true });
+    },
     resetAction(action) {
       if (action === 'open') return this.openResetModal();
       if (action === 'cancel' || action === 'close') {
