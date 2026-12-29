@@ -865,6 +865,8 @@ export const useQuizStore = defineStore('quiz', {
     },
     setWrongSort(sort) {
       this.st.wrongSort = SORT_NAME[sort] ? sort : 'wrong';
+      // 主动切换错题排序规则时退回顺序模式，避免被随机顺序覆盖。
+      if (this.st.order === 'rand') this.st.order = 'seq';
       this.resetView(); this.save(); this.syncView();
     },
     shuffle() {

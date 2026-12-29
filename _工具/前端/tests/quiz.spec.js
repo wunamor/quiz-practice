@@ -301,6 +301,35 @@ describe('集合与筛选', () => {
     expect(quiz.wrongToolsVisible).toBe(true);
   });
 
+  it('剩余错题在随机顺序下发送 order=rand 且不被 wrongSort 覆盖，切换错题排序后退回 seq', async () => {
+    const progress = useProgressStore();
+    progress.recordAttempt(quiz.poolList[0], false, 'B');
+    progress.recordAttempt(quiz.poolList[1], false, 'B');
+    quiz.setCollection('wrongRemain');
+    await whenIdle();
+    quiz.setOrder('rand');
+    await whenIdle();
+    const randCall1 = env.api.methodOf('/questions').slice(-1)[0];
+    expect(randCall1.query.order).toBe('rand');
+    expect(randCall1.query.seed).toBeTruthy();
+    expect(randCall1.query.ids).toContain('test:1');
+    expect(randCall1.query.ids).toContain('test:2');
+
+    // 点「重排」生成新的 seed
+    quiz.shuffle();
+    await whenIdle();
+    const randCall2 = env.api.methodOf('/questions').slice(-1)[0];
+    expect(randCall2.query.order).toBe('rand');
+    expect(randCall2.query.seed).not.toBe(randCall1.query.seed);
+
+    // 主动切换错题排序规则时退回 seq，重新发送 order=ids
+    quiz.setWrongSort('rate');
+    await whenIdle();
+    expect(quiz.st.order).toBe('seq');
+    const idsCall = env.api.methodOf('/questions').slice(-1)[0];
+    expect(idsCall.query.order).toBe('ids');
+  });
+
   it('剩余题排除已掌握与错题，会话内答过的题仍可见', async () => {
     const progress = useProgressStore();
     const first = quiz.currentQuestion;

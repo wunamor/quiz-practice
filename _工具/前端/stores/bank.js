@@ -167,8 +167,13 @@ export const useBankStore = defineStore('bank', {
           desc.sig = JSON.stringify([key, coll, desc.types, desc.kw, desc.chapter, desc.points, 'empty', ids, PAGE_SIZE]);
           return { params: null, desc };
         }
-        desc.order = 'ids'; params.order = 'ids';
         params.ids = ids.slice(0, MAX_FILTER_IDS).map(id => `${key}:${id}`).join(',');
+        if (desc.order === 'rand') {
+          desc.seed = `${key}:${st.shuffleNonce || 0}:${sessionSalt}`;
+          params.order = 'rand'; params.seed = desc.seed;
+        } else {
+          desc.order = 'ids'; params.order = 'ids';
+        }
       } else {
         if (coll === 'remain') {
           const excl = this.remainExcludeForQuery();

@@ -197,8 +197,10 @@ const typeDefs = TYPE_DEFS;
 const groups = computed(() => tags.pointGroups.groups);
 const autoSyncOn = computed(() => !(progress.st.sync && progress.st.sync.auto === false));
 const syncEveryValue = computed(() => String((progress.st.sync && progress.st.sync.everyMin) || 5));
-// 错题排序只在错题集合下显示（剩余错题同样需要排序）。
-const sortWrapVisible = computed(() => ['wrong', 'wrongRemain'].includes(progress.st.collection));
+// 错题排序只在错题集合且非随机顺序下显示；随机顺序时隐藏，避免与「随机顺序」语义冲突。
+const sortWrapVisible = computed(() =>
+  ['wrong', 'wrongRemain'].includes(progress.st.collection) && progress.st.order !== 'rand'
+);
 
 // 模式切换：确认弹窗打开时把下拉恢复到当前模式（与旧模板 openModeModal 里的回填一致）。
 function onModeChange(e) {

@@ -105,7 +105,6 @@ export function createFakeApi(opts = {}) {
     if (query.ids) {
       const ids = String(query.ids).split(',').map(s => Number(String(s).split(':').pop()));
       list = ids.map(id => list.find(q => q.id === id)).filter(Boolean);
-      return list;
     }
     if (query.types) {
       const types = String(query.types).split(',');

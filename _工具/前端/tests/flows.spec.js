@@ -792,12 +792,14 @@ describe('随机顺序题号', () => {
     expect(ui.toast.text).toContain('超出当前列表');
   });
 
-  it('错题集合固定 order=ids，题号仍按当前列表位置', async () => {
+  it('错题集合在随机模式下走 order=rand（带 ids），题号仍按当前列表位置', async () => {
     const progress = useProgressStore();
     progress.recordAttempt(quiz.currentQuestion, false, 'B');
     quiz.setCollection('wrong');
     await whenIdle();
-    expect(env.api.methodOf('/questions').slice(-1)[0].query.order).toBe('ids');
+    const call = env.api.methodOf('/questions').slice(-1)[0];
+    expect(call.query.order).toBe('rand');
+    expect(call.query.ids).toBeTruthy();
     expect(quiz.posNum).toBe(1);
     expect(quiz.boxView.pos).toBe(1);
     expect(quiz.boxView.total).toBe(1);

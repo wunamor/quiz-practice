@@ -22,7 +22,8 @@ export function contextView(st, mode, extra, eff) {
   }
   if (st.points && st.points.length) tagParts.push('知识点 ' + st.points.length + ' 个');
   const isWrong = st.collection === 'wrong' || st.collection === 'wrongRemain';
-  const filter = [typesCn, (isWrong ? SORT_NAME[st.wrongSort] || '' : ''), ...tagParts].filter(Boolean).join(' · ');
+  const showWrongSort = isWrong && st.order !== 'rand';
+  const filter = [typesCn, (showWrongSort ? SORT_NAME[st.wrongSort] || '' : ''), ...tagParts].filter(Boolean).join(' · ');
   const pos = extra ? String(extra) : '';
   return {
     badge: COLL_NAME[st.collection],
