@@ -36,6 +36,51 @@ let preparedQuestionKey = '';
 let pendingModeRun = null;
 // 判对后 650ms 自动跳下一题的定时器：切科/重置/重判前统一清理，避免旧回调跳到新题。
 let autoNextTimer = null;
+// 会话内「剩余错题」短期重刷队列（仅内存，刷新/切科/切集合/改筛选/重置即清空）：
+// 第 1 次答错 3 题后重出，第 2 次答错 6 题后重出，单题单会话最多重出 2 次。
+const REQUEUE_DELAYS = [3, 6];
+let requeueQueue = [];
+let requeueCounts = new Map();
+let requeueStep = 0;
+let requeueEndPending = false;
+
+function resetRequeueState(quiz) {
+  requeueQueue = [];
+  requeueCounts.clear();
+  requeueStep = 0;
+  requeueEndPending = false;
+  if (quiz) quiz.activeRequeue = null;
+}
+
+function isRequeueEnabled(quiz) {
+  return !!quiz && quiz.st.mode === 'quiz' && quiz.st.collection === 'wrongRemain';
+}
+
+function enqueueWrongRequeue(quiz, q) {
+  if (!isRequeueEnabled(quiz) || !q) return;
+  const id = Number(q.id);
+  const used = requeueCounts.get(id) || 0;
+  if (used >= REQUEUE_DELAYS.length) return;
+  const nextTimes = used + 1;
+  requeueCounts.set(id, nextTimes);
+  requeueQueue = requeueQueue.filter(it => it.id !== id);
+  requeueQueue.push({ q, id, times: nextTimes, dueStep: requeueStep + REQUEUE_DELAYS[used] });
+}
+
+function clearRequeueFor(id) {
+  const num = Number(id);
+  if (!num) return;
+  requeueQueue = requeueQueue.filter(it => it.id !== num);
+}
+
+function popDueRequeue(excludeId, forceAtEnd) {
+  if (!requeueQueue.length) return null;
+  let hitIdx = requeueQueue.findIndex(it => it.id !== excludeId && it.dueStep <= requeueStep);
+  if (hitIdx < 0 && forceAtEnd) hitIdx = requeueQueue.findIndex(it => it.id !== excludeId);
+  if (hitIdx < 0) return null;
+  const [item] = requeueQueue.splice(hitIdx, 1);
+  return item;
+}
 
 function clearAutoNextTimer() {
   if (autoNextTimer !== null) clearTimeout(autoNextTimer);
@@ -66,6 +111,8 @@ export const useQuizStore = defineStore('quiz', {
     resetScope: 'all',
     // 完成卡「再刷一轮」入口：确认后额外联动切到 remain / wrongRemain 从第 1 题重刷。
     resetFromDone: false,
+    // 当前正在展示的错题重练条目（仅内存会话态，{ q, id, times } | null）。
+    activeRequeue: null,
     pendingMode: '',
     modeTipNo: false,
     initialized: false,
@@ -106,10 +153,14 @@ export const useQuizStore = defineStore('quiz', {
         const q = s.st.exam ? list[s.st.exam.no] : null;
         return `exam:${key}:${s.st.exam ? s.st.exam.no : -1}:${q ? q.id : 0}`;
       }
-      const q = this.poolList[s.st.idx];
-      return `quiz:${key}:${s.st.idx}:${q ? q.id : 0}`;
+      const q = this.currentQuestion;
+      const rq = s.activeRequeue ? `rq${s.activeRequeue.times}` : 'n';
+      return `quiz:${key}:${s.st.idx}:${rq}:${q ? q.id : 0}`;
     },
-    currentQuestion() { return this.poolList[this.st.idx] || null; },
+    currentQuestion() {
+      if (this.activeRequeue && this.activeRequeue.q) return this.activeRequeue.q;
+      return this.poolList[this.st.idx] || null;
+    },
     // 当前出场位置（1 起）：非动态集合为已加载窗口起点 + 窗口内下标 + 1；
     // 随机顺序下这就是当前 retRanList 中的位置，也是卡片题号、进度条与到达末尾提示的统一口径。
     orderPos(s) {
@@ -243,6 +294,8 @@ export const useQuizStore = defineStore('quiz', {
         getTotalCount: () => this.totalCount,
         isRoundFinished: () => this.roundFinished,
         getCurrentQuestion: () => this.currentQuestion,
+        getRequeueTimes: () => (this.activeRequeue ? this.activeRequeue.times : 0),
+        isRequeueActive: () => !!this.activeRequeue,
       });
     },
     // 切科 / 云同步覆盖 / 备份导入 / setState 共用的会话瞬态复位：
@@ -250,6 +303,7 @@ export const useQuizStore = defineStore('quiz', {
     resetTransientForReload(opts) {
       opts = opts || {};
       clearAutoNextTimer();
+      resetRequeueState(this);
       const filters = useFiltersStore();
       filters.kw = this.st.kw || '';
       if (!opts.keepPointSearch) filters.pointSearch = '';
@@ -535,6 +589,7 @@ export const useQuizStore = defineStore('quiz', {
     },
     resetView(clearPicks) {
       clearAutoNextTimer();
+      resetRequeueState(this);
       const filters = useFiltersStore();
       filters.verdict = null;
       filters.heldId = 0;
@@ -582,6 +637,8 @@ export const useQuizStore = defineStore('quiz', {
       }
       const ok = p.join('') === (q.answerLetters || '').split('').sort().join('');
       this.recordAttempt(q, ok, p.join(''));
+      if (ok) clearRequeueFor(q.id);
+      else enqueueWrongRequeue(this, q);
       this.lockJudge(q);
       this.st.revealed[q.id] = 1;
       keepInSession(this, q);
@@ -615,6 +672,8 @@ export const useQuizStore = defineStore('quiz', {
       }
       const ok = matched === true;
       this.recordAttempt(q, ok, input);
+      if (ok) clearRequeueFor(q.id);
+      else enqueueWrongRequeue(this, q);
       this.lockJudge(q);
       this.st.revealed[q.id] = 1;
       keepInSession(this, q);
@@ -632,6 +691,7 @@ export const useQuizStore = defineStore('quiz', {
     },
     markMastered(q) {
       if (!q) return;
+      clearRequeueFor(q.id);
       delete this.st.wrong[q.id];
       this.st.right[q.id] = 1;
       keepInSession(this, q);
@@ -656,14 +716,42 @@ export const useQuizStore = defineStore('quiz', {
       const oldIdx = this.st.idx;
       const q = this.currentQuestion;
       if (!q || this.isJudgeLocked(q)) return;
+      const wasRequeue = !!this.activeRequeue;
       // 简答题没有「提交答案」动作，C/X 自评时把输入框正文一并写入 attempts.lastPick，避免重做清空草稿后无记录可查。
       this.recordAttempt(q, ok, currentAnswerText(q, this.st));
+      if (ok) clearRequeueFor(q.id);
+      else enqueueWrongRequeue(this, q);
       this.lockJudge(q);
       this.filters.verdict = null;
       // 与剩余题一致先写入会话保留，再计算下一题，避免错题集下当前题当场移出列表造成瞬移。
       keepInSession(this, q);
       this.filters.answerHiddenId = 0;
       const a = this.poolList;
+      if (wasRequeue) {
+        this.activeRequeue = null;
+        requeueStep += 1;
+        const due = popDueRequeue(q.id, requeueEndPending);
+        if (due) {
+          this.activeRequeue = due;
+          this.save(); this.syncView(); return;
+        }
+        if (requeueEndPending) {
+          requeueEndPending = false;
+          this.enterRoundEnd(); return;
+        }
+        this.save(); this.syncView(); return;
+      }
+      if (isRequeueEnabled(this)) {
+        requeueStep += 1;
+        const atEnd = oldIdx >= a.length - 1 && !this.bank.hasMore;
+        const due = popDueRequeue(q.id, atEnd);
+        if (due) {
+          if (oldIdx + 1 < a.length) this.st.idx = oldIdx + 1;
+          else requeueEndPending = true;
+          this.activeRequeue = due;
+          this.save(); this.syncView(); return;
+        }
+      }
       if (ok && !a.some(x => x.id === q.id)) this.st.idx = a.length ? Math.min(oldIdx, a.length - 1) : 0;
       else this.st.idx = a.length ? Math.max(0, Math.min(a.length - 1, oldIdx + 1)) : 0;
       this.save();
@@ -739,6 +827,7 @@ export const useQuizStore = defineStore('quiz', {
     enterRoundEnd() {
       const filters = useFiltersStore();
       clearAutoNextTimer();
+      resetRequeueState(this);
       filters.verdict = null;
       filters.answerHiddenId = 0;
       filters.roundEnded = true;
@@ -768,9 +857,39 @@ export const useQuizStore = defineStore('quiz', {
         this.showEndHint();
         return;
       }
+      if (this.activeRequeue) {
+        const prevId = this.activeRequeue.id;
+        this.activeRequeue = null;
+        filters.verdict = null;
+        filters.answerHiddenId = 0;
+        requeueStep += 1;
+        const due = popDueRequeue(prevId, requeueEndPending);
+        if (due) {
+          this.activeRequeue = due;
+          this.save(); this.syncView(); return;
+        }
+        if (requeueEndPending) {
+          requeueEndPending = false;
+          this.enterRoundEnd(); return;
+        }
+        this.save(); this.syncView(); return;
+      }
       const heldQ = this.currentIsHeld() ? this.currentQuestion : null;
       filters.verdict = null;
       filters.answerHiddenId = 0;
+      if (isRequeueEnabled(this) && !heldQ) {
+        const curQ = this.currentQuestion;
+        const a = this.poolList;
+        requeueStep += 1;
+        const atEnd = a.length > 0 && this.st.idx >= a.length - 1 && !this.bank.hasMore;
+        const due = popDueRequeue(curQ ? curQ.id : 0, atEnd);
+        if (due) {
+          if (this.st.idx + 1 < a.length) this.st.idx += 1;
+          else requeueEndPending = true;
+          this.activeRequeue = due;
+          this.save(); this.syncView(); return;
+        }
+      }
       if (heldQ) {
         const oldIdx = this.st.idx;
         filters.heldId = 0;
@@ -814,6 +933,14 @@ export const useQuizStore = defineStore('quiz', {
     },
     prev() {
       const filters = useFiltersStore();
+      if (this.activeRequeue) {
+        this.activeRequeue = null;
+        requeueEndPending = false;
+        filters.verdict = null;
+        filters.answerHiddenId = 0;
+        this.syncView();
+        return;
+      }
       if (filters.roundEnded) {
         // 从结束页按上一题 / 点上一题：退出结束页回到最后一题。
         filters.roundEnded = false;
@@ -1158,6 +1285,7 @@ export const useQuizStore = defineStore('quiz', {
     openDoneAgainModal() {
       if (this.hasPendingWrongInPool()) {
         clearAutoNextTimer();
+        resetRequeueState(this);
         const filters = useFiltersStore();
         filters.clearSessionKeptFor(this.activeKey);
         filters.verdict = null;
@@ -1294,6 +1422,7 @@ export const useQuizStore = defineStore('quiz', {
 
 export function resetQuizModuleForTest() {
   clearAutoNextTimer();
+  resetRequeueState(null);
   // 会话保留集是 filters.js 的模块级 Set，不随 Pinia 重建，跨用例必须手动清空。
   useFiltersStore().clearAllSessionKept();
   // 选项乱序开关、盐与缓存同样属于模块级资源，跨用例复位避免顺序串扰。

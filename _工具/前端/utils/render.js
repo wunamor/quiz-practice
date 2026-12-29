@@ -294,6 +294,7 @@ export function questionView(q, m, ctx) {
     id: q.id,
     subjectKey: ctx.subjectKey || '',
     type: q.type,
+    requeueTimes: Number(ctx.requeueTimes) || 0,
     badge: questionBadgeText(q),
     tags: questionTags(q, ctx.eff),
     pos: Math.min(ctx.pos, ctx.total),

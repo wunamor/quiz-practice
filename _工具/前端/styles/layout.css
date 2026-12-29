@@ -28,6 +28,11 @@ h1 {
   flex-wrap: wrap;
   min-width: 0;
 }
+.brand-logo {
+  flex: 0 0 auto;
+  display: block;
+  border-radius: 7px;
+}
 .subject-wrap {
   display: inline-flex;
   align-items: center;

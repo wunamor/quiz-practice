@@ -81,10 +81,12 @@ export const useProgressStore = defineStore('progress', {
     },
     // 页面隐藏/离开前同步落盘：取消防抖定时器，把状态与草稿写入 localStorage、补本地快照并标脏。
     flushPendingSave() {
+      const hadPending = !!noteSaveTimer;
       this.cancelNoteTimer();
       const ok = this.saveLocalOnly();
       this.snapshotLocal();
-      if (afterSaveHook) { try { afterSaveHook(); } catch (e) { /* 忽略云标记失败 */ } }
+      // 只有确实冲刷了未落盘草稿防抖时才标脏，避免切前后台把已同步状态误标为 dirty。
+      if (hadPending && afterSaveHook) { try { afterSaveHook(); } catch (e) { /* 忽略云标记失败 */ } }
       return ok;
     },
     saveNoteDraft(id, value) {

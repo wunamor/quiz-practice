@@ -1,6 +1,7 @@
 <template>
   <div class="topbar">
     <div class="brand">
+      <LogoIcon :size="24" />
       <h1 id="appTitle">{{ titleText }}</h1>
       <label id="subjectWrap" class="subject-wrap" title="切换科目（局部刷新，不重载页面）">
         <span class="subject-label">科目</span>
@@ -51,6 +52,7 @@
 <script setup>
 // 顶栏：科目切换、模考交卷入口、移动端抽屉开关、筛选摘要与设置区。
 import GearIcon from './GearIcon.vue';
+import LogoIcon from './LogoIcon.vue';
 import SettingsPanel from './SettingsPanel.vue';
 import { computed } from 'vue';
 import { useQuizStore } from '../stores/quiz.js';

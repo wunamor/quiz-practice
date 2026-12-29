@@ -501,7 +501,7 @@ describe('前后台切换自动备份与选项开关云合并', () => {
   }
   const puts = () => env.api.calls.filter(c => c.method === 'PUT').length;
 
-  it('切后台 pagehide 会取消草稿防抖、立即落盘快照并同步云端', async () => {
+  it('切后台 pagehide 会取消草稿防抖并立即落盘快照；未到 nextSyncAt 不上传，到期后才同步', async () => {
     await loginAndSync();
     expect(puts()).toBeGreaterThan(0);
     const beforePuts = puts();
@@ -511,6 +511,13 @@ describe('前后台切换自动备份与选项开关云合并', () => {
     await whenIdle();
     expect(JSON.parse(localStorage.getItem('xxtquiz::test')).notes['1']).toBe('手机后台草稿');
     expect(quiz.active.snaps.list().length).toBeGreaterThan(beforeSnaps);
+    // 刚同步完 nextSyncAt 仍在未来：不重复 PUT。
+    expect(puts()).toBe(beforePuts);
+    expect(cloud.getManager().readMeta().dirty).toBe(true);
+    // 推进到 nextSyncAt 到期后再切后台，立即上传并清空 dirty。
+    await vi.advanceTimersByTimeAsync(5 * 60000 + 100);
+    await quiz.triggerAutoSyncOnLeave();
+    await whenIdle();
     expect(puts()).toBe(beforePuts + 1);
     const rec = env.api.state.records.get('test');
     expect(rec.version).toBe(2);
@@ -552,22 +559,27 @@ describe('前后台切换自动备份与选项开关云合并', () => {
     expect(puts()).toBe(beforePuts);
   });
 
-  it('前后台切换 10 秒内只自动同步一轮，超窗后可再次同步', async () => {
+  it('前后台切换严格遵守 nextSyncAt：未到期不上传，到期后可同步', async () => {
     await loginAndSync();
     const base = puts();
+    // 模拟已到期，触发第一次同步。
+    cloud.getManager().setNextSyncAt(Date.now() - 1000);
     quiz.st.notes[1] = '第一次';
     quiz.save();
     await quiz.triggerAutoSyncOnLeave();
     await whenIdle();
     expect(puts()).toBe(base + 1);
+    // 刚同步完，nextSyncAt 已推进到 5 分钟后：即便超过 10 秒切回/切走也不重复上传。
     quiz.st.notes[1] = '第二次';
     quiz.save();
+    await vi.advanceTimersByTimeAsync(15000);
     await quiz.triggerAutoSyncOnResume();
     await quiz.triggerAutoSyncOnLeave();
     await whenIdle();
     expect(puts()).toBe(base + 1);
     expect(JSON.parse(localStorage.getItem('xxtquiz::test')).notes['1']).toBe('第二次');
-    await vi.advanceTimersByTimeAsync(10001);
+    // 推进到 nextSyncAt 到期后再切回前台，触发第二次同步。
+    await vi.advanceTimersByTimeAsync(5 * 60000);
     await quiz.triggerAutoSyncOnResume();
     await whenIdle();
     expect(puts()).toBe(base + 2);
@@ -577,6 +589,7 @@ describe('前后台切换自动备份与选项开关云合并', () => {
   it('离开与恢复并发触发时防重锁只发一轮同步', async () => {
     await loginAndSync();
     const base = puts();
+    cloud.getManager().setNextSyncAt(Date.now() - 1000);
     quiz.st.notes[1] = '并发';
     quiz.save();
     const p1 = quiz.triggerAutoSyncOnLeave();

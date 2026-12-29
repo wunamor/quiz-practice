@@ -52,6 +52,10 @@ function publishBuild() {
   if (fs.existsSync(sourceAudio)) {
     fs.cpSync(sourceAudio, targetAudio, { recursive: true });
   }
+  const sourceFavicon = path.join(tempQuizDir, 'favicon.svg');
+  if (fs.existsSync(sourceFavicon)) {
+    fs.copyFileSync(sourceFavicon, path.join(targetQuizDir, 'favicon.svg'));
+  }
 }
 
 function main() {

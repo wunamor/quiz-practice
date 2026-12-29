@@ -147,13 +147,16 @@ export const useViewStore = defineStore('view', {
       }
       if (st.idx >= a.length) st.idx = a.length - 1;
       if (st.idx < 0) st.idx = 0;
-      const cur = a[st.idx];
+      const isRq = !!(host && typeof host.isRequeueActive === 'function' && host.isRequeueActive());
+      const cur = (isRq && typeof host.getCurrentQuestion === 'function' ? host.getCurrentQuestion() : null) || a[st.idx];
       // 进入题目先执行一次性重做清理；之后才更新 lastId / 聚焦，避免把刚判完的当前题也清掉。
       if (host && typeof host.prepareQuestionForRedo === 'function') host.prepareQuestionForRedo(cur);
-      // 换题判定：写 lastId（只落本地，不制造快照脏数据）+ 触发填空题自动聚焦。
-      if (cur && st.lastId !== cur.id) {
-        st.lastId = cur.id;
-        if (host && typeof host.saveLocalOnly === 'function') host.saveLocalOnly();
+      // 换题判定：写 lastId（仅非重练题落本地，不破坏刷新后的正常位置）+ 触发填空题自动聚焦。
+      if (cur && (isRq || st.lastId !== cur.id)) {
+        if (!isRq) {
+          st.lastId = cur.id;
+          if (host && typeof host.saveLocalOnly === 'function') host.saveLocalOnly();
+        }
         this.focusTick += 1;
         this.focusId = cur.id;
       }
@@ -166,7 +169,8 @@ export const useViewStore = defineStore('view', {
       this.progWidth = (100 * orderPos / Math.max(1, totalCount)) + '%';
       const q = cur || {};
       const locked = host && typeof host.isJudgeLocked === 'function' ? host.isJudgeLocked(cur) : false;
-      const vm = questionView(cur, m, this.viewCtx({ locked, draft: (st.notes || {})[q.id] || '' }));
+      const requeueTimes = host && typeof host.getRequeueTimes === 'function' ? host.getRequeueTimes() : 0;
+      const vm = questionView(cur, m, this.viewCtx({ locked, requeueTimes, draft: (st.notes || {})[q.id] || '' }));
       if (b.moreError) vm.moreError = moreErrorCardView(b.moreError.message || '请重试');
       this.boxView = vm;
       bank.maybePrefetch();

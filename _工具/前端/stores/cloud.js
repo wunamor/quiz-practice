@@ -323,7 +323,8 @@ export const useCloudStore = defineStore('cloud', {
       progress.flushPendingSave();
       return this.runLifecycleSync();
     },
-    // 生命周期自动同步：未登录/关闭自动备份/非当前科目时跳过；10 秒节流 + 单轮锁保证只发一轮。
+    // 生命周期自动同步（方案 A）：统一遵守 localStorage 中的 nextSyncAt 时间戳，
+    // 未到期时不请求云端也不弹提示；到期或首次无时间戳且有未上传改动时才同步并推进时间戳。
     runLifecycleSync() {
       if (lifecycleSyncBusy) return Promise.resolve(null);
       const now = Date.now();
@@ -332,6 +333,14 @@ export const useCloudStore = defineStore('cloud', {
       const progress = useProgressStore();
       const sync = progress.st && progress.st.sync;
       if (!this.me || !sync || sync.auto === false || !catalog.activeRuntime) return Promise.resolve(null);
+      const mgr = this.getManager();
+      if (!mgr || typeof mgr.readMeta !== 'function') return Promise.resolve(null);
+      const meta = mgr.readMeta();
+      if (!meta || !meta.dirty) return Promise.resolve(null);
+      const nextAt = Number(meta.nextSyncAt) || 0;
+      if (nextAt && now < nextAt) return Promise.resolve(null);
+      const intervalMs = Math.max(1000, (Number(sync.everyMin) || 5) * 60000);
+      if (typeof mgr.setNextSyncAt === 'function') mgr.setNextSyncAt(now + intervalMs);
       lifecycleSyncBusy = true;
       lastLifecycleSyncAt = now;
       return Promise.resolve()
