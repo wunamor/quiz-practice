@@ -14,7 +14,7 @@
       "name": "MySQL数据库",
       "dir": "MySQL数据库",
       "order": 20,
-      "status": "planned"
+      "status": "active"
     },
     {
       "key": "ai",
@@ -71,6 +71,13 @@
       "name": "形势与政策",
       "dir": "形势与政策",
       "order": 100,
+      "status": "active"
+    },
+    {
+      "key": "medical-basics",
+      "name": "医学基础",
+      "dir": "医学基础",
+      "order": 110,
       "status": "active"
     }
   ]

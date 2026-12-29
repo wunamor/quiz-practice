@@ -21,16 +21,30 @@ window.__QUIZ_CONFIG__ = {
       }
     },
     {
+      "key": "mysql",
+      "name": "MySQL数据库",
+      "dir": "MySQL数据库",
+      "order": 20,
+      "questionCount": 128,
+      "counts": {
+        "single": 97,
+        "multi": 0,
+        "judge": 0,
+        "short": 31
+      },
+      "hotCount": 0
+    },
+    {
       "key": "project-mgmt",
       "name": "项目管理",
       "dir": "项目管理",
       "order": 70,
-      "questionCount": 182,
+      "questionCount": 307,
       "counts": {
-        "single": 61,
-        "multi": 43,
-        "judge": 53,
-        "short": 25
+        "single": 145,
+        "multi": 58,
+        "judge": 68,
+        "short": 36
       },
       "hotCount": 0
     },
@@ -78,6 +92,20 @@ window.__QUIZ_CONFIG__ = {
         "multi": 79,
         "judge": 99,
         "short": 0
+      },
+      "hotCount": 0
+    },
+    {
+      "key": "medical-basics",
+      "name": "医学基础",
+      "dir": "医学基础",
+      "order": 110,
+      "questionCount": 13,
+      "counts": {
+        "single": 0,
+        "multi": 0,
+        "judge": 0,
+        "short": 13
       },
       "hotCount": 0
     }
