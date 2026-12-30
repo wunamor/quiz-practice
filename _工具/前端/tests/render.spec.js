@@ -128,6 +128,70 @@ describe('题卡视图模型', () => {
     expect(vm.verdict.cls).toBe('verdict no');
     expect(vm.verdict.main).toContain('✘ 答错了');
     expect(vm.verdict.detail).toContain(`你选：${pickedDisplay}`);
+    // 单选答错时，未选的正确答案仍为 right，不标 missed/漏选。
+    const ansOpt = vm.options.find(o => o.canon === 'A');
+    expect(ansOpt.cls).toContain('right');
+    expect(ansOpt.cls).not.toContain('missed');
+    expect(ansOpt.tag).toBe('');
+  });
+
+  it('多选题漏选/误选/全错/未选看答案与背题模式样式口径', () => {
+    const multi = defaultQuestions()[1]; // answerLetters: 'AB'
+    const byCanon = (vm, c) => vm.options.find(o => o.canon === c);
+
+    // 部分选对 + 漏选 + 误选：A=right, B=missed(漏选), C=wrong, D=默认
+    const partial = questionView(multi, 'quiz', ctx({
+      locked: true,
+      verdict: { id: 2, ok: false, picked: 'AC', ans: 'AB' },
+      st: Object.assign(st(), { picks: { 2: ['A', 'C'] }, revealed: { 2: 1 } }),
+    }));
+    expect(byCanon(partial, 'A').cls).toBe('opt locked sel right');
+    expect(byCanon(partial, 'A').tag).toBe('');
+    expect(byCanon(partial, 'B').cls).toBe('opt locked missed');
+    expect(byCanon(partial, 'B').tag).toBe('漏选');
+    expect(byCanon(partial, 'C').cls).toBe('opt locked sel wrong');
+    expect(byCanon(partial, 'C').tag).toBe('');
+    expect(byCanon(partial, 'D').cls).toBe('opt locked');
+    expect(byCanon(partial, 'D').tag).toBe('');
+
+    // 全错（只选了 C）：A、B 同样标为 missed(漏选)，C 为 wrong
+    const allWrong = questionView(multi, 'quiz', ctx({
+      locked: true,
+      verdict: { id: 2, ok: false, picked: 'C', ans: 'AB' },
+      st: Object.assign(st(), { picks: { 2: ['C'] }, revealed: { 2: 1 } }),
+    }));
+    expect(byCanon(allWrong, 'A').cls).toBe('opt locked missed');
+    expect(byCanon(allWrong, 'A').tag).toBe('漏选');
+    expect(byCanon(allWrong, 'B').cls).toBe('opt locked missed');
+    expect(byCanon(allWrong, 'B').tag).toBe('漏选');
+    expect(byCanon(allWrong, 'C').cls).toBe('opt locked sel wrong');
+
+    // 未作答直接点「显示答案」：正常标 right，不标 missed
+    const noPickReveal = questionView(multi, 'quiz', ctx({
+      st: Object.assign(st(), { revealed: { 2: 1 } }),
+    }));
+    expect(byCanon(noPickReveal, 'A').cls).toBe('opt right');
+    expect(byCanon(noPickReveal, 'A').tag).toBe('');
+    expect(byCanon(noPickReveal, 'B').cls).toBe('opt right');
+    expect(byCanon(noPickReveal, 'B').tag).toBe('');
+
+    // 背题模式：即使有旧 picks 也正常标 right，不标 missed
+    const memView = questionView(multi, 'mem', ctx({
+      st: Object.assign(st(), { picks: { 2: ['A'] } }),
+    }));
+    expect(byCanon(memView, 'A').cls).toBe('opt readonly right');
+    expect(byCanon(memView, 'B').cls).toBe('opt readonly right');
+    expect(byCanon(memView, 'B').tag).toBe('');
+
+    // 临时隐藏答案：不显示 right / missed / wrong
+    const hidden = questionView(multi, 'quiz', ctx({
+      answerHiddenId: 2,
+      st: Object.assign(st(), { picks: { 2: ['A', 'C'] }, revealed: { 2: 1 } }),
+    }));
+    expect(byCanon(hidden, 'A').cls).toBe('opt sel');
+    expect(byCanon(hidden, 'B').cls).toBe('opt');
+    expect(byCanon(hidden, 'B').tag).toBe('');
+    expect(byCanon(hidden, 'C').cls).toBe('opt sel');
   });
 
   it('简答题渲染草稿快照并回填内容', () => {

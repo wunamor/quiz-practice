@@ -187,14 +187,22 @@ function buildMetaTags(q, st, inWrong, dropWrongOnCorrect) {
 
 function buildOptionsView(q, ctx, picked, showAns, done, mem, locked, hiddenAns) {
   if (!q.options || !q.options.length) return [];
+  const checkMissed = !mem && q.type === 'multi' && picked.length > 0;
   return displayOptions(q, ctx.subjectKey).map(o => {
     let cls = 'opt' + (mem ? ' readonly' : '') + (locked ? ' locked' : '');
+    let tag = '';
     if (!mem && picked.includes(o.canon)) cls += ' sel';
     if (!hiddenAns && (showAns || done || mem)) {
-      if (inAns(q, o.canon)) cls += ' right';
-      else if (!mem && picked.includes(o.canon)) cls += ' wrong';
+      if (inAns(q, o.canon)) {
+        if (checkMissed && !picked.includes(o.canon)) {
+          cls += ' missed';
+          tag = '漏选';
+        } else {
+          cls += ' right';
+        }
+      } else if (!mem && picked.includes(o.canon)) cls += ' wrong';
     }
-    return { key: o.key, canon: o.canon, cls, text: parseInline(o.text) };
+    return { key: o.key, canon: o.canon, cls, text: parseInline(o.text), tag };
   });
 }
 

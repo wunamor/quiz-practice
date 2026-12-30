@@ -827,9 +827,10 @@ describe('选项边框与答案解析对比度', () => {
     const media = /@media\s*\(hover:\s*hover\)\s*\{([\s\S]*?)\n\}/.exec(css);
     expect(media).toBeTruthy();
     const hoverBlock = media[1];
-    expect(hoverBlock).toContain('.opt:not(.right):not(.wrong):not(.sel):hover');
-    expect(hoverBlock).toContain('.opt.locked:not(.right):not(.wrong):not(.sel):hover');
-    expect(hoverBlock).toContain('.opt.readonly:not(.right):not(.wrong):not(.sel):hover');
+    expect(hoverBlock).toContain('.opt:not(.right):not(.wrong):not(.sel):not(.missed):hover');
+    expect(hoverBlock).toContain('.opt.locked:not(.right):not(.wrong):not(.sel):not(.missed):hover');
+    expect(hoverBlock).toContain('.opt.readonly:not(.right):not(.wrong):not(.sel):not(.missed):hover');
+    expect(css).toMatch(/\.opt\.missed\s*\{[^}]*border-color:\s*var\(--warn\)[^}]*border-style:\s*dashed/);
     // 旧的高优先级 locked/readonly hover 规则已移除，且媒体块外不再残留选项 hover 描边规则。
     expect(css).not.toMatch(/\.opt\.locked:hover\s*\{/);
     expect(css).not.toMatch(/\.opt\.readonly:hover\s*\{/);

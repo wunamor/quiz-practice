@@ -94,7 +94,7 @@
             :class="o.cls"
             :data-k="o.key"
             @click="onOptionClick(o.key)"
-          ><span class="k">{{ o.key }}</span><span class="opt-text rich-text"><RichText :inline="o.text" /></span></div>
+          ><span class="k">{{ o.key }}</span><span class="opt-text rich-text"><RichText :inline="o.text" /></span><span v-if="o.tag" class="opt-tag" data-ui="optTag">{{ o.tag }}</span></div>
         </template>
         <textarea
           v-else-if="v.note"

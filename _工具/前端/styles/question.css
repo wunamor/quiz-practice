@@ -214,7 +214,7 @@ button.primary .kbd-hint {
 .opt.locked {
   cursor: default;
 }
-.opt.locked:not(.right):not(.wrong):not(.sel) {
+.opt.locked:not(.right):not(.wrong):not(.sel):not(.missed) {
   filter: saturate(.85);
 }
 .stem {
@@ -239,11 +239,11 @@ button.primary .kbd-hint {
 }
 /* 悬停只对未命中状态描边，并仅在支持 hover 的设备生效，避免移动端粘滞 hover 或覆盖 right/wrong/sel 边框。 */
 @media (hover: hover) {
-  .opt:not(.right):not(.wrong):not(.sel):hover {
+  .opt:not(.right):not(.wrong):not(.sel):not(.missed):hover {
     border-color: var(--ac);
   }
-  .opt.readonly:not(.right):not(.wrong):not(.sel):hover,
-  .opt.locked:not(.right):not(.wrong):not(.sel):hover {
+  .opt.readonly:not(.right):not(.wrong):not(.sel):not(.missed):hover,
+  .opt.locked:not(.right):not(.wrong):not(.sel):not(.missed):hover {
     border-color: var(--bd);
   }
 }
@@ -252,6 +252,24 @@ button.primary .kbd-hint {
   color: var(--mut);
   min-width: 20px;
 }
+.opt-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.opt-tag {
+  flex: 0 0 auto;
+  align-self: center;
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--warn);
+  background: rgba(255, 184, 76, .14);
+  border: 1px solid rgba(255, 184, 76, .45);
+  white-space: nowrap;
+}
 .opt.sel {
   border-color: var(--ac);
   background: #16233a;
@@ -259,6 +277,11 @@ button.primary .kbd-hint {
 .opt.right {
   border-color: var(--ok);
   background: #122a1c;
+}
+.opt.missed {
+  border-color: var(--warn);
+  border-style: dashed;
+  background: #2a1d0e;
 }
 .opt.wrong {
   border-color: var(--no);
