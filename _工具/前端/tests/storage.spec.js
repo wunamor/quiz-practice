@@ -22,8 +22,10 @@ describe('normalizeState', () => {
       dropWrongOnCorrect: true,
       answerMode: 'lenient',
       shuffleOptions: true,
+      autoSpeakWord: true,
+      autoSpeakSentence: false,
       requeueScope: 'wrongRemain',
-      requeueCollections: ['wrongRemain'],
+      requeueCollections: ['wrongRemain', 'remain'],
       requeueBase: 6,
       requeueMultiplier: 2,
       requeueMaxRetries: 2,
@@ -46,10 +48,21 @@ describe('normalizeState', () => {
     const bad = QuizCore.normalizeState({
       opts: { requeueScope: 'bad', requeueBase: 0, requeueMultiplier: 9, requeueMaxRetries: 99 },
     });
-    expect(bad.opts.requeueCollections).toEqual(['wrongRemain']);
+    expect(bad.opts.requeueCollections).toEqual(['wrongRemain', 'remain']);
     expect(bad.opts.requeueBase).toBe(6);
     expect(bad.opts.requeueMultiplier).toBe(2);
     expect(bad.opts.requeueMaxRetries).toBe(2);
+  });
+
+  it('copyOpts 合并时保留发音开关与错题重练字段', () => {
+    const merged = QuizCore.mergeSettings(
+      QuizCore.normalizeSettings({ opts: { autoSpeakWord: true, autoSpeakSentence: false, requeueCollections: ['wrongRemain'], optsAt: 10 } }),
+      QuizCore.normalizeSettings({ opts: { autoSpeakWord: false, autoSpeakSentence: true, requeueCollections: ['remain', 'hot'], requeueBase: 4, optsAt: 20 } }),
+    );
+    expect(merged.opts.autoSpeakWord).toBe(false);
+    expect(merged.opts.autoSpeakSentence).toBe(true);
+    expect(merged.opts.requeueCollections).toEqual(['remain', 'hot']);
+    expect(merged.opts.requeueBase).toBe(4);
   });
 
   it('选项乱序开关：旧存档缺省回落 true，显式 false 保留，脏值回落 true', () => {
@@ -254,7 +267,21 @@ describe('全局共用配置规范化与合并', () => {
     expect(merged.ui).toBeNull();
     expect(merged.uiAt).toBe(400);
     expect(merged.modeTipDismissed).toBe(true);
+    expect(merged.shortcutHelpDismissed).toBe(false);
+    expect(merged.shortcutHelpAt).toBe(0);
     expect(QuizCore.hasSettingsData(merged)).toBe(true);
     expect(QuizCore.hasSettingsData(QuizCore.normalizeSettings({}))).toBe(false);
+    expect(QuizCore.hasSettingsData(QuizCore.normalizeSettings({ shortcutHelpDismissed: true }))).toBe(true);
+    const helpLocal = QuizCore.normalizeSettings({ shortcutHelpDismissed: true, shortcutHelpAt: 300 });
+    const helpCloudOlder = QuizCore.normalizeSettings({ shortcutHelpDismissed: false, shortcutHelpAt: 200 });
+    const helpCloudNewer = QuizCore.normalizeSettings({ shortcutHelpDismissed: false, shortcutHelpAt: 500 });
+    expect(QuizCore.mergeSettings(helpLocal, helpCloudOlder).shortcutHelpDismissed).toBe(true);
+    expect(QuizCore.mergeSettings(helpLocal, helpCloudOlder).shortcutHelpAt).toBe(300);
+    expect(QuizCore.mergeSettings(helpLocal, helpCloudNewer).shortcutHelpDismissed).toBe(false);
+    expect(QuizCore.mergeSettings(helpLocal, helpCloudNewer).shortcutHelpAt).toBe(500);
+    expect(QuizCore.mergeSettings(
+      QuizCore.normalizeSettings({ shortcutHelpDismissed: false, shortcutHelpAt: 0 }),
+      QuizCore.normalizeSettings({ shortcutHelpDismissed: true, shortcutHelpAt: 0 }),
+    ).shortcutHelpDismissed).toBe(true);
   });
 });

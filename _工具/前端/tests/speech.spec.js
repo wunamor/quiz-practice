@@ -4,6 +4,7 @@ import {
   buildEnglishSpeechTexts,
   buildFilledEnglishSentence,
   normalizeSpeechText,
+  playSpeak,
   primaryEnglishAnswer,
   resetSpeechForTest,
   speechState,
@@ -176,5 +177,23 @@ describe('英语朗读播放控制', () => {
     await flushAsync();
     expect(window.speechSynthesis.speak).toHaveBeenCalledTimes(1);
     expect(window.speechSynthesis.speak.mock.calls[0][0].voice.name).toContain('Natural');
+  });
+
+  it('playSpeak 为非翻转播放，并按 ended / stopped / error 准确回调 onDone', async () => {
+    const events = [];
+    playSpeak('ans:5', 'identification', { onDone: r => events.push(r) });
+    await flushAsync();
+    const a1 = audioInstances[0];
+    a1.onended();
+    expect(events).toEqual(['ended']);
+
+    playSpeak('ans:6', 'identification', { onDone: r => events.push(r) });
+    await flushAsync();
+    // 再次调用 playSpeak 不翻转关闭，而是打断上一条并回报 stopped
+    playSpeak('ans:6', 'identification', { onDone: r => events.push('2:' + r) });
+    await flushAsync();
+    expect(events).toEqual(['ended', 'stopped']);
+    audioInstances[audioInstances.length - 1].onended();
+    expect(events).toEqual(['ended', 'stopped', '2:ended']);
   });
 });

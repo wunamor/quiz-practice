@@ -13,6 +13,9 @@ import { formatWrongBookText, downloadRecordText, downloadWrongBook } from '../u
 import {
   isNarrowViewport, readSubjectFromUrl, writeSubjectUrl, globalConfirm, readLastSubjectKey, writeLastSubjectKey,
 } from '../utils/runtime.js';
+import {
+  buildEnglishSpeechTexts, isEnglishSpeechSubject, playSpeak, stopSpeech,
+} from '../utils/speech.js';
 import { QuizCore } from '../utils/storage/core.js';
 import { useCatalogStore } from './catalog.js';
 import { useProgressStore, setAfterSaveHook } from './progress.js';
@@ -36,8 +39,49 @@ let preparedQuestionKey = '';
 let pendingModeRun = null;
 // 判对后自动跳下一题的固定延迟：普通题与错题重练答对统一 650ms。
 const AUTO_NEXT_DELAY_MS = 650;
+// 英语填空答对自动朗读单词后的等待参数：播完留 200ms 缓冲，上限 2800ms 兜底防卡死。
+const AUTO_NEXT_SPEECH_PAD_MS = 200;
+const AUTO_NEXT_SPEECH_TIMEOUT_MS = 2800;
 // 判对后自动跳下一题的定时器：切科/重置/重判前统一清理，避免旧回调跳到新题。
 let autoNextTimer = null;
+
+// 仅在英语科目刷题模式下按用户开关自动朗读；单词答对走 wordOnly + onWordDone，停留题面时可顺序读完词再读句。
+function autoSpeakEnglish(quiz, q, opts) {
+  if (!quiz || !q || quiz.st.mode !== 'quiz' || !isEnglishSpeechSubject(quiz.activeKey)) return false;
+  const progress = useProgressStore();
+  const wordOn = progress.autoSpeakWord;
+  const sentOn = progress.autoSpeakSentence;
+  if (!wordOn && !sentOn) return false;
+  const { answerSpeech, stemSpeech } = buildEnglishSpeechTexts(q, quiz.activeKey, true);
+  const allowSentence = !(opts && opts.wordOnly);
+  if (q.type === 'blank') {
+    if (wordOn && answerSpeech) {
+      const onDone = opts && opts.onWordDone;
+      const shouldChainSentence = allowSentence && sentOn && !!stemSpeech;
+      playSpeak('ans:' + q.id, answerSpeech, {
+        onDone: reason => {
+          if (typeof onDone === 'function') onDone(reason);
+          if (shouldChainSentence && reason === 'ended') {
+            if (quiz.currentQuestion && quiz.currentQuestion.id === q.id && quiz.st.mode === 'quiz') {
+              playSpeak('stem:' + q.id, stemSpeech);
+            }
+          }
+        },
+      });
+      return true;
+    }
+    if (allowSentence && sentOn && stemSpeech) {
+      playSpeak('stem:' + q.id, stemSpeech);
+      return false;
+    }
+    return false;
+  }
+  if (allowSentence && sentOn && answerSpeech) {
+    playSpeak('ans:' + q.id, answerSpeech);
+    return false;
+  }
+  return false;
+}
 // 会话内错题间隔重刷队列（仅内存，刷新/切科/切集合/改筛选/重置即清空）：
 // - 常规题答错：进入重练队列（level = 0，间隔 B，目标达标答对次数 M 默认 2、范围 1–5）；
 // - 重练答对：level + 1；若达标（level >= M）正式毕业/移出，否则按 B × n^level（上限 200）重新排入；
@@ -51,6 +95,8 @@ let requeueQueue = [];
 let requeueStats = new Map();
 let requeueStep = 0;
 let requeueEndPending = false;
+// 进入当前重练/巩固前所在的常规题下标（-1 为未设置；0 为合法首题下标）。
+let requeueOriginIdx = -1;
 
 function calcRequeueGap(base, mult, level) {
   return Math.max(1, Math.min(MAX_REQUEUE_GAP, Math.round(base * Math.pow(mult, Math.max(0, level)))));
@@ -69,6 +115,7 @@ function resetRequeueState(quiz) {
   requeueStats.clear();
   requeueStep = 0;
   requeueEndPending = false;
+  requeueOriginIdx = -1;
   if (quiz) quiz.activeRequeue = null;
 }
 
@@ -123,8 +170,9 @@ function popDueRequeue(excludeId, forceAtEnd) {
   return null;
 }
 
-function activateRequeue(quiz, due) {
+function activateRequeue(quiz, due, originIdx) {
   if (!quiz || !due) return;
+  if (typeof originIdx === 'number' && originIdx >= 0) requeueOriginIdx = originIdx;
   // 在重练/巩固真正切到当前题面时再洗牌：既不让上一张已判题面跳动，也避免答案还停留在原选项字母。
   if (due.q) reshuffleQuestionOptions(due.q, quiz.activeKey);
   quiz.activeRequeue = due;
@@ -612,6 +660,14 @@ export const useQuizStore = defineStore('quiz', {
       useSettingsStore().patchOpts({ answerMode: mode === 'strict' ? 'strict' : 'lenient' });
       this.syncView();
     },
+    setAutoSpeakWord(checked) {
+      useSettingsStore().patchOpts({ autoSpeakWord: !!checked });
+      this.syncView();
+    },
+    setAutoSpeakSentence(checked) {
+      useSettingsStore().patchOpts({ autoSpeakSentence: !!checked });
+      this.syncView();
+    },
     setRequeueCollections(cols) {
       const next = Array.isArray(cols)
         ? Array.from(new Set(cols.filter(c => REQUEUE_COLLECTION_KEYS.includes(c))))
@@ -840,11 +896,34 @@ export const useQuizStore = defineStore('quiz', {
       this.syncView();
       if (ok) {
         clearAutoNextTimer();
-        autoNextTimer = setTimeout(() => {
-          autoNextTimer = null;
+        let advanced = false;
+        let wordDoneFired = false;
+        const doAdvance = () => {
+          if (advanced) return;
+          advanced = true;
+          clearAutoNextTimer();
           if (rt !== this.active) return;
           if (filters.verdict && filters.verdict.id === q.id) this.next();
-        }, AUTO_NEXT_DELAY_MS);
+        };
+        const wordStarted = autoSpeakEnglish(this, q, {
+          wordOnly: true,
+          onWordDone: reason => {
+            wordDoneFired = true;
+            if (advanced || reason === 'stopped') return;
+            if (autoNextTimer !== null) clearTimeout(autoNextTimer);
+            const wait = reason === 'error' ? AUTO_NEXT_DELAY_MS : AUTO_NEXT_SPEECH_PAD_MS;
+            autoNextTimer = setTimeout(() => { autoNextTimer = null; doAdvance(); }, wait);
+          },
+        });
+        if (wordStarted) {
+          if (!advanced && !wordDoneFired) {
+            autoNextTimer = setTimeout(() => { autoNextTimer = null; doAdvance(); }, AUTO_NEXT_SPEECH_TIMEOUT_MS);
+          }
+        } else {
+          autoNextTimer = setTimeout(() => { autoNextTimer = null; doAdvance(); }, AUTO_NEXT_DELAY_MS);
+        }
+      } else {
+        autoSpeakEnglish(this, q);
       }
     },
     markMastered(q) {
@@ -894,8 +973,10 @@ export const useQuizStore = defineStore('quiz', {
             this.save(); this.syncView(); return;
           }
           requeueEndPending = false;
+          requeueOriginIdx = -1;
           this.enterRoundEnd(); return;
         }
+        requeueOriginIdx = -1;
         this.save(); this.syncView(); return;
       }
       if (isRequeueEnabled(this)) {
@@ -905,7 +986,7 @@ export const useQuizStore = defineStore('quiz', {
         if (due) {
           if (oldIdx + 1 < a.length) this.st.idx = oldIdx + 1;
           else requeueEndPending = true;
-          activateRequeue(this, due);
+          activateRequeue(this, due, oldIdx);
           this.save(); this.syncView(); return;
         }
       }
@@ -920,6 +1001,7 @@ export const useQuizStore = defineStore('quiz', {
       this.st.revealed[q.id] = 1;
       this.save();
       this.syncView();
+      autoSpeakEnglish(this, q);
     },
     toggleReveal(q) {
       if (!q) return;
@@ -1006,6 +1088,8 @@ export const useQuizStore = defineStore('quiz', {
       this.syncView();
     },
     next() {
+      clearAutoNextTimer();
+      stopSpeech();
       const filters = useFiltersStore();
       if (filters.roundEnded) {
         // 已在结束页再点下一题：只给刷完轻提示，不重复进入或改动当前题。
@@ -1028,8 +1112,10 @@ export const useQuizStore = defineStore('quiz', {
             this.save(); this.syncView(); return;
           }
           requeueEndPending = false;
+          requeueOriginIdx = -1;
           this.enterRoundEnd(); return;
         }
+        requeueOriginIdx = -1;
         this.save(); this.syncView(); return;
       }
       const heldQ = this.currentIsHeld() ? this.currentQuestion : null;
@@ -1038,13 +1124,14 @@ export const useQuizStore = defineStore('quiz', {
       if (isRequeueEnabled(this) && !heldQ) {
         const curQ = this.currentQuestion;
         const a = this.poolList;
+        const originIdx = this.st.idx;
         requeueStep += 1;
         const atEnd = a.length > 0 && this.st.idx >= a.length - 1 && !this.bank.hasMore;
         const due = popDueRequeue(curQ ? curQ.id : 0, atEnd);
         if (due) {
           if (this.st.idx + 1 < a.length) this.st.idx += 1;
           else requeueEndPending = true;
-          activateRequeue(this, due);
+          activateRequeue(this, due, originIdx);
           this.save(); this.syncView(); return;
         }
       }
@@ -1090,17 +1177,27 @@ export const useQuizStore = defineStore('quiz', {
       this.showEndHint();
     },
     prev() {
+      clearAutoNextTimer();
+      stopSpeech();
       const filters = useFiltersStore();
       if (this.activeRequeue) {
+        clearAutoNextTimer();
         const rq = this.activeRequeue;
+        const originIdx = requeueOriginIdx;
         this.activeRequeue = null;
         requeueEndPending = false;
+        requeueOriginIdx = -1;
         // 未作答的重练/巩固题按上一题回看时放回队头，避免意外丢题。
         if (rq && rq.q && !this.isJudgeLocked(rq.q)) {
           requeueQueue = [rq, ...requeueQueue.filter(it => it.id !== rq.id)];
         }
+        if (originIdx >= 0) {
+          const a = this.poolList;
+          this.st.idx = a.length ? Math.max(0, Math.min(a.length - 1, originIdx)) : 0;
+        }
         filters.verdict = null;
         filters.answerHiddenId = 0;
+        this.save();
         this.syncView();
         return;
       }

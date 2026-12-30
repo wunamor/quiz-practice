@@ -36,8 +36,8 @@ const global = globalThis;
 
   const REQUEUE_COLLECTION_KEYS = ['wrongRemain', 'remain', 'all', 'wrong', 'hot'];
 
-  // 刷题行为配置：「答对后自动移出错题集」「选项乱序」开关默认开启以保持老版本行为；填空判定模式默认宽松。
-  // 错题间隔重练支持按集合多选（默认仅剩余错题，空数组=关闭）、基数 B=6 题、答对倍增 n=2、最多重练 2 次（1–5）。
+  // 刷题行为配置：「答对后自动移出错题集」「选项乱序」「英语自动读单词」开关默认开启，「自动读句子」默认关闭；填空判定模式默认宽松。
+  // 错题间隔重练支持按集合多选（默认剩余错题 + 剩余题，空数组=关闭）、基数 B=6 题、答对倍增 n=2、最多重练 2 次（1–5）。
   // 兼容旧字段 requeueScope：未提供 requeueCollections 时自动映射。
   function normalizeOpts(raw) {
     const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
@@ -52,7 +52,7 @@ const global = globalThis;
     } else if (src.requeueScope === 'all') {
       cols = REQUEUE_COLLECTION_KEYS.slice();
     } else {
-      cols = ['wrongRemain'];
+      cols = ['wrongRemain', 'remain'];
     }
     const derivedScope = cols.length === 0 ? 'off'
       : cols.length === REQUEUE_COLLECTION_KEYS.length ? 'all'
@@ -61,6 +61,8 @@ const global = globalThis;
       dropWrongOnCorrect: typeof src.dropWrongOnCorrect === 'boolean' ? src.dropWrongOnCorrect : true,
       answerMode: src.answerMode === 'strict' ? 'strict' : 'lenient',
       shuffleOptions: typeof src.shuffleOptions === 'boolean' ? src.shuffleOptions : true,
+      autoSpeakWord: typeof src.autoSpeakWord === 'boolean' ? src.autoSpeakWord : true,
+      autoSpeakSentence: typeof src.autoSpeakSentence === 'boolean' ? src.autoSpeakSentence : false,
       requeueScope: derivedScope,
       requeueCollections: cols,
       requeueBase: Number.isInteger(rqBase) && rqBase >= 1 && rqBase <= 50 ? rqBase : 6,
@@ -217,15 +219,9 @@ const global = globalThis;
     return (+cloudUi.updatedAt || 0) > (+localUi.updatedAt || 0) ? copyUi(cloudUi) : copyUi(localUi);
   }
 
-  // 深拷贝行为配置，避免合并后两端对象互相引用。
+  // 深拷贝行为配置，保留全部规范化字段（含重练与发音设置），避免合并后丢失或互相引用。
   function copyOpts(o) {
-    const n = normalizeOpts(o);
-    return {
-      dropWrongOnCorrect: n.dropWrongOnCorrect,
-      answerMode: n.answerMode,
-      shuffleOptions: n.shuffleOptions,
-      optsAt: n.optsAt,
-    };
+    return normalizeOpts(o);
   }
 
   // 合并行为配置：optsAt 更新的一边生效；时间相同保留本机（与 pickNewerUi 同策略）。
@@ -262,6 +258,8 @@ const global = globalThis;
       uiAt,
       modeTipDismissed: !!src.modeTipDismissed,
       modeTipAt: Number.isFinite(+src.modeTipAt) ? Math.max(0, +src.modeTipAt) : 0,
+      shortcutHelpDismissed: !!src.shortcutHelpDismissed,
+      shortcutHelpAt: Number.isFinite(+src.shortcutHelpAt) ? Math.max(0, +src.shortcutHelpAt) : 0,
     };
   }
 
@@ -272,7 +270,9 @@ const global = globalThis;
       || (s.ui && +s.ui.updatedAt > 0)
       || (+s.uiAt > 0)
       || (+s.modeTipAt > 0)
-      || s.modeTipDismissed);
+      || s.modeTipDismissed
+      || (+s.shortcutHelpAt > 0)
+      || s.shortcutHelpDismissed);
   }
 
   // 按各分组时间戳独立取较新值，避免在手机改界面、在电脑改乱序开关时互相覆盖。
@@ -295,6 +295,14 @@ const global = globalThis;
     } else if (a.modeTipAt === 0 && b.modeTipAt === 0) {
       modeTipDismissed = a.modeTipDismissed || b.modeTipDismissed;
     }
+    let shortcutHelpDismissed = a.shortcutHelpDismissed;
+    let shortcutHelpAt = a.shortcutHelpAt;
+    if (b.shortcutHelpAt > a.shortcutHelpAt) {
+      shortcutHelpDismissed = b.shortcutHelpDismissed;
+      shortcutHelpAt = b.shortcutHelpAt;
+    } else if (a.shortcutHelpAt === 0 && b.shortcutHelpAt === 0) {
+      shortcutHelpDismissed = a.shortcutHelpDismissed || b.shortcutHelpDismissed;
+    }
     return {
       version: 1,
       opts: pickNewerOpts(a.opts, b.opts),
@@ -303,6 +311,8 @@ const global = globalThis;
       uiAt,
       modeTipDismissed,
       modeTipAt,
+      shortcutHelpDismissed,
+      shortcutHelpAt,
     };
   }
 

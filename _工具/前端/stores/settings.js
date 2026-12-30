@@ -15,6 +15,7 @@ const SYNC_DEBOUNCE_MS = 800;
 let loaded = false;
 let mgr = null;
 let pushTimer = null;
+let initialSyncPromise = null;
 let hooks = {
   isCloudReady: () => false,
   applyToAll: null,
@@ -178,6 +179,23 @@ export const useSettingsStore = defineStore('settings', {
       this.commitLocalChange();
       return this.data.modeTipDismissed;
     },
+    setShortcutHelpDismissed(val) {
+      this.ensureLoaded();
+      this.data.shortcutHelpDismissed = !!val;
+      this.data.shortcutHelpAt = Date.now();
+      this.commitLocalChange();
+      return this.data.shortcutHelpDismissed;
+    },
+    // 记录登录后首轮静默 global-settings 同步 Promise，供 QuizView 在不阻塞答题的前提下等待结果。
+    trackInitialSync(promise) {
+      if (!promise || typeof promise.then !== 'function') return null;
+      const wrapped = Promise.resolve(promise).catch(() => null);
+      initialSyncPromise = wrapped;
+      return wrapped;
+    },
+    waitForInitialSync() {
+      return initialSyncPromise || Promise.resolve(null);
+    },
     // 吸收来自科目云同步 / 备份导入里的配置字段（按各分组时间戳取较新值，避免旧科目覆盖全局新配置）。
     absorbFromState(rawState, opts) {
       this.ensureLoaded();
@@ -251,6 +269,7 @@ export function resetSettingsForTest() {
   if (pushTimer) { clearTimeout(pushTimer); pushTimer = null; }
   mgr = null;
   loaded = false;
+  initialSyncPromise = null;
   hooks = {
     isCloudReady: () => false,
     applyToAll: null,

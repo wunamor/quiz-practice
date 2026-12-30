@@ -17,6 +17,9 @@ import { useFiltersStore } from '../stores/filters.js';
 import { useProgressStore } from '../stores/progress.js';
 import { useBackupStore } from '../stores/backup.js';
 import { resetCloudForTest, useCloudStore } from '../stores/cloud.js';
+import { useSettingsStore } from '../stores/settings.js';
+import { GLOBAL_SETTINGS_LS_KEY } from '../utils/constants.js';
+import * as speechMod from '../utils/speech.js';
 
 let env = null;
 let wrapper = null;
@@ -28,7 +31,12 @@ function makeRouter() {
   });
 }
 
-async function mountView(route = '/') {
+async function mountView(route = '/', opts = {}) {
+  if (!opts.autoHelp && localStorage.getItem(GLOBAL_SETTINGS_LS_KEY) === null) {
+    localStorage.setItem(GLOBAL_SETTINGS_LS_KEY, JSON.stringify({
+      version: 1, shortcutHelpDismissed: true, shortcutHelpAt: 1,
+    }));
+  }
   setActivePinia(createPinia());
   // 兼容旧调试接口：测试挂载前安装 window.__api（生产 QuizView 不再暴露）。
   installWindowApi();
@@ -1080,5 +1088,243 @@ describe('选项乱序、完成卡与页面生命周期装配', () => {
     document.dispatchEvent(new Event('visibilitychange'));
     expect(leave).toHaveBeenCalledTimes(2);
     expect(resume).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('快捷键说明自动弹出', () => {
+  function press(key, extra = {}) {
+    document.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key, bubbles: true, cancelable: true }, extra)));
+  }
+  async function flushMicrotasks() {
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    await nextTick();
+  }
+
+  it('首次访问 PC 宽屏（含未登录）自动弹出，未勾选关闭后下次仍弹', async () => {
+    const r = await mountView('/practice', { autoHelp: true });
+    wrapper = r.app;
+    await flushMicrotasks();
+    const ui = useUiStore();
+    const settings = useSettingsStore();
+    expect(ui.modal).toBe('help');
+    expect(document.getElementById('helpDismissChk').checked).toBe(false);
+
+    press('Escape');
+    await nextTick();
+    expect(ui.modal).toBe('');
+    expect(settings.data.shortcutHelpDismissed).toBe(false);
+    expect(settings.data.shortcutHelpAt).toBe(0);
+
+    // 重新挂载模拟下次访问
+    wrapper.unmount();
+    resetQuizModuleForTest();
+    const r2 = await mountView('/practice', { autoHelp: true });
+    wrapper = r2.app;
+    await flushMicrotasks();
+    expect(useUiStore().modal).toBe('help');
+  });
+
+  it('勾选「以后不再自动显示」并关闭后持久化，下次不再弹；手动 ? 默认选中且不误改，取消勾选可重新启用', async () => {
+    const r = await mountView('/practice', { autoHelp: true });
+    wrapper = r.app;
+    await flushMicrotasks();
+    const ui = useUiStore();
+    expect(ui.modal).toBe('help');
+
+    const chk = document.getElementById('helpDismissChk');
+    chk.checked = true;
+    chk.dispatchEvent(new Event('change', { bubbles: true }));
+    await nextTick();
+    document.querySelector('#helpModal button.primary').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+    expect(ui.modal).toBe('');
+    const savedAt = JSON.parse(localStorage.getItem(GLOBAL_SETTINGS_LS_KEY)).shortcutHelpAt;
+    expect(JSON.parse(localStorage.getItem(GLOBAL_SETTINGS_LS_KEY)).shortcutHelpDismissed).toBe(true);
+    expect(savedAt).toBeGreaterThan(0);
+
+    // 下次访问不再自动弹出
+    wrapper.unmount();
+    resetQuizModuleForTest();
+    const r2 = await mountView('/practice', { autoHelp: true });
+    wrapper = r2.app;
+    await flushMicrotasks();
+    const ui2 = useUiStore();
+    expect(ui2.modal).toBe('');
+
+    // 手动按 ? 打开：复选项默认选中，直接关闭不改写时间戳
+    press('?');
+    await nextTick();
+    expect(ui2.modal).toBe('help');
+    expect(document.getElementById('helpDismissChk').checked).toBe(true);
+    vi.advanceTimersByTime(50);
+    press('Escape');
+    await nextTick();
+    expect(ui2.modal).toBe('');
+    expect(JSON.parse(localStorage.getItem(GLOBAL_SETTINGS_LS_KEY)).shortcutHelpDismissed).toBe(true);
+    expect(JSON.parse(localStorage.getItem(GLOBAL_SETTINGS_LS_KEY)).shortcutHelpAt).toBe(savedAt);
+
+    // 手动打开并取消勾选后关闭：重新启用自动弹出
+    press('?');
+    await nextTick();
+    const chk2 = document.getElementById('helpDismissChk');
+    chk2.checked = false;
+    chk2.dispatchEvent(new Event('change', { bubbles: true }));
+    await nextTick();
+    document.getElementById('helpClose').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+    expect(JSON.parse(localStorage.getItem(GLOBAL_SETTINGS_LS_KEY)).shortcutHelpDismissed).toBe(false);
+
+    wrapper.unmount();
+    resetQuizModuleForTest();
+    const r3 = await mountView('/practice', { autoHelp: true });
+    wrapper = r3.app;
+    await flushMicrotasks();
+    expect(useUiStore().modal).toBe('help');
+  });
+
+  it('窄屏或无实体键盘/悬停设备不自动弹出', async () => {
+    window.__setMediaMatches('(max-width: 760px)', true);
+    const r1 = await mountView('/practice', { autoHelp: true });
+    wrapper = r1.app;
+    await flushMicrotasks();
+    expect(useUiStore().modal).toBe('');
+
+    wrapper.unmount();
+    resetQuizModuleForTest();
+    window.__setMediaMatches('(max-width: 760px)', false);
+    window.__setMediaMatches('(hover: hover) and (pointer: fine)', false);
+    const r2 = await mountView('/practice', { autoHelp: true });
+    wrapper = r2.app;
+    await flushMicrotasks();
+    expect(useUiStore().modal).toBe('');
+  });
+
+  it('已登录且远端 global-settings 已关闭时，静默等待同步完成后不闪弹', async () => {
+    env.api.state.me = { id: 1, username: 'tester', role: 'user', status: 'active', used_bytes: 0, quota_bytes: 5 * 1048576 };
+    env.api.state.records.set('global-settings', {
+      version: 2,
+      size_bytes: 100,
+      state: { version: 1, shortcutHelpDismissed: true, shortcutHelpAt: Date.now() + 10000 },
+    });
+    const r = await mountView('/practice', { autoHelp: true });
+    wrapper = r.app;
+    await flushMicrotasks();
+    expect(useSettingsStore().data.shortcutHelpDismissed).toBe(true);
+    expect(useUiStore().modal).toBe('');
+  });
+
+  it('静默同步期间用户已开始交互时不强行弹出', async () => {
+    let releaseSync = null;
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (url, init) => {
+      if (String(url).includes('/records/global-settings')) {
+        return new Promise(resolve => { releaseSync = () => resolve(realFetch(url, init)); });
+      }
+      return realFetch(url, init);
+    };
+    env.api.state.me = { id: 1, username: 'tester', role: 'user', status: 'active', used_bytes: 0, quota_bytes: 5 * 1048576 };
+    try {
+      const r = await mountView('/practice', { autoHelp: true });
+      wrapper = r.app;
+      await flushMicrotasks();
+      expect(useUiStore().modal).toBe('');
+      // 同步尚未返回，用户按键交互
+      press('ArrowRight');
+      if (releaseSync) releaseSync();
+      await flushMicrotasks();
+      expect(useUiStore().modal).toBe('');
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+});
+
+describe('英语自动发音开关与答对有限等待跳题', () => {
+  it('刷题设置默认开启自动读单词与剩余题间隔重练，默认关闭自动读句子，并可切换', async () => {
+    const r = await mountView('/practice');
+    wrapper = r.app;
+    const quiz = r.quiz;
+    quiz.openPracticeModal();
+    await nextTick();
+    const wordChk = document.getElementById('cfgAutoSpeakWord');
+    const sentChk = document.getElementById('cfgAutoSpeakSentence');
+    const remainChk = document.querySelector('#requeueScopeChecks input[value="remain"]');
+    const wrChk = document.querySelector('#requeueScopeChecks input[value="wrongRemain"]');
+    expect(wordChk.checked).toBe(true);
+    expect(sentChk.checked).toBe(false);
+    expect(wrChk.checked).toBe(true);
+    expect(remainChk.checked).toBe(true);
+
+    wordChk.checked = false;
+    wordChk.dispatchEvent(new Event('change', { bubbles: true }));
+    sentChk.checked = true;
+    sentChk.dispatchEvent(new Event('change', { bubbles: true }));
+    await nextTick();
+    expect(useSettingsStore().data.opts.autoSpeakWord).toBe(false);
+    expect(useSettingsStore().data.opts.autoSpeakSentence).toBe(true);
+  });
+
+  it('英语填空答对时等待单词播完+200ms再跳，失败回退650ms，超时2800ms兜底；非英语不发音', async () => {
+    const spy = vi.spyOn(speechMod, 'playSpeak');
+    try {
+      // 非英语科目：不触发自动发音
+      const rNon = await mountView('/practice');
+      wrapper = rNon.app;
+      rNon.quiz.setKeyword('填空');
+      await whenIdle();
+      rNon.quiz.judgeBlank(rNon.quiz.currentQuestion, 'communication');
+      expect(spy).not.toHaveBeenCalled();
+      wrapper.unmount();
+      wrapper = null;
+      resetQuizModuleForTest();
+      env.restore();
+
+      // 英语科目
+      env = setupApp({
+        subjects: [{ key: 'english', name: '英语', questionCount: 2, status: 'active', counts: { single: 0, multi: 0, judge: 0, short: 2 } }],
+        questions: [
+          makeQuestion(1, { type: 'blank', options: [], answerLetters: '', answer: 'communication', stem: 'Good ________ matters. (communicate)' }),
+          makeQuestion(2, { type: 'blank', options: [], answerLetters: '', answer: 'identification', stem: 'The ________ took time. (identify)' }),
+        ],
+      });
+      const rEn = await mountView('/practice');
+      wrapper = rEn.app;
+      const quiz = rEn.quiz;
+
+      // 场景 1：单词 900ms 播完 -> 1100ms（900+200）跳题
+      let doneCb = null;
+      spy.mockImplementationOnce((id, text, opts) => { doneCb = opts && opts.onDone; return true; });
+      quiz.judgeBlank(quiz.currentQuestion, 'communication');
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy.mock.calls[0][1]).toBe('communication');
+      vi.advanceTimersByTime(650);
+      expect(quiz.currentQuestion.id).toBe(1);
+      vi.advanceTimersByTime(250);
+      doneCb('ended');
+      vi.advanceTimersByTime(199);
+      expect(quiz.currentQuestion.id).toBe(1);
+      vi.advanceTimersByTime(1);
+      expect(quiz.currentQuestion.id).toBe(2);
+
+      // 场景 2：播放失败（同步 error）-> 回退 650ms 跳题
+      spy.mockImplementationOnce((id, text, opts) => { if (opts && opts.onDone) opts.onDone('error'); return true; });
+      quiz.judgeBlank(quiz.currentQuestion, 'identification');
+      expect(quiz.st.idx).toBe(1);
+      vi.advanceTimersByTime(649);
+      expect(quiz.filters.verdict.id).toBe(2);
+      vi.advanceTimersByTime(1);
+      expect(quiz.filters.verdict).toBeNull();
+
+      // 场景 3：音频卡住不回调 -> 2800ms 上限兜底推进
+      quiz.prev();
+      spy.mockImplementationOnce(() => true);
+      quiz.judgeBlank(quiz.currentQuestion, 'communication');
+      vi.advanceTimersByTime(2799);
+      expect(quiz.currentQuestion.id).toBe(1);
+      vi.advanceTimersByTime(1);
+      expect(quiz.currentQuestion.id).toBe(2);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

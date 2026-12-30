@@ -45,7 +45,8 @@
         <li>快捷键说明弹窗打开时，答题和翻题快捷键暂停。</li>
         <li>模考交卷后快捷键暂停；背题模式不支持选答和判题。</li>
       </ul>
-      <div class="modal-bar">
+      <div class="modal-bar help-bar">
+        <label class="chk"><input v-model="ui.helpDismissChecked" type="checkbox" id="helpDismissChk"><span>以后不再自动显示</span></label>
         <button type="button" class="primary" data-h="close" @click="ui.closeHelp()">知道了</button>
       </div>
     </div>
@@ -53,7 +54,7 @@
 </template>
 
 <script setup>
-// 快捷键大全：纯静态文案，弹窗开关直连 ui store。
+// 快捷键大全：纯静态文案，弹窗开关与「以后不再自动显示」勾选态直连 ui store。
 import { useUiStore } from '../stores/ui.js';
 
 const ui = useUiStore();

@@ -218,8 +218,9 @@ export const useCloudStore = defineStore('cloud', {
     enterLoggedIn(user) {
       this.me = user;
       this.ensureMetaForMe();
-      useSettingsStore().ensureMetaForUser(user);
-      useSettingsStore().syncNow({ auto: true });
+      const settings = useSettingsStore();
+      settings.ensureMetaForUser(user);
+      settings.trackInitialSync(settings.syncNow({ auto: true }));
       if (user.role === 'admin') this.loadAdmin();
       if (typeof hooks.onAuthChange === 'function') hooks.onAuthChange(true);
     },

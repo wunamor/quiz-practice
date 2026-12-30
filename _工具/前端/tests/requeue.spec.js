@@ -258,7 +258,7 @@ describe('会话内错题阶梯重练（答对升阶 ×n / 答错退阶 ÷n / �
     expect(quiz.currentQuestion.id).toBe(11);
   });
 
-  it('未作答的重练题按上一题回看时放回队头，不会丢题', async () => {
+  it('未作答的重练题按上一题回看时放回队头，回到来源题且不会丢题', async () => {
     quiz.setRequeueBase(2);
     seedWrongSingles([1, 11, 12, 13, 14]);
     quiz.setWrongSort('id');
@@ -267,15 +267,107 @@ describe('会话内错题阶梯重练（答对升阶 ×n / 答错退阶 ÷n / �
 
     quiz.chooseKey(wrongKeyOf());
     quiz.next();
+    expect(quiz.currentQuestion.id).toBe(11);
+    expect(quiz.st.idx).toBe(1);
     quiz.next();
+    expect(quiz.activeRequeue).toBeTruthy();
     expect(quiz.currentQuestion.id).toBe(1);
 
     quiz.prev();
     expect(quiz.activeRequeue).toBeNull();
+    expect(quiz.currentQuestion.id).toBe(11);
+    expect(quiz.st.idx).toBe(1);
+    expect(JSON.parse(localStorage.getItem('xxtquiz::test')).idx).toBe(1);
 
     quiz.next();
     expect(quiz.activeRequeue).toBeTruthy();
     expect(quiz.currentQuestion.id).toBe(1);
+
+    // 离开重练后正常下一题仍到 B（id=12）
+    quiz.next();
+    expect(quiz.activeRequeue).toBeNull();
+    expect(quiz.currentQuestion.id).toBe(12);
+  });
+
+  it('首题（idx=0）触发重练后按上一题回到首题，已作答重练题回看不再放回队头', async () => {
+    quiz.setRequeueBase(1);
+    seedWrongSingles([1, 11, 12, 13]);
+    quiz.setWrongSort('id');
+    quiz.setCollection('wrongRemain');
+    await whenIdle();
+
+    // 在首题 id=1 答错入队（dueStep=1）
+    quiz.chooseKey(wrongKeyOf());
+    // 用 markByKey 路径触发重练？先验证首题 next() 直接推进后再回看
+    quiz.next(); // -> 11, step=1（常规题 11 在 idx=1）
+    expect(quiz.currentQuestion.id).toBe(11);
+    // 回到 idx=0 并触发重练 F（origin=0）
+    quiz.prev(); // idx=0, id=1
+    expect(quiz.st.idx).toBe(0);
+    // 再答错另一道题或直接再把 id=11 设为错题：从 idx=0 (id=1) 弹出已到期的 id=11
+    quiz.chooseKey(wrongKeyOf()); // idx=0, id=1, step=1
+    quiz.next(); // step=2 -> id=11 (not due) -> move to idx=1 (id=11)
+    expect(quiz.st.idx).toBe(1);
+    quiz.chooseKey(wrongKeyOf()); // id=11 dueStep=3
+    quiz.prev(); // idx=0, id=1
+    expect(quiz.st.idx).toBe(0);
+    quiz.next(); // origin=0, step=3 -> 弹出重练 id=11！
+    expect(quiz.activeRequeue).toBeTruthy();
+    expect(quiz.currentQuestion.id).toBe(11);
+
+    // 在重练题上答对后 650ms 内按上一题：应回到 idx=0（id=1），取消自动跳题，且 id=11 不在队头（已按升阶重排）
+    quiz.chooseKey(rightKeyOf());
+    quiz.prev();
+    expect(quiz.activeRequeue).toBeNull();
+    expect(quiz.st.idx).toBe(0);
+    expect(quiz.currentQuestion.id).toBe(1);
+    vi.advanceTimersByTime(700);
+    expect(quiz.st.idx).toBe(0);
+    expect(quiz.currentQuestion.id).toBe(1);
+  });
+
+  it('markByKey 触发重练后按一次上一题回到来源题', async () => {
+    quiz.setRequeueBase(2);
+    seedWrongSingles([1, 11, 12, 13, 14]);
+    quiz.setWrongSort('id');
+    quiz.setCollection('wrongRemain');
+    await whenIdle();
+
+    quiz.chooseKey(wrongKeyOf()); // id=1, dueStep=2
+    quiz.next(); // idx=1, id=11, step=1
+    expect(quiz.currentQuestion.id).toBe(11);
+    quiz.markByKey(true); // step=2 -> 触发重练 id=1（origin=1）
+    expect(quiz.activeRequeue).toBeTruthy();
+    expect(quiz.currentQuestion.id).toBe(1);
+
+    quiz.prev();
+    expect(quiz.activeRequeue).toBeNull();
+    expect(quiz.st.idx).toBe(1);
+    expect(quiz.currentQuestion.id).toBe(11);
+  });
+
+  it('末尾排空阶段连续重练后按一次上一题回到末尾常规题', async () => {
+    quiz.setRequeueBase(10);
+    seedWrongSingles([1, 11, 12]);
+    quiz.setWrongSort('id');
+    quiz.setCollection('wrongRemain');
+    await whenIdle();
+
+    quiz.chooseKey(wrongKeyOf()); // id=1
+    quiz.next(); // idx=1, id=11
+    quiz.chooseKey(wrongKeyOf()); // id=11
+    quiz.next(); // idx=2, id=12（末题）
+    quiz.next(); // end drain -> 弹出第 1 道重练 F1（origin=2）
+    expect(quiz.activeRequeue).toBeTruthy();
+    const f1 = quiz.currentQuestion.id;
+    quiz.next(); // end drain -> 弹出第 2 道重练 F2（保留 origin=2）
+    expect(quiz.activeRequeue).toBeTruthy();
+    expect(quiz.currentQuestion.id).not.toBe(f1);
+
+    quiz.prev(); // 回到末尾常规题 idx=2（id=12）
+    expect(quiz.activeRequeue).toBeNull();
+    expect(quiz.st.idx).toBe(2);
+    expect(quiz.currentQuestion.id).toBe(12);
   });
 
   it('重练与升阶巩固出题时会重新打乱选项，且正确选项字母与上一次不同', async () => {

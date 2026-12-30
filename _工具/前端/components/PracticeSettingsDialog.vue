@@ -63,6 +63,34 @@
 
         <section class="practice-section">
           <div class="practice-section-title-row">
+            <span class="practice-section-title">英语自动发音</span>
+            <HelpTip
+              label="英语自动发音说明"
+              content="仅在英语科目刷题模式显示答案或判题时生效；答对单词时会有限等待读音播完（上限 2.8 秒）再跳题，播放失败回退 650ms；背题与模考不自动朗读"
+            />
+          </div>
+          <div class="practice-group practice-group-speech">
+            <div class="practice-item">
+              <div class="practice-item-head">
+                <label class="chk">
+                  <input type="checkbox" id="cfgAutoSpeakWord" :checked="progress.autoSpeakWord" @change="quiz.setAutoSpeakWord($event.target.checked)">
+                  <span>自动读单词</span>
+                </label>
+              </div>
+            </div>
+            <div class="practice-item">
+              <div class="practice-item-head">
+                <label class="chk">
+                  <input type="checkbox" id="cfgAutoSpeakSentence" :checked="progress.autoSpeakSentence" @change="quiz.setAutoSpeakSentence($event.target.checked)">
+                  <span>自动读句子</span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="practice-section">
+          <div class="practice-section-title-row">
             <span class="practice-section-title">错题间隔重练</span>
             <HelpTip
               label="错题间隔重练说明"

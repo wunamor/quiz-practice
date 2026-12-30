@@ -41,6 +41,8 @@ export const useUiStore = defineStore('ui', {
     saveHint: { text: '', cls: '' },
     // 弹窗互斥：同一时间只打开一个模态框。
     modal: '',
+    // 快捷键说明弹窗「以后不再自动显示」勾选态（打开时从全局设置回显）。
+    helpDismissChecked: false,
     // 移动端设置抽屉 / 桌面设置菜单 / 桌面云浮层。
     panelOpen: false,
     pcSettingsOpen: false,
@@ -113,10 +115,19 @@ export const useUiStore = defineStore('ui', {
     },
     openHelp() {
       if (!this.openModal('help')) return false;
+      this.helpDismissChecked = !!useSettingsStore().ensureLoaded().shortcutHelpDismissed;
       this.focusEl('helpClose');
       return true;
     },
-    closeHelp() { this.closeModal('help'); },
+    closeHelp() {
+      if (this.modal === 'help') {
+        const settings = useSettingsStore();
+        const prev = !!settings.ensureLoaded().shortcutHelpDismissed;
+        const next = !!this.helpDismissChecked;
+        if (prev !== next) settings.setShortcutHelpDismissed(next);
+      }
+      this.closeModal('help');
+    },
     openStatsModal() {
       if (!this.openModal('stats')) return false;
       this.focusEl('statsClose');

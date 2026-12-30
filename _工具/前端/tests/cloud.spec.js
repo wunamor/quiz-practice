@@ -11,6 +11,7 @@ import { useCloudStore, resetCloudForTest } from '../stores/cloud.js';
 import { useProgressStore } from '../stores/progress.js';
 import { useUiStore } from '../stores/ui.js';
 import { useExamStore } from '../stores/exam.js';
+import { useSettingsStore } from '../stores/settings.js';
 import { optionOrder } from '../utils/quiz.js';
 
 let env = null;
@@ -724,6 +725,8 @@ describe('前后台切换自动备份与选项开关云合并', () => {
         uiAt: Date.now() + 10000,
         modeTipDismissed: true,
         modeTipAt: Date.now() + 10000,
+        shortcutHelpDismissed: true,
+        shortcutHelpAt: Date.now() + 10000,
       },
     });
     await cloud.runSync();
@@ -734,6 +737,7 @@ describe('前后台切换自动备份与选项开关云合并', () => {
     expect(quiz.st.sync.everyMin).toBe(15);
     expect(quiz.st.ui.modules.shortcutHint).toBe(false);
     expect(quiz.st.modeTipDismissed).toBe(true);
+    expect(useSettingsStore().data.shortcutHelpDismissed).toBe(true);
     // 切到另一科目，立即共用同一份全局配置
     quiz.switchSubject('b', { history: false });
     await whenIdle();

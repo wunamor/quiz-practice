@@ -10,6 +10,7 @@ export const speechState = ref('idle'); // 'idle' | 'loading' | 'playing'
 
 let sharedAudio = null;
 let playToken = 0;
+let activeOnDone = null;
 let manifestPromise = null;
 let manifestFiles = null; // Map<normalizedText, filename>
 
@@ -119,13 +120,20 @@ function pickBestEnglishVoice(synth) {
   return pool[0];
 }
 
-function resetStateIfToken(token) {
+function finishSpeech(token, reason) {
   if (token !== playToken) return;
+  const cb = activeOnDone;
+  activeOnDone = null;
   activeSpeechId.value = '';
   speechState.value = 'idle';
+  if (typeof cb === 'function') {
+    try { cb(reason); } catch (e) { /* 忽略回调异常 */ }
+  }
 }
 
 export function stopSpeech() {
+  const prevCb = activeOnDone;
+  activeOnDone = null;
   playToken += 1;
   if (sharedAudio) {
     try {
@@ -143,11 +151,15 @@ export function stopSpeech() {
   } catch (e) { /* 忽略 TTS 取消异常 */ }
   activeSpeechId.value = '';
   speechState.value = 'idle';
+  if (typeof prevCb === 'function') {
+    try { prevCb('stopped'); } catch (e) { /* 忽略回调异常 */ }
+  }
 }
 
 export function resetSpeechForTest() {
   stopSpeech();
   sharedAudio = null;
+  activeOnDone = null;
   manifestPromise = null;
   manifestFiles = null;
 }
@@ -156,7 +168,7 @@ function fallbackSpeak(token, text, onError) {
   if (token !== playToken) return;
   try {
     if (typeof window === 'undefined' || !window.speechSynthesis || typeof window.SpeechSynthesisUtterance !== 'function') {
-      resetStateIfToken(token);
+      finishSpeech(token, 'error');
       if (onError) onError(new Error('浏览器不支持语音合成'));
       return;
     }
@@ -166,17 +178,17 @@ function fallbackSpeak(token, text, onError) {
     utter.lang = (voice && voice.lang) || 'en-US';
     utter.rate = 1.0;
     utter.onstart = () => { if (token === playToken) speechState.value = 'playing'; };
-    utter.onend = () => resetStateIfToken(token);
+    utter.onend = () => finishSpeech(token, 'ended');
     utter.onerror = () => {
       if (token !== playToken) return;
-      resetStateIfToken(token);
+      finishSpeech(token, 'error');
       if (onError) onError(new Error('语音合成播放失败'));
     };
     window.speechSynthesis.cancel();
     window.speechSynthesis.speak(utter);
     speechState.value = 'playing';
   } catch (err) {
-    resetStateIfToken(token);
+    finishSpeech(token, 'error');
     if (onError) onError(err);
   }
 }
@@ -199,7 +211,7 @@ function playAudioChain(token, urls, norm, onError) {
     sharedAudio.referrerPolicy = 'no-referrer';
     sharedAudio.preload = 'none';
     sharedAudio.onplaying = () => { if (token === playToken) speechState.value = 'playing'; };
-    sharedAudio.onended = () => resetStateIfToken(token);
+    sharedAudio.onended = () => finishSpeech(token, 'ended');
     sharedAudio.onerror = () => next();
     sharedAudio.src = url;
     const played = sharedAudio.play();
@@ -211,17 +223,21 @@ function playAudioChain(token, urls, norm, onError) {
   }
 }
 
-export function toggleSpeak(id, text, onError) {
+// 非翻转播放：供自动朗读使用，支持 onDone('ended' | 'error' | 'stopped') 与 onError。
+export function playSpeak(id, text, opts) {
   const norm = normalizeSpeechText(text);
-  if (!id || !norm) return;
-  if (activeSpeechId.value === id && speechState.value !== 'idle') {
-    stopSpeech();
-    return;
+  const options = (opts && typeof opts === 'object') ? opts : {};
+  const onError = typeof options.onError === 'function' ? options.onError : null;
+  const onDone = typeof options.onDone === 'function' ? options.onDone : null;
+  if (!id || !norm) {
+    if (onDone) onDone('error');
+    return false;
   }
   stopSpeech();
   const token = playToken;
   activeSpeechId.value = id;
   speechState.value = 'loading';
+  activeOnDone = onDone;
 
   const start = () => {
     if (token !== playToken) return;
@@ -238,4 +254,15 @@ export function toggleSpeak(id, text, onError) {
   } else {
     prefetchEnglishManifest().then(start);
   }
+  return true;
+}
+
+export function toggleSpeak(id, text, onError) {
+  const norm = normalizeSpeechText(text);
+  if (!id || !norm) return;
+  if (activeSpeechId.value === id && speechState.value !== 'idle') {
+    stopSpeech();
+    return;
+  }
+  playSpeak(id, norm, { onError });
 }

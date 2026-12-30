@@ -38,15 +38,20 @@ import UiSettingsDialog from '../components/UiSettingsDialog.vue';
 import CloudConflictDialog from '../components/CloudConflictDialog.vue';
 import { createShortcutHandler } from '../composables/useShortcuts.js';
 import { ROUTE_PRESETS } from '../utils/constants.js';
-import { isNarrowViewport, readSubjectFromUrl } from '../utils/runtime.js';
+import { hasPhysicalKeyboard, isNarrowViewport, readSubjectFromUrl } from '../utils/runtime.js';
 import { useQuizStore } from '../stores/quiz.js';
 import { useCatalogStore } from '../stores/catalog.js';
+import { useSettingsStore } from '../stores/settings.js';
 import { useUiStore } from '../stores/ui.js';
 
 const quiz = useQuizStore();
 const catalog = useCatalogStore();
+const settings = useSettingsStore();
 const ui = useUiStore();
 const route = useRoute();
+let unmounted = false;
+let userInteracted = false;
+function markUserInteracted() { userInteracted = true; }
 
 const onKeydown = createShortcutHandler();
 // 点空白处关闭桌面设置浮层（题卡、弹窗内部的点击交给各自处理器）。
@@ -108,6 +113,8 @@ onMounted(async () => {
   const conf = ROUTE_PRESETS[route.params.preset];
   if (conf) quiz.applyRoutePreset(conf);
   if (typeof document !== 'undefined') {
+    document.addEventListener('keydown', markUserInteracted, { once: true, capture: true });
+    document.addEventListener('pointerdown', markUserInteracted, { once: true, capture: true });
     document.addEventListener('keydown', onKeydown);
     document.addEventListener('click', onDocumentClick);
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -120,10 +127,23 @@ onMounted(async () => {
     window.addEventListener('pageshow', onPageShow);
   }
   onWindowResize();
+  // 首次访问（含未登录与老用户）在宽屏且具实体键盘/鼠标设备上自动弹出快捷键说明；
+  // 已登录用户静默等待 global-settings 初始同步完成，期间不阻塞答题，若用户已操作或已开弹窗则不打断。
+  settings.waitForInitialSync().then(() => {
+    if (unmounted || userInteracted) return;
+    if (isNarrowViewport() || !hasPhysicalKeyboard()) return;
+    if (settings.ensureLoaded().shortcutHelpDismissed) return;
+    if (quiz.anyModalOpen() || ui.panelOpen || ui.pcSettingsOpen || ui.pcCloudOpen) return;
+    if (quiz.filters.verdict) return;
+    ui.openHelp();
+  });
 });
 
 onBeforeUnmount(() => {
+  unmounted = true;
   if (typeof document !== 'undefined') {
+    document.removeEventListener('keydown', markUserInteracted, { capture: true });
+    document.removeEventListener('pointerdown', markUserInteracted, { capture: true });
     document.removeEventListener('keydown', onKeydown);
     document.removeEventListener('click', onDocumentClick);
     document.removeEventListener('visibilitychange', onVisibilityChange);
