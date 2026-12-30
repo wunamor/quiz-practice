@@ -62,6 +62,42 @@ export function optionOrder(q, subjectKey) {
   return order;
 }
 
+// 重练/巩固重新出题时，单题重新洗牌并避开上一次的顺序与正确选项字母（判断题与关闭乱序时保持不变）。
+export function reshuffleQuestionOptions(q, subjectKey) {
+  const origin = (q && q.options ? q.options : []).map(o => o.key);
+  if (origin.length < 2 || q.type === 'judge' || !optShuffleEnabled) return origin;
+  const cacheKey = q.uid || (subjectKey ? subjectKey + ':' : '') + q.id;
+  const prevOrder = (optOrderCache.has(cacheKey) ? optOrderCache.get(cacheKey) : optionOrder(q, subjectKey)).slice();
+  const prevSig = prevOrder.join('');
+  const ansSet = new Set(String(q.answerLetters || '').split('').filter(Boolean));
+  const checkAnsMoved = ansSet.size > 0 && ansSet.size < origin.length;
+  const ansKeyOf = (ord) => ord
+    .map((canon, i) => (ansSet.has(canon) ? String.fromCharCode(65 + i) : ''))
+    .filter(Boolean).join('');
+  const prevAnsKey = checkAnsMoved ? ansKeyOf(prevOrder) : '';
+  let nextOrder = null;
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const candidate = origin.slice();
+    for (let i = candidate.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [candidate[i], candidate[j]] = [candidate[j], candidate[i]];
+    }
+    if (candidate.join('') === prevSig) continue;
+    if (checkAnsMoved && ansKeyOf(candidate) === prevAnsKey) continue;
+    nextOrder = candidate;
+    break;
+  }
+  if (!nextOrder) {
+    nextOrder = prevOrder.slice();
+    const inIdx = checkAnsMoved ? nextOrder.findIndex(k => ansSet.has(k)) : -1;
+    const outIdx = checkAnsMoved ? nextOrder.findIndex(k => !ansSet.has(k)) : -1;
+    if (inIdx >= 0 && outIdx >= 0) [nextOrder[inIdx], nextOrder[outIdx]] = [nextOrder[outIdx], nextOrder[inIdx]];
+    else [nextOrder[0], nextOrder[1]] = [nextOrder[1], nextOrder[0]];
+  }
+  optOrderCache.set(cacheKey, nextOrder);
+  return nextOrder;
+}
+
 export function displayOptions(q, subjectKey) {
   const byKey = new Map((q.options || []).map(o => [o.key, o]));
   return optionOrder(q, subjectKey).map((canon, i) => ({

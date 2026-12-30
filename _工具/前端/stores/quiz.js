@@ -7,7 +7,7 @@ import {
   answerMatches, answerModeName, answerNoteText,
   displayOptions, displayToCanonical, friendlyBankError, inAns,
   isOptionShuffleOn, isShort, questionBadgeText, questionTypeLabel,
-  rateText, refreshOptionOrder, setOptionShuffle, sortTypeGroups, wrongStat,
+  rateText, refreshOptionOrder, reshuffleQuestionOptions, setOptionShuffle, sortTypeGroups, wrongStat,
 } from '../utils/quiz.js';
 import { formatWrongBookText, downloadRecordText, downloadWrongBook } from '../utils/backup.js';
 import {
@@ -101,6 +101,13 @@ function popDueRequeue(excludeId, forceAtEnd) {
     }
   }
   return null;
+}
+
+function activateRequeue(quiz, due) {
+  if (!quiz || !due) return;
+  // 在重练/巩固真正切到当前题面时再洗牌：既不让上一张已判题面跳动，也避免答案还停留在原选项字母。
+  if (due.q) reshuffleQuestionOptions(due.q, quiz.activeKey);
+  quiz.activeRequeue = due;
 }
 
 // 统一处理「普通题 / ↺ 重练 / ↺ 巩固」的作答入账与队列流转：
@@ -776,7 +783,7 @@ export const useQuizStore = defineStore('quiz', {
         requeueStep += 1;
         const due = popDueRequeue(q.id, requeueEndPending);
         if (due) {
-          this.activeRequeue = due;
+          activateRequeue(this, due);
           this.save(); this.syncView(); return;
         }
         if (requeueEndPending) {
@@ -792,7 +799,7 @@ export const useQuizStore = defineStore('quiz', {
         if (due) {
           if (oldIdx + 1 < a.length) this.st.idx = oldIdx + 1;
           else requeueEndPending = true;
-          this.activeRequeue = due;
+          activateRequeue(this, due);
           this.save(); this.syncView(); return;
         }
       }
@@ -909,7 +916,7 @@ export const useQuizStore = defineStore('quiz', {
         requeueStep += 1;
         const due = popDueRequeue(prevId, requeueEndPending);
         if (due) {
-          this.activeRequeue = due;
+          activateRequeue(this, due);
           this.save(); this.syncView(); return;
         }
         if (requeueEndPending) {
@@ -930,7 +937,7 @@ export const useQuizStore = defineStore('quiz', {
         if (due) {
           if (this.st.idx + 1 < a.length) this.st.idx += 1;
           else requeueEndPending = true;
-          this.activeRequeue = due;
+          activateRequeue(this, due);
           this.save(); this.syncView(); return;
         }
       }

@@ -198,6 +198,51 @@ describe('剩余错题会话内间隔重刷', () => {
     expect(quiz.filters.roundEnded).toBe(true);
   });
 
+  it('重练与巩固出题时会重新打乱选项，且正确选项字母与上一次不同', async () => {
+    seedWrongSingles([1, 11, 12, 13, 14]);
+    quiz.setWrongSort('id');
+    quiz.setCollection('wrongRemain');
+    await whenIdle();
+
+    const firstRightKey = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon === 'A').key;
+    const wrongKey = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon !== 'A').key;
+    quiz.chooseKey(wrongKey);
+    // 刚判完时当前题选项不能原地跳动
+    expect(quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon === 'A').key).toBe(firstRightKey);
+
+    quiz.next(); // -> 11
+    quiz.next(); // -> 12
+    quiz.next(); // -> 重练 id=1
+    expect(quiz.currentQuestion.id).toBe(1);
+    const retryRightKey = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon === 'A').key;
+    expect(retryRightKey).not.toBe(firstRightKey);
+
+    quiz.chooseKey(retryRightKey);
+    quiz.next(); // -> 13
+    quiz.next(); // -> 14
+    quiz.next(); // -> 巩固 id=1
+    expect(quiz.activeRequeue.kind).toBe('consolidate');
+    const consolidateRightKey = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon === 'A').key;
+    expect(consolidateRightKey).not.toBe(retryRightKey);
+  });
+
+  it('关闭选项乱序时重练保持原选项顺序', async () => {
+    quiz.setShuffleOptions(false);
+    seedWrongSingles([1, 11, 12]);
+    quiz.setWrongSort('id');
+    quiz.setCollection('wrongRemain');
+    await whenIdle();
+
+    const firstRightKey = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon === 'A').key;
+    expect(firstRightKey).toBe('A');
+    const wrongKey = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon !== 'A').key;
+    quiz.chooseKey(wrongKey);
+    quiz.next();
+    quiz.next();
+    quiz.next(); // -> 重练 id=1
+    expect(quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon === 'A').key).toBe('A');
+  });
+
   it('只有 1 道错题时不会原地无限重弹同一题', async () => {
     seedWrongSingles([1]);
     quiz.setWrongSort('id');
