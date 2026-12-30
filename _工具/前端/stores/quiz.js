@@ -37,15 +37,18 @@ let pendingModeRun = null;
 // 判对后 650ms 自动跳下一题的定时器：切科/重置/重判前统一清理，避免旧回调跳到新题。
 let autoNextTimer = null;
 // 会话内「剩余错题」短期重刷队列（仅内存，刷新/切科/切集合/改筛选/重置即清空）：
-// 第 1 次答错 3 题后重出，第 2 次答错 6 题后重出，单题单会话最多重出 2 次。
+// 第 1 次答错 3 题后重出，第 2 次答错 6 题后重出，单题单会话最多重出 2 次；
+// 重练答对后暂不移出剩余错题，而是排到本轮末尾「巩固队列」再确认一次，巩固答对才正式移出。
 const REQUEUE_DELAYS = [3, 6];
 let requeueQueue = [];
+let consolidateQueue = [];
 let requeueCounts = new Map();
 let requeueStep = 0;
 let requeueEndPending = false;
 
 function resetRequeueState(quiz) {
   requeueQueue = [];
+  consolidateQueue = [];
   requeueCounts.clear();
   requeueStep = 0;
   requeueEndPending = false;
@@ -64,22 +67,60 @@ function enqueueWrongRequeue(quiz, q) {
   const nextTimes = used + 1;
   requeueCounts.set(id, nextTimes);
   requeueQueue = requeueQueue.filter(it => it.id !== id);
-  requeueQueue.push({ q, id, times: nextTimes, dueStep: requeueStep + REQUEUE_DELAYS[used] });
+  requeueQueue.push({ q, id, times: nextTimes, kind: 'retry', dueStep: requeueStep + REQUEUE_DELAYS[used] });
+}
+
+function enqueueConsolidate(quiz, q) {
+  if (!isRequeueEnabled(quiz) || !q) return;
+  const id = Number(q.id);
+  consolidateQueue = consolidateQueue.filter(it => it.id !== id);
+  consolidateQueue.push({ q, id, times: 0, kind: 'consolidate' });
 }
 
 function clearRequeueFor(id) {
   const num = Number(id);
   if (!num) return;
   requeueQueue = requeueQueue.filter(it => it.id !== num);
+  consolidateQueue = consolidateQueue.filter(it => it.id !== num);
 }
 
 function popDueRequeue(excludeId, forceAtEnd) {
-  if (!requeueQueue.length) return null;
-  let hitIdx = requeueQueue.findIndex(it => it.id !== excludeId && it.dueStep <= requeueStep);
-  if (hitIdx < 0 && forceAtEnd) hitIdx = requeueQueue.findIndex(it => it.id !== excludeId);
-  if (hitIdx < 0) return null;
-  const [item] = requeueQueue.splice(hitIdx, 1);
-  return item;
+  if (requeueQueue.length) {
+    let hitIdx = requeueQueue.findIndex(it => it.id !== excludeId && it.dueStep <= requeueStep);
+    if (hitIdx < 0 && forceAtEnd) hitIdx = requeueQueue.findIndex(it => it.id !== excludeId);
+    if (hitIdx >= 0) {
+      const [item] = requeueQueue.splice(hitIdx, 1);
+      return item;
+    }
+  }
+  if (forceAtEnd && consolidateQueue.length) {
+    const cIdx = consolidateQueue.findIndex(it => it.id !== excludeId);
+    if (cIdx >= 0) {
+      const [item] = consolidateQueue.splice(cIdx, 1);
+      return item;
+    }
+  }
+  return null;
+}
+
+// 统一处理「普通题 / ↺ 重练 / ↺ 巩固」的作答入账与队列流转：
+// - 重练答对：暂不写 right、不删 wrong，排入本轮末尾巩固队列；
+// - 巩固答对：正常掌握/移出；巩固答错：不再同轮无限重弹，留待下一轮继续练；
+// - 普通题或重练答错：按间隔规则入重练队列。
+function applyAttemptWithRequeue(quiz, q, ok, pickStr) {
+  const rq = quiz.activeRequeue;
+  const isRetry = !!(rq && rq.kind !== 'consolidate');
+  const isConsolidate = !!(rq && rq.kind === 'consolidate');
+  const deferMaster = !!(ok && isRetry && isRequeueEnabled(quiz));
+  const consolidateWrong = !!(!ok && isConsolidate);
+  quiz.recordAttempt(q, ok, pickStr, deferMaster ? { deferMaster: true } : undefined);
+  if (ok) {
+    if (deferMaster) enqueueConsolidate(quiz, q);
+    else clearRequeueFor(q.id);
+  } else if (!isConsolidate) {
+    enqueueWrongRequeue(quiz, q);
+  }
+  return { deferMaster, consolidateWrong };
 }
 
 function clearAutoNextTimer() {
@@ -154,7 +195,9 @@ export const useQuizStore = defineStore('quiz', {
         return `exam:${key}:${s.st.exam ? s.st.exam.no : -1}:${q ? q.id : 0}`;
       }
       const q = this.currentQuestion;
-      const rq = s.activeRequeue ? `rq${s.activeRequeue.times}` : 'n';
+      const rq = s.activeRequeue
+        ? (s.activeRequeue.kind === 'consolidate' ? 'rc' : `rq${s.activeRequeue.times}`)
+        : 'n';
       return `quiz:${key}:${s.st.idx}:${rq}:${q ? q.id : 0}`;
     },
     currentQuestion() {
@@ -295,6 +338,7 @@ export const useQuizStore = defineStore('quiz', {
         isRoundFinished: () => this.roundFinished,
         getCurrentQuestion: () => this.currentQuestion,
         getRequeueTimes: () => (this.activeRequeue ? this.activeRequeue.times : 0),
+        getRequeueKind: () => (this.activeRequeue && this.activeRequeue.kind ? this.activeRequeue.kind : ''),
         isRequeueActive: () => !!this.activeRequeue,
       });
     },
@@ -463,7 +507,7 @@ export const useQuizStore = defineStore('quiz', {
       progress.saveLocalOnly();
       if (catalog.activeRuntime) catalog.activeRuntime.st = progress.st;
     },
-    recordAttempt(q, ok, pickStr) { useProgressStore().recordAttempt(q, ok, pickStr); },
+    recordAttempt(q, ok, pickStr, opts) { useProgressStore().recordAttempt(q, ok, pickStr, opts); },
     // ---------- 界面显示配置与弹窗/抽屉/桌面浮层编排（实现已下沉到 ui.js，这里保留同名薄门面） ----------
     // 转发前确保宿主已绑定：ui store 经 quizHost 读取云入口可见性/弹窗互斥状态并落盘。
     applyUiDom() { this.ensureQuizHost(); return this.ui.applyUiDom(); },
@@ -636,13 +680,14 @@ export const useQuizStore = defineStore('quiz', {
         return;
       }
       const ok = p.join('') === (q.answerLetters || '').split('').sort().join('');
-      this.recordAttempt(q, ok, p.join(''));
-      if (ok) clearRequeueFor(q.id);
-      else enqueueWrongRequeue(this, q);
+      const { deferMaster, consolidateWrong } = applyAttemptWithRequeue(this, q, ok, p.join(''));
       this.lockJudge(q);
       this.st.revealed[q.id] = 1;
       keepInSession(this, q);
-      filters.verdict = { id: q.id, ok, picked: p.join(''), ans: q.answerLetters || q.answer || '' };
+      filters.verdict = {
+        id: q.id, ok, picked: p.join(''), ans: q.answerLetters || q.answer || '',
+        deferMaster, consolidateWrong,
+      };
       this.save();
       this.syncView();
       if (ok) {
@@ -671,13 +716,14 @@ export const useQuizStore = defineStore('quiz', {
         return;
       }
       const ok = matched === true;
-      this.recordAttempt(q, ok, input);
-      if (ok) clearRequeueFor(q.id);
-      else enqueueWrongRequeue(this, q);
+      const { deferMaster, consolidateWrong } = applyAttemptWithRequeue(this, q, ok, input);
       this.lockJudge(q);
       this.st.revealed[q.id] = 1;
       keepInSession(this, q);
-      filters.verdict = { id: q.id, ok, picked: input, ans: q.answer || '', text: true, mode };
+      filters.verdict = {
+        id: q.id, ok, picked: input, ans: q.answer || '', text: true, mode,
+        deferMaster, consolidateWrong,
+      };
       this.save();
       this.syncView();
       if (ok) {
@@ -718,9 +764,7 @@ export const useQuizStore = defineStore('quiz', {
       if (!q || this.isJudgeLocked(q)) return;
       const wasRequeue = !!this.activeRequeue;
       // 简答题没有「提交答案」动作，C/X 自评时把输入框正文一并写入 attempts.lastPick，避免重做清空草稿后无记录可查。
-      this.recordAttempt(q, ok, currentAnswerText(q, this.st));
-      if (ok) clearRequeueFor(q.id);
-      else enqueueWrongRequeue(this, q);
+      applyAttemptWithRequeue(this, q, ok, currentAnswerText(q, this.st));
       this.lockJudge(q);
       this.filters.verdict = null;
       // 与剩余题一致先写入会话保留，再计算下一题，避免错题集下当前题当场移出列表造成瞬移。

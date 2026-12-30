@@ -218,8 +218,14 @@ function buildVerdictView(q, v, ctx, mem) {
   const modeTip = q.type === 'blank' && v.ok !== null && q.answer ? `（${answerModeName(v.mode || ctx.answerMode)}）` : '';
   const pickedLabel = textQ ? '你填' : '你选';
   const main = (v.ok === true
-    ? '✔ 正确，自动进入下一题'
-    : v.ok === false ? '✘ 答错了 —— 已加入错题集，看完解析再下一题' : '⚠ ' + nullTip) + modeTip;
+    ? (v.deferMaster
+      ? '✔ 正确 —— 已放到本轮末尾再确认一次，答对后移出剩余错题'
+      : '✔ 正确，自动进入下一题')
+    : v.ok === false
+      ? (v.consolidateWrong
+        ? '✘ 答错了 —— 仍留在剩余错题，下一轮继续练'
+        : '✘ 答错了 —— 已加入错题集，看完解析再下一题')
+      : '⚠ ' + nullTip) + modeTip;
   const detail = `${pickedLabel}：${pickedText || (textQ ? '（未填）' : '（未选）')}　正确：${ansDisp}`;
   return { cls: 'verdict' + (v.ok ? ' ok' : (v.ok === null ? '' : ' no')), main, detail };
 }
@@ -295,6 +301,7 @@ export function questionView(q, m, ctx) {
     subjectKey: ctx.subjectKey || '',
     type: q.type,
     requeueTimes: Number(ctx.requeueTimes) || 0,
+    requeueKind: ctx.requeueKind || '',
     badge: questionBadgeText(q),
     tags: questionTags(q, ctx.eff),
     pos: Math.min(ctx.pos, ctx.total),

@@ -170,7 +170,8 @@ export const useViewStore = defineStore('view', {
       const q = cur || {};
       const locked = host && typeof host.isJudgeLocked === 'function' ? host.isJudgeLocked(cur) : false;
       const requeueTimes = host && typeof host.getRequeueTimes === 'function' ? host.getRequeueTimes() : 0;
-      const vm = questionView(cur, m, this.viewCtx({ locked, requeueTimes, draft: (st.notes || {})[q.id] || '' }));
+      const requeueKind = host && typeof host.getRequeueKind === 'function' ? host.getRequeueKind() : '';
+      const vm = questionView(cur, m, this.viewCtx({ locked, requeueTimes, requeueKind, draft: (st.notes || {})[q.id] || '' }));
       if (b.moreError) vm.moreError = moreErrorCardView(b.moreError.message || '请重试');
       this.boxView = vm;
       bank.maybePrefetch();

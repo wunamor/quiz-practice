@@ -113,14 +113,19 @@ export const useProgressStore = defineStore('progress', {
       noteSaveTimer = null;
     },
     // 记录一次真实作答（刷题判题 / 模考交卷 / 键盘 C、X），同时维护错题集合。
-    recordAttempt(q, ok, pickStr) {
+    // opts.deferMaster=true 用于「剩余错题」会话内重练答对：只记作答次数与 done，不提前写 right 或删 wrong，
+    // 等本轮末尾「↺ 巩固」再确认一次（或下一轮重刷）通过后再移出。
+    recordAttempt(q, ok, pickStr, opts) {
+      const deferMaster = !!(opts && opts.deferMaster);
       const st = this.st;
       const a = st.attempts[q.id] || { total: 0, wrong: 0, lastWrongAt: 0, lastPick: '' };
       a.total = Math.max(0, +a.total || 0) + 1;
       a.lastPick = pickStr || '';
       if (ok) {
-        st.right[q.id] = 1;
-        if (this.dropWrongOnCorrect) delete st.wrong[q.id];
+        if (!deferMaster) {
+          st.right[q.id] = 1;
+          if (this.dropWrongOnCorrect) delete st.wrong[q.id];
+        }
       } else {
         a.wrong = Math.max(0, +a.wrong || 0) + 1;
         a.lastWrongAt = Date.now();
