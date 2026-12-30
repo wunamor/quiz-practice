@@ -366,6 +366,28 @@ describe('会话内错题阶梯重练（答对升阶 ×n / 答错退阶 ÷n / �
     expect(quiz.activeRequeue).toBeNull();
   });
 
+  it('错题重练答对后与普通答对一致，650ms 自动跳到下一题', async () => {
+    quiz.setRequeueBase(2);
+    seedWrongSingles([1, 11, 12, 13]);
+    quiz.setWrongSort('id');
+    quiz.setCollection('wrongRemain');
+    await whenIdle();
+
+    quiz.chooseKey(wrongKeyOf());
+    quiz.next();
+    quiz.next();
+    expect(quiz.activeRequeue).toBeTruthy();
+    expect(quiz.currentQuestion.id).toBe(1);
+
+    quiz.chooseKey(rightKeyOf());
+    expect(quiz.filters.verdict.deferMaster).toBe(true);
+    vi.advanceTimersByTime(649);
+    expect(quiz.currentQuestion.id).toBe(1);
+    vi.advanceTimersByTime(1);
+    expect(quiz.currentQuestion.id).not.toBe(1);
+    expect(quiz.activeRequeue).toBeNull();
+  });
+
   it('只有 1 道错题时不会原地无限重弹同一题', async () => {
     seedWrongSingles([1]);
     quiz.setWrongSort('id');

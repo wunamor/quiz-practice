@@ -34,7 +34,9 @@ let endHint = { sig: '', at: 0 };
 let preparedQuestionKey = '';
 // 模式切换确认弹窗里待执行的闭包（与旧模板 pendingModeRun 同语义，不进响应式状态）。
 let pendingModeRun = null;
-// 判对后 650ms 自动跳下一题的定时器：切科/重置/重判前统一清理，避免旧回调跳到新题。
+// 判对后自动跳下一题的固定延迟：普通题与错题重练答对统一 650ms。
+const AUTO_NEXT_DELAY_MS = 650;
+// 判对后自动跳下一题的定时器：切科/重置/重判前统一清理，避免旧回调跳到新题。
 let autoNextTimer = null;
 // 会话内错题间隔重刷队列（仅内存，刷新/切科/切集合/改筛选/重置即清空）：
 // - 常规题答错：进入重练队列（level = 0，间隔 B，目标达标答对次数 M 默认 2、范围 1–5）；
@@ -807,7 +809,7 @@ export const useQuizStore = defineStore('quiz', {
           autoNextTimer = null;
           if (rt !== this.active) return;
           if (filters.verdict && filters.verdict.id === q.id) this.next();
-        }, rqInfo.deferMaster ? 1050 : 650);
+        }, AUTO_NEXT_DELAY_MS);
       }
     },
     judgeBlank(q, text) {
@@ -842,7 +844,7 @@ export const useQuizStore = defineStore('quiz', {
           autoNextTimer = null;
           if (rt !== this.active) return;
           if (filters.verdict && filters.verdict.id === q.id) this.next();
-        }, rqInfo.deferMaster ? 1050 : 650);
+        }, AUTO_NEXT_DELAY_MS);
       }
     },
     markMastered(q) {
