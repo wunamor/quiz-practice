@@ -215,7 +215,18 @@ export function createFakeApi(opts = {}) {
       }
       if (method === 'DELETE') { state.records.delete(key); return jsonResponse({ ok: true }); }
     }
-    if (path.endsWith('/admin/users') && method === 'GET') return jsonResponse({ users: state.users });
+    if (path.endsWith('/admin/users') && method === 'GET') {
+      const hasKw = query.kw !== undefined && query.kw !== null && String(query.kw).trim() !== '';
+      const hasLimit = query.limit !== undefined && query.limit !== null && String(query.limit).trim() !== '';
+      if (!hasKw && !hasLimit) return jsonResponse({ users: state.users, total: state.users.length, hasMore: false });
+      const kw = String(query.kw || '').trim().toLowerCase();
+      const limit = hasLimit ? Number(query.limit) : 20;
+      const filteredUsers = state.users.filter(u => !kw || String(u.username || '').toLowerCase().includes(kw));
+      const total = filteredUsers.length;
+      if (limit === 0) return jsonResponse({ users: [], total, hasMore: total > 0 });
+      const slice = filteredUsers.slice(0, limit);
+      return jsonResponse({ users: slice, total, hasMore: slice.length < total });
+    }
     if (path.endsWith('/admin/users') && method === 'POST') {
       const u = { id: state.users.length + 1, username: body.username, role: 'user', status: 'active', used_bytes: 0, quota_bytes: body.quota_bytes };
       state.users.push(u);

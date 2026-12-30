@@ -278,6 +278,37 @@ export function createMySqlRepository(db) {
       }));
     },
 
+    // 管理员按用户名搜索用户：支持 limit=0 仅统计总数（不联表聚合），limit>0 先分页再聚合已用容量。
+    async searchUsers({ kw = '', limit = 20 } = {}) {
+      const where = [];
+      const params = [];
+      if (kw) {
+        where.push('username LIKE ?');
+        params.push(`%${escapeLike(kw)}%`);
+      }
+      const whereSql = where.length ? ('WHERE ' + where.join(' AND ')) : '';
+      const [countRows] = await db.execute(`SELECT COUNT(*) AS n FROM users ${whereSql}`, params);
+      const total = num(countRows[0] && countRows[0].n);
+      if (limit === 0 || total === 0) return { rows: [], total };
+      const [rows] = await db.execute(
+        'SELECT u.id, u.username, u.role, u.quota_bytes, u.status, u.created_at_ms, '
+        + 'COALESCE(SUM(r.size_bytes), 0) AS used_bytes '
+        + `FROM (SELECT id, username, role, quota_bytes, status, created_at_ms FROM users ${whereSql} ORDER BY id LIMIT ?) u `
+        + 'LEFT JOIN quiz_records r ON r.user_id = u.id '
+        + 'GROUP BY u.id, u.username, u.role, u.quota_bytes, u.status, u.created_at_ms '
+        + 'ORDER BY u.id',
+        params.concat([limit])
+      );
+      return {
+        rows: rows.map(row => ({
+          id: num(row.id), username: row.username, role: row.role,
+          quota_bytes: num(row.quota_bytes), status: row.status,
+          created_at_ms: num(row.created_at_ms), used_bytes: num(row.used_bytes),
+        })),
+        total,
+      };
+    },
+
     // 更新登录失败计数与锁定截止时间。
     async updateLoginState(id, failedCount, lockedUntilMs, nowMs) {
       await db.execute(

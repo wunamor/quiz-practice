@@ -185,9 +185,32 @@ try {
     const list = await admin.req('GET', '/admin/users');
     const adminRow = list.json.users.find(u => u.id === adminId);
     const aliceRow = list.json.users.find(u => u.id === aliceId);
-    ok(list.status === 200 && list.json.users.length === 3 && adminRow && aliceRow
+    ok(list.status === 200 && list.json.users.length === 3 && list.json.total === 3 && list.json.hasMore === false
+      && adminRow && aliceRow
       && adminRow.used_bytes === 0 && !('password_hash' in aliceRow) && !('failed_login_count' in aliceRow),
       'admin user list hides secrets and includes used_bytes');
+
+    const countOnly = await admin.req('GET', '/admin/users?limit=0');
+    ok(countOnly.status === 200 && countOnly.json.users.length === 0
+      && countOnly.json.total === 3 && countOnly.json.hasMore === true,
+      'admin user list limit=0 returns count only without rows');
+
+    const searchAlice = await admin.req('GET', '/admin/users?kw=ALICE&limit=10');
+    ok(searchAlice.status === 200 && searchAlice.json.users.length === 1
+      && searchAlice.json.users[0].username === 'alice_1' && searchAlice.json.total === 1
+      && searchAlice.json.hasMore === false,
+      'admin user search matches case-insensitively');
+
+    const limited = await admin.req('GET', '/admin/users?limit=1');
+    ok(limited.status === 200 && limited.json.users.length === 1
+      && limited.json.total === 3 && limited.json.hasMore === true,
+      'admin user list respects limit and reports hasMore');
+
+    const badLimit = await admin.req('GET', '/admin/users?limit=-1');
+    ok(badLimit.status === 400 && badLimit.json.error === 'invalid_limit', 'negative admin user limit returns 400');
+
+    const tooLargeLimit = await admin.req('GET', '/admin/users?limit=201');
+    ok(tooLargeLimit.status === 400 && tooLargeLimit.json.error === 'invalid_limit', 'oversized admin user limit returns 400');
 
     const al = await alice.req('POST', '/login', {body: {username: 'alice_1', password: 'alice-pass-1'}});
     ok(al.status === 200 && al.json.user.role === 'user', 'alice login');
@@ -1485,8 +1508,8 @@ try {
       'index defaults chapter to empty string, points to [] and count from hot_count');
 
     const missingIdx = await rawHttp('GET', '/subjects/nope/question-index', {});
-    // 英语与项目管理已上线，改用仍在 planned 的科目（mysql）验证「planned 不对外开放」这条口径。
-    const plannedIdx = await rawHttp('GET', '/subjects/mysql/question-index', {});
+    // mysql 已转为 active，改用仍在 planned 的科目（ai）验证「planned 不对外开放」这条口径。
+    const plannedIdx = await rawHttp('GET', '/subjects/ai/question-index', {});
     const englishIdx = await rawHttp('GET', '/subjects/english/question-index', {});
     const badKeyIdx = await rawHttp('GET', '/subjects/BIGDATA/question-index', {});
     ok(missingIdx.status === 404 && missingIdx.json.error === 'subject_not_found'

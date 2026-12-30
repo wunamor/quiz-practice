@@ -130,8 +130,8 @@
     color: var(--mut);
     white-space: nowrap;
   }
-  /* 桌面端“云同步”由设置弹层打开，复用原 #cloudFold 作为右上角浮层；坐标由 JS 锚定到齿轮按钮正下方。 */
-  #cloudFold:not(.pc-open) {
+  /* 桌面端旧浮层仅在非嵌入模式下生效；嵌入 #recordModal 内的 #cloudFold 由弹窗内部显隐控制。 */
+  #cloudFold:not(.pc-open):not(.cloud-fold-embedded) {
     display: none;
   }
   #cloudFold.pc-open {
@@ -291,11 +291,14 @@
     min-height: 44px;
     right: 2px;
   }
-  .panel-filter-bar {
+  .panel-filter-bar,
+  .panel-practice-bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+  }
+  .panel-filter-bar {
     order: 2;
   }
   .filter-fold {
@@ -306,6 +309,9 @@
     border: 0;
     border-radius: 0;
     background: none;
+  }
+  .panel-practice-bar {
+    order: 4;
   }
   .filter-fold>.controls {
     display: block;
@@ -398,6 +404,7 @@
   }
   .practice-group,
   .practice-group-practice,
+  .practice-group-requeue,
   .practice-group-sync {
     display: flex;
     flex-direction: column;
@@ -406,8 +413,23 @@
     width: 100%;
     min-width: 0;
   }
+  .practice-group-requeue,
   .practice-group-sync {
     padding-top: 10px;
+  }
+  .practice-modal-body .requeue-num-group {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 12px;
+  }
+  .sync-top-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .sync-btn-row button {
+    flex: 1 1 auto;
+  }
+  .requeue-rule-hint {
+    white-space: normal;
   }
   .practice-item {
     width: 100%;
@@ -549,6 +571,12 @@
     min-height: 42px;
     font-size: 14px;
     padding: 6px 10px;
+  }
+  .save-wrap .sync-icon-btn {
+    width: 42px;
+    height: 42px;
+    min-height: 42px;
+    padding: 0;
   }
   /* 云同步折叠区排在记录备份之后，窄屏下铺满抽屉宽度。 */
   .cloud-fold {

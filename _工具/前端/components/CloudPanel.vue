@@ -1,32 +1,72 @@
 <template>
-  <details
+  <component
+    :is="embedded ? 'div' : 'details'"
     id="cloudFold"
     class="cloud-fold"
     data-ui="cloud"
     :hidden="!cloud.available"
-    :class="{ 'pc-open': ui.pcCloudOpen }"
-    :open="ui.pcCloudOpen"
+    :class="{ 'pc-open': !embedded && ui.pcCloudOpen, 'cloud-fold-embedded': embedded }"
+    :open="!embedded ? ui.pcCloudOpen : undefined"
   >
-    <summary>云同步（可选）</summary>
+    <summary v-if="!embedded">云同步（可选）</summary>
     <div class="cloud-body">
-      <div v-show="!cloud.me" id="cloudAuthBox" class="cloud-box">
-        <div class="cloud-tabs">
-          <button type="button" id="cloudTabLogin" :class="{ on: cloud.authMode === 'login' }" data-c="tab" data-tab="login" @click="cloud.setAuthMode('login')">登录</button>
-          <button type="button" id="cloudTabRegister" :class="{ on: cloud.authMode === 'register' }" data-c="tab" data-tab="register" @click="cloud.setAuthMode('register')">注册</button>
-        </div>
-        <label class="cloud-field">用户名
-          <input id="cloudUser" v-model="user" type="text" autocomplete="username" spellcheck="false" maxlength="32" placeholder="3–32 位字母数字下划线">
-        </label>
-        <label class="cloud-field">密码
-          <input id="cloudPass" v-model="pass" type="password" autocomplete="current-password" maxlength="72" placeholder="8–72 位">
-        </label>
-        <label v-show="cloud.authMode === 'register'" class="cloud-field" id="cloudInviteWrap">邀请码
-          <input id="cloudInvite" v-model="invite" type="text" autocomplete="off" spellcheck="false" maxlength="64" placeholder="管理员提供的邀请码">
-        </label>
-        <div class="bar">
-          <button type="button" id="cloudAuthBtn" class="primary" data-c="auth" :disabled="cloud.busy" @click="submitAuth">{{ cloud.authMode === 'register' ? '注册并登录' : '登录' }}</button>
-        </div>
-        <p id="cloudAuthMsg" class="cloud-msg" :class="cloud.authMsgCls" role="status">{{ cloud.authMsg }}</p>
+      <div v-show="!cloud.me" id="cloudAuthBox" class="cloud-box cloud-auth-el">
+        <el-tabs v-model="activeTab" stretch class="cloud-auth-tabs" @tab-change="onAuthTabChange">
+          <el-tab-pane label="登录" name="login" />
+          <el-tab-pane label="注册" name="register" />
+        </el-tabs>
+        <el-form label-position="top" class="cloud-auth-form" @submit.prevent="submitAuth">
+          <el-form-item label="用户名">
+            <el-input
+              id="cloudUser"
+              v-model="user"
+              autocomplete="username"
+              spellcheck="false"
+              maxlength="32"
+              clearable
+              placeholder="3–32 位字母数字下划线"
+            />
+          </el-form-item>
+          <el-form-item label="密码">
+            <el-input
+              id="cloudPass"
+              v-model="pass"
+              type="password"
+              show-password
+              autocomplete="current-password"
+              maxlength="72"
+              placeholder="8–72 位"
+            />
+          </el-form-item>
+          <el-form-item v-show="cloud.authMode === 'register'" id="cloudInviteWrap" label="邀请码">
+            <el-input
+              id="cloudInvite"
+              v-model="invite"
+              autocomplete="off"
+              spellcheck="false"
+              maxlength="64"
+              clearable
+              placeholder="管理员提供的邀请码"
+            />
+          </el-form-item>
+          <el-button
+            id="cloudAuthBtn"
+            type="primary"
+            native-type="submit"
+            :loading="cloud.busy"
+            class="cloud-submit-btn"
+          >{{ cloud.authMode === 'register' ? '注册并登录' : '登录' }}</el-button>
+        </el-form>
+        <el-alert
+          v-if="cloud.authMsg"
+          id="cloudAuthMsg"
+          :type="authAlertType"
+          :title="cloud.authMsg"
+          show-icon
+          :closable="false"
+          class="cloud-auth-alert"
+          role="status"
+        />
       </div>
       <div v-show="cloud.me" id="cloudUserBox" class="cloud-box">
         <div class="cloud-who">已登录：<b id="cloudWho">{{ whoText }}</b></div>
@@ -67,14 +107,53 @@
             </label>
             <button type="button" data-c="admin-create-user" :disabled="cloud.busy" @click="createUser">创建用户</button>
           </div>
+          <div class="cloud-sec">查找用户</div>
+          <div class="cloud-search-wrap">
+            <input
+              id="caUserSearch"
+              v-model="caUserSearch"
+              type="search"
+              autocomplete="off"
+              spellcheck="false"
+              maxlength="32"
+              placeholder="输入用户名搜索用户…"
+              aria-label="搜索用户"
+              @input="onUserSearchInput"
+              @keydown.enter.prevent="runUserSearchNow"
+            >
+            <button
+              type="button"
+              id="caUserSearchClear"
+              title="清空用户搜索"
+              aria-label="清空用户搜索"
+              :hidden="!caUserSearch.trim()"
+              @click="clearUserSearch"
+            >×</button>
+          </div>
           <div id="cloudUserList" class="cloud-list">
-            <div v-if="!cloud.users.length" class="stat">暂无用户</div>
-            <div v-for="u in cloud.users" v-else :key="u.id" class="cloud-item">
-              <span class="cloud-item-main">{{ u.username }} · {{ u.role === 'admin' ? '管理员' : '普通用户' }} · 已用 {{ fmtBytes(u.used_bytes) }} / {{ fmtBytes(u.quota_bytes) }} · {{ u.status === 'active' ? '正常' : '已禁用' }}</span>
-              <button type="button" data-c="admin-reset" :data-id="u.id" @click="cloud.adminResetPassword(u.id)">重置密码</button>
-              <button type="button" data-c="admin-quota" :data-id="u.id" :data-quota="Number(u.quota_bytes) || 0" @click="cloud.adminEditQuota(u.id, u.quota_bytes)">改容量</button>
-              <button type="button" data-c="admin-toggle" :data-id="u.id" :data-status="u.status" @click="cloud.adminToggleStatus(u.id, u.status)">{{ u.status === 'active' ? '禁用' : '启用' }}</button>
+            <div v-if="!cloud.userSearchKw" class="stat">
+              {{ cloud.usersTotalAll > 0 ? `共 ${cloud.usersTotalAll} 位用户，输入用户名搜索查看` : '暂无用户' }}
             </div>
+            <div v-else-if="cloud.usersLoading" class="stat">正在搜索…</div>
+            <div v-else-if="!cloud.users.length" class="stat">未找到匹配「{{ cloud.userSearchKw }}」的用户</div>
+            <template v-else>
+              <div v-if="cloud.usersHasMore" class="stat">
+                共匹配 {{ cloud.usersTotal }} 位用户，仅显示前 {{ cloud.users.length }} 位，请输入更精确的用户名
+              </div>
+              <div v-for="u in cloud.users" :key="u.id" class="cloud-item cloud-user-card">
+                <div class="cloud-item-head">
+                  <span class="cloud-user-name">{{ u.username }}</span>
+                  <span v-if="u.role === 'admin'" class="cloud-badge admin">管理员</span>
+                  <span class="cloud-badge" :class="u.status === 'active' ? 'ok' : 'off'">{{ u.status === 'active' ? '正常' : '已禁用' }}</span>
+                </div>
+                <div class="cloud-item-meta">已用 {{ fmtBytes(u.used_bytes) }} / {{ fmtBytes(u.quota_bytes) }}</div>
+                <div class="cloud-item-actions">
+                  <button type="button" data-c="admin-reset" :data-id="u.id" @click="cloud.adminResetPassword(u.id)">重置密码</button>
+                  <button type="button" data-c="admin-quota" :data-id="u.id" :data-quota="Number(u.quota_bytes) || 0" @click="cloud.adminEditQuota(u.id, u.quota_bytes)">改容量</button>
+                  <button type="button" data-c="admin-toggle" :data-id="u.id" :data-status="u.status" @click="cloud.adminToggleStatus(u.id, u.status)">{{ u.status === 'active' ? '禁用' : '启用' }}</button>
+                </div>
+              </div>
+            </template>
           </div>
           <div class="cloud-sec">生成邀请码</div>
           <div class="cloud-grid fields">
@@ -99,17 +178,20 @@
       </div>
       <p id="cloudMsg" class="cloud-msg" :class="cloud.msgCls" role="status">{{ cloud.msg }}</p>
     </div>
-  </details>
+  </component>
 </template>
 
 <script setup>
 // 云同步面板：登录/注册、同步与冲突入口、账号设置、管理员用户与邀请码。
 // 根元素必须是 #cloudFold（桌面浮层由 legacy.css 的 #cloudFold.pc-open 定位）。
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { fmtBytes } from '../utils/format.js';
 import { useCloudStore } from '../stores/cloud.js';
 import { useUiStore } from '../stores/ui.js';
 
+const props = defineProps({
+  embedded: { type: Boolean, default: false },
+});
 const cloud = useCloudStore();
 const ui = useUiStore();
 const emit = defineEmits(['position']);
@@ -123,17 +205,62 @@ const newPass = ref('');
 const caUser = ref('');
 const caPass = ref('');
 const caQuota = ref('5');
+const caUserSearch = ref('');
+let userSearchTimer = null;
 const ciUses = ref('1');
 const ciDays = ref('7');
 
 const isAdmin = computed(() => !!cloud.me && cloud.me.role === 'admin');
+const activeTab = computed({
+  get: () => cloud.authMode || 'login',
+  set: v => cloud.setAuthMode(v === 'register' ? 'register' : 'login'),
+});
+const authAlertType = computed(() => (cloud.authMsgCls === 'ok' ? 'success' : (cloud.authMsgCls === 'err' ? 'error' : 'warning')));
+function onAuthTabChange(name) {
+  cloud.setAuthMode(name === 'register' ? 'register' : 'login');
+}
 const whoText = computed(() => (cloud.me ? cloud.me.username + (cloud.me.role === 'admin' ? '（管理员）' : '') : ''));
 const inviteResult = computed(() => (cloud.lastInviteCode ? `新邀请码：${cloud.lastInviteCode}（只显示这一次，请立即复制）` : ''));
 
 // 未登录 / 退出后清掉残留的明文密码，与旧面板 showLoggedOut→clearAccountInputs 一致。
 watch(() => cloud.me, m => {
-  if (!m) { pass.value = ''; invite.value = ''; curPass.value = ''; newPass.value = ''; }
+  if (!m) {
+    pass.value = ''; invite.value = ''; curPass.value = ''; newPass.value = '';
+    if (userSearchTimer) { clearTimeout(userSearchTimer); userSearchTimer = null; }
+    caUserSearch.value = '';
+  }
 });
+// store 侧因创建用户或登出更新关键词时同步到输入框。
+watch(() => cloud.userSearchKw, v => {
+  const next = String(v || '');
+  if (caUserSearch.value.trim().toLowerCase() !== next) caUserSearch.value = next;
+});
+onBeforeUnmount(() => {
+  if (userSearchTimer) { clearTimeout(userSearchTimer); userSearchTimer = null; }
+});
+function onUserSearchInput() {
+  if (userSearchTimer) { clearTimeout(userSearchTimer); userSearchTimer = null; }
+  const raw = String(caUserSearch.value || '').trim();
+  if (!raw) {
+    cloud.clearAdminUserSearch();
+    return;
+  }
+  userSearchTimer = setTimeout(() => {
+    userSearchTimer = null;
+    cloud.searchAdminUsers(raw);
+  }, 250);
+}
+function runUserSearchNow() {
+  if (userSearchTimer) { clearTimeout(userSearchTimer); userSearchTimer = null; }
+  cloud.searchAdminUsers(caUserSearch.value);
+}
+function clearUserSearch() {
+  if (userSearchTimer) { clearTimeout(userSearchTimer); userSearchTimer = null; }
+  caUserSearch.value = '';
+  cloud.clearAdminUserSearch();
+  const el = document.getElementById('caUserSearch');
+  if (el) el.focus();
+}
 
 async function submitAuth() {
   const ok = await cloud.doAuth(user.value, pass.value, invite.value);
@@ -168,6 +295,6 @@ function inviteState(inv) {
   return inv.revoked_at_ms ? '已吊销' : (used >= max ? '已用完' : (expired ? '已过期' : '可用'));
 }
 
-// 浮层打开时把面板锚定到齿轮按钮正下方（坐标由父组件按 #pcSettingsBtn 计算）。
-watch(() => ui.pcCloudOpen, open => { if (open) nextTick(() => emit('position')); });
+// 浮层打开时把面板锚定到齿轮按钮正下方（嵌入模式不触发定位）。
+watch(() => ui.pcCloudOpen, open => { if (!props.embedded && open) nextTick(() => emit('position')); });
 </script>

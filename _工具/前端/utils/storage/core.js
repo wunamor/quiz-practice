@@ -34,14 +34,38 @@ const global = globalThis;
     return {compact: !!raw.compact, modules, updatedAt};
   }
 
+  const REQUEUE_COLLECTION_KEYS = ['wrongRemain', 'remain', 'all', 'wrong', 'hot'];
+
   // 刷题行为配置：「答对后自动移出错题集」「选项乱序」开关默认开启以保持老版本行为；填空判定模式默认宽松。
-  // 只接受已知值，脏数据/缺省（含旧存档无该字段）一律回落到默认值。
+  // 错题间隔重练支持按集合多选（默认仅剩余错题，空数组=关闭）、基数 B=6 题、答对倍增 n=2、最多重练 2 次（1–5）。
+  // 兼容旧字段 requeueScope：未提供 requeueCollections 时自动映射。
   function normalizeOpts(raw) {
     const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+    const rqBase = Number(src.requeueBase);
+    const rqMult = Number(src.requeueMultiplier);
+    const rqMax = Number(src.requeueMaxRetries);
+    let cols;
+    if (Array.isArray(src.requeueCollections)) {
+      cols = Array.from(new Set(src.requeueCollections.filter(c => REQUEUE_COLLECTION_KEYS.includes(c))));
+    } else if (src.requeueScope === 'off') {
+      cols = [];
+    } else if (src.requeueScope === 'all') {
+      cols = REQUEUE_COLLECTION_KEYS.slice();
+    } else {
+      cols = ['wrongRemain'];
+    }
+    const derivedScope = cols.length === 0 ? 'off'
+      : cols.length === REQUEUE_COLLECTION_KEYS.length ? 'all'
+      : 'wrongRemain';
     return {
       dropWrongOnCorrect: typeof src.dropWrongOnCorrect === 'boolean' ? src.dropWrongOnCorrect : true,
       answerMode: src.answerMode === 'strict' ? 'strict' : 'lenient',
       shuffleOptions: typeof src.shuffleOptions === 'boolean' ? src.shuffleOptions : true,
+      requeueScope: derivedScope,
+      requeueCollections: cols,
+      requeueBase: Number.isInteger(rqBase) && rqBase >= 1 && rqBase <= 50 ? rqBase : 6,
+      requeueMultiplier: Number.isFinite(rqMult) && rqMult >= 1 && rqMult <= 5 ? Math.round(rqMult * 10) / 10 : 2,
+      requeueMaxRetries: Number.isInteger(rqMax) && rqMax >= 1 && rqMax <= 5 ? rqMax : 2,
       optsAt: Number.isFinite(+src.optsAt) ? Math.max(0, +src.optsAt) : 0,
     };
   }

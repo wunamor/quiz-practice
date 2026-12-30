@@ -28,35 +28,25 @@ function seedWrongSingles(ids) {
   ids.forEach(id => progress.recordAttempt({ id, type: 'single' }, false, 'B'));
 }
 
-describe('剩余错题会话内间隔重刷', () => {
-  it('第 1 次答错 3 题后插入重练，第 2 次间隔 6 题，最多重练 2 次', async () => {
-    seedWrongSingles([1, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
+function wrongKeyOf() {
+  return quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon !== 'A').key;
+}
+
+function rightKeyOf() {
+  return quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon === 'A').key;
+}
+
+describe('会话内错题阶梯重练（答对升阶 ×n / 答错退阶 ÷n / 达标 M 次移出）', () => {
+  it('默认 B=6、n=2、M=2：答错 -> 6 题后(0/2) -> 答对 -> 12 题后(1/2) -> 答对 -> 移出', async () => {
+    const ids = [1, ...Array.from({ length: 24 }, (_, i) => 11 + i)];
+    seedWrongSingles(ids);
     quiz.setWrongSort('id');
     quiz.setCollection('wrongRemain');
     await whenIdle();
 
-    // 第 1 题答错，排入重刷队列（dueStep = 0 + 3 = 3）
-    const wrongKey1 = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon !== 'A').key;
-    quiz.chooseKey(wrongKey1);
-    expect(quiz.filters.verdict.ok).toBe(false);
-
-    // 正常翻到第 2、3 题，第 3 次 next() 弹出重练 id=1
-    quiz.next();
-    expect(quiz.activeRequeue).toBeNull();
-    expect(quiz.currentQuestion.id).toBe(11);
-
-    quiz.next();
-    expect(quiz.activeRequeue).toBeNull();
-    expect(quiz.currentQuestion.id).toBe(12);
-
-    quiz.next();
-    expect(quiz.activeRequeue).toBeTruthy();
-    expect(quiz.currentQuestion.id).toBe(1);
-    expect(quiz.boxView.requeueTimes).toBe(1);
-
-    // 重练第 1 次仍答错 -> 第 2 次间隔 6 题后再重出
-    const wrongKey2 = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon !== 'A').key;
-    quiz.chooseKey(wrongKey2);
+    // 常规题答错 -> level=0, gap=6 (step 0 -> 6)
+    quiz.chooseKey(wrongKeyOf());
+    expect(quiz.filters.verdict.requeueGap).toBe(6);
     for (let i = 0; i < 5; i++) {
       quiz.next();
       expect(quiz.activeRequeue).toBeNull();
@@ -64,14 +54,161 @@ describe('剩余错题会话内间隔重刷', () => {
     quiz.next();
     expect(quiz.activeRequeue).toBeTruthy();
     expect(quiz.currentQuestion.id).toBe(1);
-    expect(quiz.boxView.requeueTimes).toBe(2);
+    expect(quiz.activeRequeue.level).toBe(0);
+    expect(quiz.activeRequeue.target).toBe(2);
+    expect(quiz.boxView.requeueLevel).toBe(0);
+    expect(quiz.boxView.requeueTarget).toBe(2);
 
-    // 重练第 2 次仍答错 -> 达到上限，不再入队
-    const wrongKey3 = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon !== 'A').key;
-    quiz.chooseKey(wrongKey3);
+    // 第 1 次重练答对 -> 升至 1/2，间隔 6×2=12（step 6 -> 18），暂不移出
+    quiz.chooseKey(rightKeyOf());
+    expect(quiz.filters.verdict.deferMaster).toBe(true);
+    expect(quiz.filters.verdict.requeueLevel).toBe(1);
+    expect(quiz.filters.verdict.requeueGap).toBe(12);
+    expect(quiz.st.wrong[1]).toBeTruthy();
+    expect(quiz.st.right[1]).toBeFalsy();
+
+    for (let i = 0; i < 11; i++) {
+      quiz.next();
+      expect(quiz.activeRequeue).toBeNull();
+    }
     quiz.next();
-    expect(quiz.activeRequeue).toBeNull();
-    expect(quiz.currentQuestion.id).toBe(18);
+    expect(quiz.activeRequeue).toBeTruthy();
+    expect(quiz.currentQuestion.id).toBe(1);
+    expect(quiz.boxView.requeueLevel).toBe(1);
+    expect(quiz.boxView.requeueTarget).toBe(2);
+
+    // 第 2 次重练答对 -> 达标 2/2 正式移出
+    quiz.chooseKey(rightKeyOf());
+    expect(quiz.filters.verdict.requeueGraduated).toBe(true);
+    expect(quiz.filters.verdict.deferMaster).toBe(false);
+    expect(quiz.st.right[1]).toBe(1);
+    expect(quiz.st.wrong[1]).toBeFalsy();
+  });
+
+  it('B=3、n=2、M=3：答对升阶（3->6->12），答错退回 1 阶并缩短 n 倍（12->6）', async () => {
+    quiz.setRequeueBase(3);
+    quiz.setRequeueMultiplier(2);
+    quiz.setRequeueMaxRetries(3);
+    const ids = [1, ...Array.from({ length: 40 }, (_, i) => 11 + i)];
+    seedWrongSingles(ids);
+    quiz.setWrongSort('id');
+    quiz.setCollection('wrongRemain');
+    await whenIdle();
+
+    // 常规题答错 -> 0/3, gap=3
+    quiz.chooseKey(wrongKeyOf());
+    quiz.next();
+    quiz.next();
+    quiz.next(); // step 3 -> 0/3
+    expect(quiz.activeRequeue.level).toBe(0);
+
+    // 对 -> 1/3, gap=6 (step 3 -> 9)
+    quiz.chooseKey(rightKeyOf());
+    expect(quiz.filters.verdict.requeueLevel).toBe(1);
+    expect(quiz.filters.verdict.requeueGap).toBe(6);
+    for (let i = 0; i < 5; i++) quiz.next();
+    quiz.next(); // step 9 -> 1/3
+    expect(quiz.activeRequeue.level).toBe(1);
+
+    // 对 -> 2/3, gap=12 (step 9 -> 21)
+    quiz.chooseKey(rightKeyOf());
+    expect(quiz.filters.verdict.requeueLevel).toBe(2);
+    expect(quiz.filters.verdict.requeueGap).toBe(12);
+    for (let i = 0; i < 11; i++) quiz.next();
+    quiz.next(); // step 21 -> 2/3
+    expect(quiz.activeRequeue.level).toBe(2);
+
+    // 在 2/3 答错 -> 退回 1/3，间隔缩短 n 倍回 6 (step 21 -> 27)
+    quiz.chooseKey(wrongKeyOf());
+    expect(quiz.filters.verdict.requeueStepBack).toBe(true);
+    expect(quiz.filters.verdict.requeueLevel).toBe(1);
+    expect(quiz.filters.verdict.requeueGap).toBe(6);
+    for (let i = 0; i < 5; i++) {
+      quiz.next();
+      expect(quiz.activeRequeue).toBeNull();
+    }
+    quiz.next(); // step 27 -> 1/3
+    expect(quiz.activeRequeue.level).toBe(1);
+
+    // 对 -> 2/3, gap=12 (step 27 -> 39)
+    quiz.chooseKey(rightKeyOf());
+    expect(quiz.filters.verdict.requeueLevel).toBe(2);
+    expect(quiz.filters.verdict.requeueGap).toBe(12);
+    for (let i = 0; i < 11; i++) quiz.next();
+    quiz.next(); // step 39 -> 2/3
+    expect(quiz.activeRequeue.level).toBe(2);
+
+    // 对 -> 达标 3/3 正式移出
+    quiz.chooseKey(rightKeyOf());
+    expect(quiz.filters.verdict.requeueGraduated).toBe(true);
+    expect(quiz.st.right[1]).toBe(1);
+    expect(quiz.st.wrong[1]).toBeFalsy();
+  });
+
+  it('达标次数 M=1：答错重练答对 1 次直接毕业移出', async () => {
+    quiz.setRequeueBase(2);
+    quiz.setRequeueMaxRetries(1);
+    seedWrongSingles([1, 11, 12, 13, 14]);
+    quiz.setWrongSort('id');
+    quiz.setCollection('wrongRemain');
+    await whenIdle();
+
+    quiz.chooseKey(wrongKeyOf());
+    quiz.next();
+    quiz.next();
+    expect(quiz.activeRequeue.level).toBe(0);
+    expect(quiz.activeRequeue.target).toBe(1);
+
+    quiz.chooseKey(rightKeyOf());
+    expect(quiz.filters.verdict.requeueGraduated).toBe(true);
+    expect(quiz.st.right[1]).toBe(1);
+    expect(quiz.st.wrong[1]).toBeFalsy();
+  });
+
+  it('单步间隔钳位上限 200 题，防止超大参数溢出', async () => {
+    quiz.setRequeueBase(50);
+    quiz.setRequeueMultiplier(5);
+    quiz.setRequeueMaxRetries(5);
+    seedWrongSingles([1, 11, 12]);
+    quiz.setWrongSort('id');
+    quiz.setCollection('wrongRemain');
+    await whenIdle();
+
+    quiz.chooseKey(wrongKeyOf());
+    quiz.next();
+    quiz.next();
+    quiz.next(); // 到末尾强制弹出 id=1 (0/5)
+    expect(quiz.activeRequeue.level).toBe(0);
+
+    quiz.chooseKey(rightKeyOf());
+    expect(quiz.filters.verdict.requeueGap).toBe(200);
+  });
+
+  it('防死循环止损：单题在重练中累计答错 M+3 次后本轮不再重弹', async () => {
+    quiz.setRequeueBase(2);
+    quiz.setRequeueMaxRetries(1); // 止损阈值 = 1 + 3 = 4 次
+    const ids = [1, ...Array.from({ length: 16 }, (_, i) => 11 + i)];
+    seedWrongSingles(ids);
+    quiz.setWrongSort('id');
+    quiz.setCollection('wrongRemain');
+    await whenIdle();
+
+    quiz.chooseKey(wrongKeyOf());
+    for (let hit = 1; hit <= 4; hit++) {
+      quiz.next();
+      if (quiz.activeRequeue === null) quiz.next();
+      expect(quiz.activeRequeue).toBeTruthy();
+      expect(quiz.currentQuestion.id).toBe(1);
+      quiz.chooseKey(wrongKeyOf());
+      if (hit < 4) expect(quiz.filters.verdict.requeueStopped).toBe(false);
+      else expect(quiz.filters.verdict.requeueStopped).toBe(true);
+    }
+    // 止损后不再重弹
+    for (let i = 0; i < 4; i++) {
+      quiz.next();
+      expect(quiz.activeRequeue).toBeNull();
+    }
+    expect(quiz.st.wrong[1]).toBeTruthy();
   });
 
   it('末题不足间隔时不原地连出，短间隔重练答对后暂保留在剩余错题', async () => {
@@ -80,20 +217,15 @@ describe('剩余错题会话内间隔重刷', () => {
     quiz.setCollection('wrongRemain');
     await whenIdle();
 
-    const wrongKey = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon !== 'A').key;
-    quiz.chooseKey(wrongKey);
+    quiz.chooseKey(wrongKeyOf());
     quiz.next();
     expect(quiz.currentQuestion.id).toBe(11);
 
-    // 到第 2 题末尾：强制提前弹出 id=1 作为本轮结束前重练
     quiz.next();
     expect(quiz.activeRequeue).toBeTruthy();
     expect(quiz.currentQuestion.id).toBe(1);
-    expect(quiz.boxView.requeueTimes).toBe(1);
 
-    // 答对短间隔重练题后不立刻移出剩余错题，也不原地重复弹出，进入本轮结束页
-    const rightKey = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon === 'A').key;
-    quiz.chooseKey(rightKey);
+    quiz.chooseKey(rightKeyOf());
     expect(quiz.filters.verdict.deferMaster).toBe(true);
     expect(quiz.st.wrong[1]).toBeTruthy();
     expect(quiz.st.right[1]).toBeFalsy();
@@ -103,144 +235,135 @@ describe('剩余错题会话内间隔重刷', () => {
     expect(quiz.hasPendingWrongInPool()).toBe(true);
   });
 
-  it('重练答对后排到本轮末尾巩固，巩固答对才移出剩余错题', async () => {
-    seedWrongSingles([1, 11, 12, 13, 14]);
+  it('防扎堆：连续答错 2 题后，两道重练题之间至少隔 1 道正常题', async () => {
+    quiz.setRequeueBase(2);
+    seedWrongSingles([1, 11, 12, 13, 14, 15, 16]);
     quiz.setWrongSort('id');
     quiz.setCollection('wrongRemain');
     await whenIdle();
 
-    // 第 1 题答错 -> 排入重练
-    const wrongKey = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon !== 'A').key;
-    quiz.chooseKey(wrongKey);
-    quiz.next(); // -> 11
-    quiz.next(); // -> 12
+    quiz.chooseKey(wrongKeyOf()); // id=1, dueStep=2
+    quiz.next(); // -> 11, step=1
+    quiz.chooseKey(wrongKeyOf()); // id=11, dueStep=3
+
     quiz.next(); // -> 重练 id=1
-    expect(quiz.activeRequeue.kind).toBe('retry');
     expect(quiz.currentQuestion.id).toBe(1);
 
-    // 重练答对 -> 不立刻标已掌握，排到末尾巩固
-    const rightKey1 = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon === 'A').key;
-    quiz.chooseKey(rightKey1);
-    expect(quiz.filters.verdict.deferMaster).toBe(true);
-    expect(quiz.st.wrong[1]).toBeTruthy();
-    expect(quiz.st.right[1]).toBeFalsy();
+    quiz.next(); // 必回正常题
+    expect(quiz.activeRequeue).toBeNull();
+    expect(quiz.currentQuestion.id).toBe(12);
 
-    // 刷完剩余常规题 13、14 -> 末尾弹出巩固 id=1
-    quiz.next(); // -> 13
-    expect(quiz.activeRequeue).toBeNull();
-    expect(quiz.currentQuestion.id).toBe(13);
-    quiz.next(); // -> 14
-    expect(quiz.activeRequeue).toBeNull();
-    expect(quiz.currentQuestion.id).toBe(14);
-    quiz.next(); // -> 末尾巩固 id=1
+    quiz.next(); // 再弹 id=11
     expect(quiz.activeRequeue).toBeTruthy();
-    expect(quiz.activeRequeue.kind).toBe('consolidate');
-    expect(quiz.boxView.requeueKind).toBe('consolidate');
+    expect(quiz.currentQuestion.id).toBe(11);
+  });
+
+  it('未作答的重练题按上一题回看时放回队头，不会丢题', async () => {
+    quiz.setRequeueBase(2);
+    seedWrongSingles([1, 11, 12, 13, 14]);
+    quiz.setWrongSort('id');
+    quiz.setCollection('wrongRemain');
+    await whenIdle();
+
+    quiz.chooseKey(wrongKeyOf());
+    quiz.next();
+    quiz.next();
     expect(quiz.currentQuestion.id).toBe(1);
 
-    // 巩固答对 -> 正式移出剩余错题
-    const rightKey2 = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon === 'A').key;
-    quiz.chooseKey(rightKey2);
-    expect(quiz.filters.verdict.deferMaster).toBe(false);
-    expect(quiz.st.right[1]).toBe(1);
-    expect(quiz.st.wrong[1]).toBeFalsy();
-    quiz.next();
+    quiz.prev();
     expect(quiz.activeRequeue).toBeNull();
-    expect(quiz.filters.roundEnded).toBe(true);
-  });
 
-  it('末尾巩固答错后留在剩余错题，不无限重弹', async () => {
-    seedWrongSingles([1, 11, 12, 13, 14]);
-    quiz.setWrongSort('id');
-    quiz.setCollection('wrongRemain');
-    await whenIdle();
-
-    const wrongKey1 = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon !== 'A').key;
-    quiz.chooseKey(wrongKey1);
     quiz.next();
-    quiz.next();
-    quiz.next(); // -> 重练 id=1
-    const rightKey = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon === 'A').key;
-    quiz.chooseKey(rightKey);
-    quiz.next(); // -> 13
-    quiz.next(); // -> 14
-    quiz.next(); // -> 末尾巩固 id=1
-    expect(quiz.activeRequeue.kind).toBe('consolidate');
-
-    const wrongKey2 = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon !== 'A').key;
-    quiz.chooseKey(wrongKey2);
-    expect(quiz.filters.verdict.consolidateWrong).toBe(true);
-    expect(quiz.st.wrong[1]).toBeTruthy();
-    expect(quiz.st.right[1]).toBeFalsy();
-    quiz.next();
-    expect(quiz.activeRequeue).toBeNull();
-    expect(quiz.filters.roundEnded).toBe(true);
-  });
-
-  it('手动标为已掌握会取消该题的末尾巩固', async () => {
-    seedWrongSingles([1, 11, 12, 13, 14]);
-    quiz.setWrongSort('id');
-    quiz.setCollection('wrongRemain');
-    await whenIdle();
-
-    const wrongKey = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon !== 'A').key;
-    quiz.chooseKey(wrongKey);
-    quiz.next();
-    quiz.next();
-    quiz.next(); // -> 重练 id=1
-    const rightKey = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon === 'A').key;
-    quiz.chooseKey(rightKey);
-    quiz.markMastered(quiz.currentQuestion);
-    quiz.next(); // -> 13
-    quiz.next(); // -> 14
-    quiz.next(); // -> 结束页（不再巩固 id=1）
-    expect(quiz.activeRequeue).toBeNull();
-    expect(quiz.filters.roundEnded).toBe(true);
-  });
-
-  it('重练与巩固出题时会重新打乱选项，且正确选项字母与上一次不同', async () => {
-    seedWrongSingles([1, 11, 12, 13, 14]);
-    quiz.setWrongSort('id');
-    quiz.setCollection('wrongRemain');
-    await whenIdle();
-
-    const firstRightKey = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon === 'A').key;
-    const wrongKey = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon !== 'A').key;
-    quiz.chooseKey(wrongKey);
-    // 刚判完时当前题选项不能原地跳动
-    expect(quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon === 'A').key).toBe(firstRightKey);
-
-    quiz.next(); // -> 11
-    quiz.next(); // -> 12
-    quiz.next(); // -> 重练 id=1
+    expect(quiz.activeRequeue).toBeTruthy();
     expect(quiz.currentQuestion.id).toBe(1);
-    const retryRightKey = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon === 'A').key;
+  });
+
+  it('重练与升阶巩固出题时会重新打乱选项，且正确选项字母与上一次不同', async () => {
+    quiz.setRequeueBase(3);
+    seedWrongSingles([1, 11, 12, 13, 14, 15, 16, 17, 18]);
+    quiz.setWrongSort('id');
+    quiz.setCollection('wrongRemain');
+    await whenIdle();
+
+    const firstRightKey = rightKeyOf();
+    quiz.chooseKey(wrongKeyOf());
+    expect(rightKeyOf()).toBe(firstRightKey);
+
+    quiz.next();
+    quiz.next();
+    quiz.next(); // -> 0/2
+    const retryRightKey = rightKeyOf();
     expect(retryRightKey).not.toBe(firstRightKey);
 
     quiz.chooseKey(retryRightKey);
-    quiz.next(); // -> 13
-    quiz.next(); // -> 14
-    quiz.next(); // -> 巩固 id=1
-    expect(quiz.activeRequeue.kind).toBe('consolidate');
-    const consolidateRightKey = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon === 'A').key;
-    expect(consolidateRightKey).not.toBe(retryRightKey);
+    for (let i = 0; i < 5; i++) quiz.next();
+    quiz.next(); // -> 1/2
+    expect(quiz.activeRequeue.level).toBe(1);
+    expect(rightKeyOf()).not.toBe(retryRightKey);
   });
 
   it('关闭选项乱序时重练保持原选项顺序', async () => {
+    quiz.setRequeueBase(3);
     quiz.setShuffleOptions(false);
     seedWrongSingles([1, 11, 12]);
     quiz.setWrongSort('id');
     quiz.setCollection('wrongRemain');
     await whenIdle();
 
-    const firstRightKey = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon === 'A').key;
-    expect(firstRightKey).toBe('A');
-    const wrongKey = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon !== 'A').key;
-    quiz.chooseKey(wrongKey);
+    expect(rightKeyOf()).toBe('A');
+    quiz.chooseKey(wrongKeyOf());
     quiz.next();
     quiz.next();
-    quiz.next(); // -> 重练 id=1
-    expect(quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon === 'A').key).toBe('A');
+    quiz.next();
+    expect(rightKeyOf()).toBe('A');
+  });
+
+  it('手动标为已掌握会取消该题的后续重练', async () => {
+    quiz.setRequeueBase(2);
+    seedWrongSingles([1, 11, 12, 13, 14]);
+    quiz.setWrongSort('id');
+    quiz.setCollection('wrongRemain');
+    await whenIdle();
+
+    quiz.chooseKey(wrongKeyOf());
+    quiz.next();
+    quiz.next();
+    quiz.chooseKey(rightKeyOf());
+    quiz.markMastered(quiz.currentQuestion);
+    quiz.next(); // -> 12
+    quiz.next(); // -> 13
+    quiz.next(); // -> 14
+    quiz.next(); // -> 结束页（不再重练 id=1）
+    expect(quiz.activeRequeue).toBeNull();
+    expect(quiz.filters.roundEnded).toBe(true);
+  });
+
+  it('多选集合生效，且背题模式与关闭重练时清空不触发', async () => {
+    quiz.setRequeueBase(2);
+    quiz.setRequeueCollections(['remain', 'hot']);
+    quiz.setTypeChecked('single', true);
+    quiz.setCollection('all');
+    await whenIdle();
+
+    quiz.chooseKey(wrongKeyOf());
+    quiz.next();
+    quiz.next();
+    expect(quiz.activeRequeue).toBeNull();
+
+    quiz.setCollection('remain');
+    await whenIdle();
+    const id = quiz.currentQuestion.id;
+    quiz.chooseKey(wrongKeyOf());
+    quiz.next();
+    quiz.next();
+    expect(quiz.activeRequeue).toBeTruthy();
+    expect(quiz.currentQuestion.id).toBe(id);
+
+    quiz.applyModeSwitch('mem');
+    await whenIdle();
+    expect(quiz.activeRequeue).toBeNull();
+    quiz.next();
+    expect(quiz.activeRequeue).toBeNull();
   });
 
   it('只有 1 道错题时不会原地无限重弹同一题', async () => {
@@ -249,24 +372,9 @@ describe('剩余错题会话内间隔重刷', () => {
     quiz.setCollection('wrongRemain');
     await whenIdle();
 
-    const wrongKey = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon !== 'A').key;
-    quiz.chooseKey(wrongKey);
+    quiz.chooseKey(wrongKeyOf());
     quiz.next();
     expect(quiz.activeRequeue).toBeNull();
     expect(quiz.filters.roundEnded).toBe(true);
-  });
-
-  it('切换集合或重刷时清空重练队列', async () => {
-    seedWrongSingles([1, 11, 12]);
-    quiz.setWrongSort('id');
-    quiz.setCollection('wrongRemain');
-    await whenIdle();
-
-    const wrongKey = quiz.displayOptionsOf(quiz.currentQuestion).find(o => o.canon !== 'A').key;
-    quiz.chooseKey(wrongKey);
-    quiz.setCollection('all');
-    await whenIdle();
-    quiz.next();
-    expect(quiz.activeRequeue).toBeNull();
   });
 });

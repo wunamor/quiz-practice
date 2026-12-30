@@ -1,5 +1,9 @@
 // 云同步回归：健康探测门禁、登录态、同步/冲突三选一、管理员操作、自动备份。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mount } from '@vue/test-utils';
+import { nextTick } from 'vue';
+import CloudPanel from '../components/CloudPanel.vue';
+import { getApiAdapter, setApiAdapter } from '../apis/index.js';
 import { setupApp } from './helpers/harness.js';
 import { whenIdle } from './helpers/quizTestProbes.js';
 import { useQuizStore, resetQuizModuleForTest } from '../stores/quiz.js';
@@ -260,6 +264,80 @@ describe('账号设置与管理员', () => {
     window.__setConfirm(true);
     await cloud.adminToggleStatus(cloud.users[0].id, 'active');
     expect(cloud.users[0].status).toBe('disabled');
+  });
+
+  it('默认只查总数不加载全部用户，支持搜索与限量', async () => {
+    expect(cloud.users.length).toBe(0);
+    expect(cloud.usersTotalAll).toBe(0);
+    for (let i = 1; i <= 12; i++) {
+      await cloud.adminCreateUser(`stu_${String(i).padStart(2, '0')}`, 'passw0rd!', 5);
+    }
+    expect(cloud.usersTotalAll).toBe(12);
+    cloud.clearAdminUserSearch();
+    expect(cloud.users.length).toBe(0);
+    expect(cloud.userSearchKw).toBe('');
+    await cloud.searchAdminUsers('STU_');
+    expect(cloud.usersTotal).toBe(12);
+    expect(cloud.users.length).toBe(10);
+    expect(cloud.usersHasMore).toBe(true);
+    await cloud.searchAdminUsers('stu_03');
+    expect(cloud.usersTotal).toBe(1);
+    expect(cloud.users.length).toBe(1);
+    expect(cloud.users[0].username).toBe('stu_03');
+    expect(cloud.usersHasMore).toBe(false);
+    const searchCall = env.api.calls.filter(c => c.path.endsWith('/admin/users') && c.method === 'GET').pop();
+    expect(searchCall.query.kw).toBe('stu_03');
+    expect(searchCall.query.limit).toBe('10');
+  });
+
+  it('兼容忽略 kw/limit 的旧版后端：前端兜底隐藏、筛选并限量', async () => {
+    const legacyUsers = Array.from({ length: 12 }, (_, i) => ({
+      id: i + 1, username: `legacy_${String(i + 1).padStart(2, '0')}`, role: 'user',
+      status: 'active', used_bytes: 0, quota_bytes: 5 * 1048576,
+    }));
+    const realAdapter = getApiAdapter();
+    setApiAdapter(Object.assign({}, realAdapter, {
+      listUsers: async () => ({ users: legacyUsers }),
+      listInvites: async () => ({ invites: [] }),
+    }));
+    try {
+      cloud.clearAdminUserSearch();
+      await cloud.loadAdmin();
+      expect(cloud.users.length).toBe(0);
+      expect(cloud.usersTotalAll).toBe(12);
+      await cloud.searchAdminUsers('LEGACY_');
+      expect(cloud.usersTotal).toBe(12);
+      expect(cloud.users.length).toBe(10);
+      expect(cloud.usersHasMore).toBe(true);
+      await cloud.searchAdminUsers('legacy_07');
+      expect(cloud.usersTotal).toBe(1);
+      expect(cloud.users[0].username).toBe('legacy_07');
+      expect(cloud.usersHasMore).toBe(false);
+    } finally {
+      setApiAdapter(realAdapter);
+    }
+  });
+
+  it('CloudPanel 搜索框默认隐藏用户列表，支持防抖搜索与清空', async () => {
+    await cloud.adminCreateUser('alice_01', 'passw0rd!', 5);
+    await cloud.adminCreateUser('bob_01', 'passw0rd!', 5);
+    cloud.clearAdminUserSearch();
+    const w = mount(CloudPanel);
+    await nextTick();
+    expect(w.findAll('#cloudUserList .cloud-user-card').length).toBe(0);
+    expect(w.find('#cloudUserList').text()).toContain('共 2 位用户，输入用户名搜索查看');
+    const input = w.find('#caUserSearch');
+    await input.setValue('ali');
+    vi.advanceTimersByTime(260);
+    await whenIdle();
+    await nextTick();
+    expect(w.findAll('#cloudUserList .cloud-user-card').length).toBe(1);
+    expect(w.find('#cloudUserList').text()).toContain('alice_01');
+    await w.find('#caUserSearchClear').trigger('click');
+    await nextTick();
+    expect(w.findAll('#cloudUserList .cloud-user-card').length).toBe(0);
+    expect(w.find('#caUserSearch').element.value).toBe('');
+    w.unmount();
   });
 });
 

@@ -7,9 +7,15 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../云端存储/lib/app.js';
+import { hashPassword } from '../云端存储/lib/auth.js';
 import { createService, loadConfig } from '../云端存储/lib/service.js';
 import { importBanks } from '../云端存储/scripts/import_questions.mjs';
 import { createMemoryRepository } from '../云端存储/自测/memory-repository.js';
+
+const LOCAL_TEST_USER = String(process.env.LOCAL_TEST_USER || 'test').trim().toLowerCase() || 'test';
+const LOCAL_TEST_PASS = String(process.env.LOCAL_TEST_PASS || 'test1234');
+const DEFAULT_REMOTE_API = String(process.env.LOCAL_CLOUD_API || 'https://api.774822.xyz/api/cloud').replace(/\/+$/, '');
+const REMOTE_ORIGIN = String(process.env.LOCAL_CLOUD_ORIGIN || 'https://quiz.774822.xyz');
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const COURSE_ROOT = path.resolve(HERE, '..');
@@ -19,20 +25,22 @@ const REGISTRY_PATH = path.join(QUESTIONS_ROOT, '_科目索引.json');
 const QUIZ_DIR = path.join(COURSE_ROOT, '_部署', 'quiz');
 const DEFAULT_PORT = 8765;
 
-// 解析命令行参数：--port 指定起始端口（0 为随机端口），--open 启动后打开默认浏览器。
+// 解析命令行参数：--port 指定起始端口（0 为随机端口），--open 启动后打开默认浏览器，--local-cloud 切换为纯内存云账号。
 function parseArgs(argv) {
-  const opts = {port: DEFAULT_PORT, open: false};
+  const opts = {port: DEFAULT_PORT, open: false, localCloud: false};
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--open') {
       opts.open = true;
+    } else if (arg === '--local-cloud') {
+      opts.localCloud = true;
     } else if (arg === '--port' || arg.startsWith('--port=')) {
       const raw = arg === '--port' ? argv[++i] : arg.slice('--port='.length);
       const n = Number(raw);
       if (!Number.isInteger(n) || n < 0 || n > 65535) throw new Error('--port 需为 0–65535 的整数');
       opts.port = n;
     } else if (arg === '--help' || arg === '-h') {
-      console.log('用法：node local_preview_server.mjs [--port 8765] [--open]');
+      console.log('用法：node local_preview_server.mjs [--port 8765] [--open] [--local-cloud]');
       process.exit(0);
     } else {
       throw new Error('未知参数：' + arg);
@@ -174,23 +182,82 @@ function openBrowser(url) {
   }
 }
 
-// 启动本地后端：从本地题库导入内存仓库，不读取 .env、不连接 MySQL。
-async function createLocalBackend() {
-  const repository = createMemoryRepository();
+// 启动本地后端：复用传入的内存仓库导入本地题库，不读取 .env、不连接 MySQL。
+// 首次创建仓库时预置本地测试账号（仅内存，重启清空，避免污染线上账号）。
+async function createLocalBackend(existingRepo) {
+  const repository = existingRepo || createMemoryRepository();
+  const config = loadConfig({COOKIE_INSECURE: '1', ALLOWED_ORIGINS: ''});
+  if (!existingRepo && await repository.countUsers() === 0) {
+    const passwordHash = await hashPassword(LOCAL_TEST_PASS);
+    await repository.createUser({
+      username: LOCAL_TEST_USER,
+      passwordHash,
+      role: 'admin',
+      quotaBytes: config.defaultQuotaBytes,
+      status: 'active',
+      nowMs: Date.now(),
+    });
+  }
   const imported = await importBanks({
     repository,
     registryPath: REGISTRY_PATH,
     questionsRoot: QUESTIONS_ROOT,
     log: () => {},
   });
-  const config = loadConfig({COOKIE_INSECURE: '1', ALLOWED_ORIGINS: ''});
   const service = createService({repository, config});
   const app = createApp({service, config});
-  return {app, imported};
+  return {app, imported, repository};
 }
 
-// 处理一个 HTTP 请求：首页跳 /quiz/，静态页改写 API 基址，/api/cloud 走本地后端。
-function createRequestHandler(getApp, controls) {
+// 读取 HTTP 请求体（用于反向代理转发到线上云同步服务）。
+function readRawBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on('data', c => chunks.push(c));
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+// 改写线上 Set-Cookie，使其能在 http://127.0.0.1 本地预览源下正常保存与回传。
+function rewriteLocalCookie(cookie) {
+  return String(cookie || '')
+    .replace(/;\s*Domain=[^;]*/gi, '')
+    .replace(/;\s*Secure/gi, '')
+    .replace(/;\s*SameSite=None/gi, '; SameSite=Lax');
+}
+
+// 将非题库类 /api/cloud/* 请求透明代理到线上云同步 API，实现「本地题库 + 线上账号同步互通」。
+async function proxyToRemoteCloud(req, res, subPath, search) {
+  const targetUrl = DEFAULT_REMOTE_API + subPath + (search || '');
+  const method = String(req.method || 'GET').toUpperCase();
+  const headers = {};
+  if (req.headers['cookie']) headers['Cookie'] = req.headers['cookie'];
+  if (req.headers['content-type']) headers['Content-Type'] = req.headers['content-type'];
+  if (req.headers['accept']) headers['Accept'] = req.headers['accept'];
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) headers['Origin'] = REMOTE_ORIGIN;
+  const init = {method, headers};
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    const raw = await readRawBody(req);
+    if (raw.length) init.body = raw;
+  }
+  const upstream = await fetch(targetUrl, init);
+  const respHeaders = {'Cache-Control': 'no-store'};
+  const ct = upstream.headers.get('content-type');
+  if (ct) respHeaders['Content-Type'] = ct;
+  const setCookies = typeof upstream.headers.getSetCookie === 'function'
+    ? upstream.headers.getSetCookie()
+    : (upstream.headers.get('set-cookie') ? [upstream.headers.get('set-cookie')] : []);
+  if (setCookies.length) respHeaders['Set-Cookie'] = setCookies.map(rewriteLocalCookie);
+  const buf = Buffer.from(await upstream.arrayBuffer());
+  respHeaders['Content-Length'] = buf.length;
+  res.writeHead(upstream.status, respHeaders);
+  res.end(buf);
+}
+
+// 处理一个 HTTP 请求：首页跳 /quiz/，静态页改写 API 基址；题库走本地内存仓库，云账号默认直连线上（可 --local-cloud 切回内存）。
+function createRequestHandler(getApp, controls, opts) {
+  const useRemoteCloud = !(opts && opts.localCloud);
   return (req, res) => {
     const rawUrl = req.url || '/';
     const parsed = new URL(rawUrl, 'http://127.0.0.1');
@@ -207,7 +274,7 @@ function createRequestHandler(getApp, controls) {
       return;
     }
     if (req.method === 'GET' && pathname === '/__local') {
-      const panel = renderLocalPanelHtml();
+      const panel = renderLocalPanelHtml(useRemoteCloud);
       res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store'});
       res.end(panel);
       return;
@@ -222,6 +289,11 @@ function createRequestHandler(getApp, controls) {
       Promise.resolve(controls.rebuildAndReload())
         .then(info => sendJson(res, 200, Object.assign({ok: true}, info)))
         .catch(err => sendJson(res, err && err.code === 'BUSY' ? 409 : 500, {ok: false, error: err && err.message ? err.message : String(err)}));
+      return;
+    }
+    if (req.method === 'POST' && pathname === '/__local/restart') {
+      sendJson(res, 200, {ok: true, message: '正在重启服务进程…'});
+      setTimeout(() => controls.restartProcess(), 120);
       return;
     }
     if (req.method === 'GET' && (pathname === '/quiz/' || pathname === '/quiz/index.html')) {
@@ -249,12 +321,20 @@ function createRequestHandler(getApp, controls) {
       res.end();
       return;
     }
-    if (pathname === '/api/cloud/health' && req.method === 'GET') {
-      // 本地预览关闭云同步/登录入口，避免把内存仓库误当线上账号系统。
-      sendJson(res, 200, {ok: false, local: true});
-      return;
-    }
     if (pathname === '/api/cloud' || pathname.startsWith('/api/cloud/')) {
+      const subPath = pathname.slice('/api/cloud'.length) || '/';
+      // 题库/标签/索引/模考始终读取本地最新磁盘数据；账号与学习记录默认透明代理到线上云同步服务。
+      const isLocalBankRoute = subPath === '/subjects' || subPath.startsWith('/subjects/');
+      if (useRemoteCloud && !isLocalBankRoute) {
+        proxyToRemoteCloud(req, res, subPath, parsed.search).catch((err) => {
+          if (!res.headersSent) {
+            sendJson(res, 502, {ok: false, error: 'proxy_error', message: '连接线上云同步失败：' + (err && err.message ? err.message : err)});
+          } else {
+            res.end();
+          }
+        });
+        return;
+      }
       const app = getApp();
       Promise.resolve(app(req, res)).catch((err) => {
         if (!res.headersSent) {
@@ -271,7 +351,10 @@ function createRequestHandler(getApp, controls) {
 }
 
 // 本地控制页（/__local）：提供网页按钮触发题库重载/前端重建，不改动 _部署\quiz\index.html。
-function renderLocalPanelHtml() {
+function renderLocalPanelHtml(useRemoteCloud) {
+  const cloudNote = useRemoteCloud
+    ? `<p>云同步模式：已直连线上（<b>${DEFAULT_REMOTE_API}</b>），可直接使用线上账号登录；本地题库仍读磁盘。</p>`
+    : `<p>本地云同步测试账号：<b>${LOCAL_TEST_USER}</b> / <b>${LOCAL_TEST_PASS}</b>（仅内存，重启即清空）</p>`;
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -293,10 +376,12 @@ function renderLocalPanelHtml() {
 <body>
   <div class="card">
     <h1>期末刷题本地预览 · 快速重启</h1>
-    <p>仅作用于当前本地预览内存服务，不影响线上站点与正式题库文件。</p>
+    <p>仅作用于当前本地预览内存服务，不影响线上正式题库文件。</p>
+    ${cloudNote}
     <div class="btns">
       <button id="reload" class="primary">↻ 重载本地题库</button>
       <button id="rebuild">🛠 重建前端并重载</button>
+      <button id="restart">⟳ 重启整个服务</button>
       <a class="btn" href="/quiz/" target="_blank" rel="noopener">打开刷题页</a>
     </div>
     <pre id="log">就绪。</pre>
@@ -305,8 +390,9 @@ function renderLocalPanelHtml() {
 const log = document.getElementById('log');
 const btnReload = document.getElementById('reload');
 const btnRebuild = document.getElementById('rebuild');
+const btnRestart = document.getElementById('restart');
 async function call(path, label) {
-  btnReload.disabled = btnRebuild.disabled = true;
+  btnReload.disabled = btnRebuild.disabled = btnRestart.disabled = true;
   log.textContent = label + '…';
   try {
     const r = await fetch(path, {method: 'POST'});
@@ -316,18 +402,20 @@ async function call(path, label) {
   } catch (e) {
     log.textContent = label + '失败：' + e.message;
   } finally {
-    btnReload.disabled = btnRebuild.disabled = false;
+    btnReload.disabled = btnRebuild.disabled = btnRestart.disabled = false;
   }
 }
 btnReload.onclick = () => call('/__local/reload', '重载本地题库');
 btnRebuild.onclick = () => call('/__local/rebuild', '重建前端并重载');
+btnRestart.onclick = () => call('/__local/restart', '重启整个服务（需经 启动刷题.cmd 启动）');
 </script>
 </body>
 </html>`;
 }
 
 const BUILD_TIMEOUT_MS = 180000;
-const HOTKEY_HINT = '快捷键：[R] 快速重载题库  [B] 重建前端并重载  [O] 打开浏览器  [Q/Ctrl+C] 停止  [Enter] 查看状态';
+const RESTART_EXIT_CODE = 42;
+const HOTKEY_HINT = '快捷键：[R] 快速重载题库  [B] 重建前端并重载  [S] 重启服务  [O] 打开浏览器  [Q/Ctrl+C] 停止  [Enter] 查看状态';
 
 function nowTag() {
   return '[' + new Date().toLocaleTimeString('zh-CN', {hour12: false}) + ']';
@@ -437,6 +525,8 @@ function bindHotkeys(url, controls, shutdown) {
           ensureRaw();
           console.log(HOTKEY_HINT);
         });
+    } else if (norm === 's') {
+      controls.restartProcess();
     } else if (norm === 'o') {
       console.log(`${nowTag()} [OK] 正在打开浏览器：${url}`);
       openBrowser(url);
@@ -456,9 +546,9 @@ async function main() {
   if (!htmlCheck) throw new Error('本地预览页为空');
   let busy = false;
   const summarize = (imp) => {
-    const count = (imp && imp.summary || []).filter(s => s.status === 'active' && s.total > 0).length;
-    const total = (imp && imp.totals) ? imp.totals.inserted : 0;
-    return `已装载 ${count} 个 active 科目，共 ${total} 题`;
+    const active = (imp && imp.summary || []).filter(s => s.status === 'active' && s.total > 0);
+    const total = active.reduce((sum, s) => sum + (Number(s.total) || 0), 0);
+    return `已装载 ${active.length} 个 active 科目，共 ${total} 题`;
   };
   const controls = {
     isBusy() { return busy; },
@@ -466,7 +556,8 @@ async function main() {
       if (busy) throw busyError();
       busy = true;
       try {
-        current = await createLocalBackend();
+        // 复用同一内存仓库：重载题库时保留测试账号登录态与已同步记录。
+        current = await createLocalBackend(current.repository);
         return {message: summarize(current.imported), totals: current.imported && current.imported.totals};
       } finally { busy = false; }
     },
@@ -475,31 +566,40 @@ async function main() {
       busy = true;
       try {
         await runStaticBuild();
-        current = await createLocalBackend();
+        current = await createLocalBackend(current.repository);
         return {message: '前端已重建，' + summarize(current.imported), totals: current.imported && current.imported.totals};
       } finally { busy = false; }
     },
+    restartProcess() {
+      shutdown(RESTART_EXIT_CODE);
+    },
   };
-  const server = http.createServer(createRequestHandler(() => current.app, controls));
+  const server = http.createServer(createRequestHandler(() => current.app, controls, opts));
   const port = await listenWithFallback(server, opts.port);
   const url = `http://127.0.0.1:${port}/quiz/`;
   const panelUrl = `http://127.0.0.1:${port}/__local`;
   console.log(summarize(current.imported));
   console.log('期末刷题本地预览已启动：' + url);
+  if (opts.localCloud) {
+    console.log(`本地云同步测试账号：${LOCAL_TEST_USER} / ${LOCAL_TEST_PASS}（纯内存模式，重启即清空）`);
+  } else {
+    console.log('云同步已直连线上：' + DEFAULT_REMOTE_API + '（本地题库仍读磁盘，加 --local-cloud 可切回纯内存）');
+  }
   console.log('快速重启控制页（网页按钮）：' + panelUrl);
   console.log('当前显示的是本工作区未发布版本（本地题库 + 本地页面）；关闭本窗口或按 Ctrl+C 停止。');
   if (opts.open) openBrowser(url);
 
   let closing = false;
   let restoreStdin = () => {};
-  const shutdown = () => {
+  const shutdown = (exitCode = 0) => {
     if (closing) return;
     closing = true;
     restoreStdin();
-    console.log(`\n${nowTag()} 正在停止本地预览服务…`);
-    server.close(() => process.exit(0));
+    const label = exitCode === RESTART_EXIT_CODE ? '正在重启本地预览服务…' : '正在停止本地预览服务…';
+    console.log(`\n${nowTag()} ${label}`);
+    server.close(() => process.exit(exitCode));
     if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
-    setTimeout(() => process.exit(0), 500).unref();
+    setTimeout(() => process.exit(exitCode), 500).unref();
   };
   restoreStdin = bindHotkeys(url, controls, shutdown);
   process.on('SIGINT', shutdown);

@@ -169,9 +169,13 @@ export const useViewStore = defineStore('view', {
       this.progWidth = (100 * orderPos / Math.max(1, totalCount)) + '%';
       const q = cur || {};
       const locked = host && typeof host.isJudgeLocked === 'function' ? host.isJudgeLocked(cur) : false;
-      const requeueTimes = host && typeof host.getRequeueTimes === 'function' ? host.getRequeueTimes() : 0;
-      const requeueKind = host && typeof host.getRequeueKind === 'function' ? host.getRequeueKind() : '';
-      const vm = questionView(cur, m, this.viewCtx({ locked, requeueTimes, requeueKind, draft: (st.notes || {})[q.id] || '' }));
+      const rqProg = host && typeof host.getRequeueProgress === 'function' ? host.getRequeueProgress() : null;
+      const vm = questionView(cur, m, this.viewCtx({
+        locked,
+        requeueLevel: rqProg ? rqProg.level : -1,
+        requeueTarget: rqProg ? rqProg.target : 0,
+        draft: (st.notes || {})[q.id] || '',
+      }));
       if (b.moreError) vm.moreError = moreErrorCardView(b.moreError.message || '请重试');
       this.boxView = vm;
       bank.maybePrefetch();

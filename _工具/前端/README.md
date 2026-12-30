@@ -26,8 +26,8 @@
 ├── routers\index.js        /、模式预设、fallback 都指向 QuizView
 ├── layouts\AppLayout.vue   header + 进度条 + 轻提示 + 抽屉遮罩 + main + 弹窗层
 ├── views\QuizView.vue      页面装配、全局快捷键、焦点、resize/scroll/popstate
-├── components\             TopBar / SettingsPanel / FilterPanel / CloudPanel / ContextBar /
-│                           QuestionPanel / ExamPanel / RichText + 8 个弹窗组件 + GearIcon
+├── components\             TopBar / SettingsPanel / PracticeSettingsDialog / FilterPanel / CloudPanel /
+│                           RecordDialog / ContextBar / QuestionPanel / ExamPanel / RichText + 其他弹窗组件 + GearIcon / LogoIcon / HelpTip
 ├── composables\useShortcuts.js  键盘处理（顺序照抄旧模板）
 ├── stores\                 见「三」的拆分说明（12 个 store + 1 个宿主桥）：
 │   ├── catalog / progress / filters / ui / cloud   叶子 store（cloud 含自动云同步）
@@ -92,7 +92,11 @@
    - 上次答题科目：`utils\constants.js` 的 `LAST_SUBJECT_KEY` = `xxtquiz::last-subject`；`utils\runtime.js` 提供 `readLastSubjectKey()` / `writeLastSubjectKey(key)`（异常静默回退、空值不写）。`switchSubject()` 的同科分支与完成切换都会写入；不进入 `st` / 备份 / 云同步。
    - 根跳转页：`build_quiz.py` 生成的 `_部署\index.html` 在 `location.search || location.hash` 存在时原样转发 `/quiz/ + search + hash`；否则读取 `xxtquiz::last-subject` 并跳 `/quiz/?subject=<encodeURIComponent(key)>`，无记录/异常回退 `/quiz/`；保留 `meta refresh` 兜底。
    - 剩余题手动加错题集：`markStar(q)` 在 `collection === 'remain'` 时调用 `filters.sessionKeptAdd(activeKey, q.id)`（`toggleWrongSet` / `S` / 星标均走此处），当前会话翻页返回仍可见；`sessionKept` 不持久化，刷新后按错题规则移出。`resetQuizModuleForTest()` 清空会话保留集以便测试隔离。
-   - 设置下拉框去双层边框：`FilterPanel.vue` 的 `#cfgAnswerMode` / `#cfgSyncEvery` 外层标签用 `label.filter-select`（无 border/background），复选框 `#cfgDropWrong` / `#cfgAutoSync` 保留 `.chk`；桌面设置面板与移动端抽屉共用。
+   - 设置下拉框去双层边框：下拉框外层标签用 `label.filter-select`（无 border/background），复选框保留 `.chk`；桌面设置面板与移动端抽屉共用。原 `FilterPanel.vue` 里的刷题设置 / 自动备份 / 云同步随后迁出（见第 9 条）。
+9. **设置拆分 / 错题间隔重练 / 管理员用户搜索（2026-12-30）**：
+   - **设置入口**：桌面齿轮菜单 `#pcSettingsMenu` 三项——`#pcPracticeEntry`「刷题设置」、`#pcUiEntry`「界面显示」、`#pcRecordEntry`「备份与同步」；移动抽屉同样提供「刷题设置 → 打开」与「备份与同步 → 打开」。`FilterPanel.vue` 只保留筛选；`#cfgAnswerMode` / `#cfgShuffleOptions` / `#cfgDropWrong` / 错题间隔重练参数全部在 `PracticeSettingsDialog.vue`（`ui.modal === 'practice'`）；`#cfgAutoSync` / `#cfgSyncEvery` / `#syncNowBtn` / 本地导出导入 / 快照 / 错题集导出清空 / 内嵌 `CloudPanel` 全部在 `RecordDialog.vue`（标题「备份与同步」，`ui.modal === 'record'`）。顶栏 `TopBar.vue` / `SettingsPanel.vue` 新增 `#syncBtn` 手动同步图标（`data-rec="sync"`，调用 `quiz.syncNowAction()`，`cloud.busy` 时禁用并显示 `is-syncing`）。
+   - **错题间隔重练（仅刷题模式生效，背题/模考不触发）**：`stores/quiz.js` 模块级内存态 `requeueQueue / requeueStats / requeueStep / requeueEndPending`（刷新/切科/切集合/改筛选/重置清空，`resetQuizModuleForTest()` 一并清空）。常规题答错按 `opts.requeueCollections` 判断是否入队（`level=0`，`dueStep=step+B`）；重练答对 `level+1`，达到 `M=requeueMaxRetries` 才正式毕业并写 `right`/按 `dropWrongOnCorrect` 清 `wrong`（未达标用 `deferMaster=true` 延迟入账），否则按 `B × n^level`（上限 200）重新排入；重练答错 `level` 退 1 阶（最低 0）且间隔缩短 n 倍，单题单会话累计答错 `M+3` 次本轮止损；重练与常规题之间至少隔 1 道正常题，末尾排空可连续。重练/巩固题切到当前题面时重新洗牌选项，`QuestionPanel.vue` 渲染 `data-ui="requeueBadge"`「↺ 重练 / 巩固 级别/目标」。参数合法性由 `utils\storage\core.js: normalizeOpts()` 兜底（`requeueBase` 1–50 默认 6、`requeueMultiplier` 1–5 默认 2、`requeueMaxRetries` 1–5 默认 2、`requeueCollections` 白名单去重默认 `['wrongRemain']`，兼容旧 `requeueScope` 并回写派生值）。
+   - **管理员用户搜索**：`stores/cloud.js` 的 `searchAdminUsers(kw, opts)`（`ADMIN_USER_SEARCH_LIMIT = 10`，请求 `GET /admin/users?kw=...&limit=10`；`limit=0` 用于刷新总数 `usersTotalAll`；序列号 `userSearchSeq` 防并发陈旧响应）、`clearAdminUserSearch()`、状态 `users / userSearchKw / usersTotal / usersTotalAll / usersHasMore / usersLoading`；`CloudPanel.vue` 的 `#caUserSearch` 输入 250ms 防抖、回车立即搜、清空按钮 `#caUserSearchClear`，`#cloudUserList` 仅在有关键词时展示搜索结果，`usersHasMore` 时提示共匹配 `usersTotal` 位仅显示前 N 位；旧后端未返回 `total/hasMore` 时前端按本地列表过滤兜底。搜索状态在创建用户、刷新列表和登出时同步维护。
 
 ## 四、常用命令
 
@@ -100,7 +104,7 @@
 cd _工具\前端
 npm install            # 首次（或依赖变更时）；node_modules 不进部署仓库
 npm run build          # 产物写入 _部署\quiz\（index.html + assets\）
-npm test               # Vitest：jsdom + 假后端，7 个 spec 文件
+npm test               # Vitest：jsdom + 假后端，10 个 spec 文件 / 241 个用例
 ```
 
 日常不必单独跑 `npm run build`：`build_quiz.py --static` 会隐藏执行它，并在之后写
@@ -128,9 +132,12 @@ npm test               # Vitest：jsdom + 假后端，7 个 spec 文件
 | `render.spec.js` | 视图模型纯函数与富文本 AST 解析（`parseInline / tokenizeCode / parseRich`） |
 | `quiz.spec.js` | 首屏与分页、判题/判题锁/填空判定、集合与标签筛选、预取、锚定、剩余题手动标星会话保留、切科记录最后科目 |
 | `redo.spec.js` | 已判定/已显示答案的题翻回时清空重做；未处理草稿保留；解答题清空前归档 lastPick |
-| `flows.spec.js` | 模式切换确认、题号跳转与跳转弹窗视图数据（含随机顺序 retRanList 下标题号/刷新回第一题/弹窗锚定）、模考交卷、备份导入导出、重置、界面配置 |
-| `cloud.spec.js` | health 门禁、登录、同步、冲突三选一、管理员、自动备份 |
-| `view.spec.js` | 挂载 QuizView：DOM 结构、模板事件（题卡/模考/弹窗）、RichText 代码高亮、ContextBar/q-dock/pager-note、快捷键、抽屉与浮层、设置区下拉框 `.filter-select` 单层边框、测试 helper 安装/清理 `window.__api` |
+| `flows.spec.js` | 模式切换确认、题号跳转与跳转弹窗视图数据（含随机顺序 retRanList 下标题号/刷新回第一题/弹窗锚定）、模考交卷、备份导入导出、重置、界面配置、刷题设置/备份与同步弹窗流程、重新刷题 |
+| `cloud.spec.js` | health 门禁、登录、同步、冲突三选一、管理员用户搜索/分页与旧后端兜底、自动备份 |
+| `requeue.spec.js` | 错题间隔重练：多集合开关、答错入队/答对升阶/达标毕业、答错退阶与 ÷n、M+3 止损、间隔防扎堆、末尾排空、重练题重新洗牌、选项乱序与 `normalizeOpts` 兼容 |
+| `diff.spec.js` | 选项乱序 / 重练洗牌与判分比对等纯函数 |
+| `speech.spec.js` | 语音朗读相关逻辑 |
+| `view.spec.js` | 挂载 QuizView：DOM 结构、模板事件（题卡/模考/弹窗）、RichText 代码高亮、ContextBar/q-dock/pager-note、快捷键、抽屉与浮层、设置菜单拆项（刷题设置 / 界面显示 / 备份与同步）、`#syncBtn` 手动同步图标、设置区下拉框 `.filter-select` 单层边框、测试 helper 安装/清理 `window.__api` |
 
 改 `_工具\前端\` 之后至少要过：`npm test` → `..\自测\_local_preview_test.js` → `..\..\_工具\build_quiz.py --static`。
 旧模板（`legacy\` + `quiz_spa_template.html`）的回滚路径由 `..\自测\_spa_test.js` 守着，仍须 `ALL PASSED`。

@@ -31,8 +31,7 @@
         <div class="card-head">
           <span class="qhead-badges">
             <span class="qtype-badge" :data-qtype="v.type">{{ v.badge }}</span>
-            <span v-if="v.requeueKind === 'consolidate'" class="tag hot requeue-badge" data-ui="requeueBadge">↺ 巩固</span>
-            <span v-else-if="v.requeueTimes > 0" class="tag hot requeue-badge" data-ui="requeueBadge">↺ {{ v.requeueTimes > 1 ? '重练 ' + v.requeueTimes : '重练' }}</span>
+            <span v-if="v.requeueTarget > 0" class="tag hot requeue-badge" data-ui="requeueBadge">↺ {{ v.requeueLevel > 0 ? '巩固 ' : '重练 ' }}{{ v.requeueLevel }}/{{ v.requeueTarget }}</span>
           </span>
           <span v-if="v.tags.length" class="q-tags" data-ui="cardTags">
             <span

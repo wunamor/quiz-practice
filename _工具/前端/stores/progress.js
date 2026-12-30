@@ -26,6 +26,20 @@ export const useProgressStore = defineStore('progress', {
     answerMode: s => (s.st.opts && s.st.opts.answerMode === 'strict' ? 'strict' : 'lenient'),
     // 选项乱序默认开启；旧存档没有该字段时按 true 处理。
     shuffleOptions: s => !(s.st.opts && s.st.opts.shuffleOptions === false),
+    requeueScope: s => (s.st.opts && ['off', 'wrongRemain', 'all'].includes(s.st.opts.requeueScope) ? s.st.opts.requeueScope : 'wrongRemain'),
+    requeueCollections: s => (s.st.opts && Array.isArray(s.st.opts.requeueCollections) ? s.st.opts.requeueCollections : ['wrongRemain']),
+    requeueBase: s => {
+      const n = Number(s.st.opts && s.st.opts.requeueBase);
+      return Number.isInteger(n) && n >= 1 && n <= 50 ? n : 6;
+    },
+    requeueMultiplier: s => {
+      const n = Number(s.st.opts && s.st.opts.requeueMultiplier);
+      return Number.isFinite(n) && n >= 1 && n <= 5 ? Math.round(n * 10) / 10 : 2;
+    },
+    requeueMaxRetries: s => {
+      const n = Number(s.st.opts && s.st.opts.requeueMaxRetries);
+      return Number.isInteger(n) && n >= 1 && n <= 5 ? n : 2;
+    },
   },
   actions: {
     loadFor(runtime) {

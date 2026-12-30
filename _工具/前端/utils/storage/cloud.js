@@ -79,7 +79,7 @@ const global = globalThis;
         request('GET', '/subjects/' + encodeURIComponent(subjectKey) + '/questions', undefined, query, options),
       createExam: (subjectKey, payload, options) =>
         request('POST', '/subjects/' + encodeURIComponent(subjectKey) + '/exam', payload || {}, undefined, options),
-      listUsers: () => request('GET', '/admin/users'),
+      listUsers: (query) => request('GET', '/admin/users', undefined, query),
       createUser: (payload) => request('POST', '/admin/users', payload),
       updateUser: (id, payload) => request('PATCH', '/admin/users/' + encodeURIComponent(id), payload),
       listInvites: () => request('GET', '/admin/invites'),

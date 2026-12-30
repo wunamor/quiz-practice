@@ -172,6 +172,26 @@ export function createMemoryRepository() {
         });
       },
 
+      async searchUsers({ kw = '', limit = 20 } = {}) {
+        const needle = String(kw || '').toLowerCase();
+        const filtered = state.users
+          .filter(u => !needle || String(u.username || '').toLowerCase().includes(needle))
+          .sort((a, b) => a.id - b.id);
+        const total = filtered.length;
+        if (limit === 0 || total === 0) return { rows: [], total };
+        const rows = filtered.slice(0, limit).map(u => {
+          let used = 0;
+          for (const record of state.records.values()) {
+            if (record.user_id === u.id) used += record.size_bytes;
+          }
+          return {
+            id: u.id, username: u.username, role: u.role, quota_bytes: u.quota_bytes,
+            status: u.status, created_at_ms: u.created_at_ms, used_bytes: used,
+          };
+        });
+        return { rows, total };
+      },
+
       async updateLoginState(id, failedCount, lockedUntilMs, nowMs) {
         const user = state.users.find(u => u.id === Number(id));
         if (!user) return;

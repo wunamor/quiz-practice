@@ -75,3 +75,83 @@
 @media (max-width: 760px) {
   .help-tip-btn { width: 24px; height: 24px; min-width: 24px; font-size: 13px; }
 }
+
+/* 云同步登录/注册：Element Plus Tabs + Form + Input + Button + Alert 深色主题适配。 */
+.cloud-auth-el .el-tabs__header {
+  margin-bottom: 12px;
+}
+.cloud-auth-el .el-tabs__nav-wrap::after {
+  background-color: var(--bd, #242c36);
+}
+.cloud-auth-el .el-tabs__item {
+  color: var(--mut, #8b97a8);
+  font-size: 14px;
+  font-weight: 500;
+}
+.cloud-auth-el .el-tabs__item.is-active {
+  color: var(--ac, #4c9aff);
+  font-weight: 600;
+}
+.cloud-auth-el .el-tabs__active-bar {
+  background-color: var(--ac, #4c9aff);
+}
+.cloud-auth-form .el-form-item {
+  margin-bottom: 12px;
+}
+.cloud-auth-form .el-form-item__label {
+  color: var(--mut, #8b97a8);
+  font-size: 12px;
+  line-height: 1.4;
+  padding-bottom: 4px;
+}
+.cloud-auth-form .el-input__wrapper {
+  background: var(--input, #111820);
+  box-shadow: 0 0 0 1px var(--bd, #242c36) inset;
+  border-radius: 8px;
+  padding: 1px 11px;
+}
+.cloud-auth-form .el-input__wrapper.is-focus {
+  box-shadow: 0 0 0 1px var(--ac, #4c9aff) inset, 0 0 0 2px rgba(76, 154, 255, .22);
+  outline: none;
+}
+/* 清除全局 input / .cloud-body input 样式对 Element Plus 内层原生 input 的污染，避免双层嵌套边框。 */
+.cloud-auth-form .el-input__inner,
+.cloud-auth-form .el-input__inner:focus,
+.cloud-auth-form .el-input__inner:focus-visible {
+  border: 0 !important;
+  box-shadow: none !important;
+  outline: none !important;
+  background: transparent !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  min-height: 0 !important;
+  color: var(--fg, #e6e9ef);
+}
+.cloud-auth-form .el-input__suffix,
+.cloud-auth-form .el-input__suffix-inner {
+  display: inline-flex;
+  align-items: center;
+}
+.cloud-auth-form .el-input__inner::placeholder {
+  color: #647286;
+}
+.cloud-submit-btn {
+  width: 100%;
+  margin-top: 4px;
+}
+.cloud-auth-alert {
+  margin-top: 10px;
+}
+.cloud-auth-alert.el-alert--warning {
+  background: rgba(255, 184, 76, .12);
+  color: var(--warn, #ffb84c);
+}
+.cloud-auth-alert.el-alert--error {
+  background: rgba(255, 92, 92, .12);
+  color: var(--no, #ff5c5c);
+}
+.cloud-auth-alert.el-alert--success {
+  background: rgba(46, 204, 113, .12);
+  color: var(--ok, #2ecc71);
+}

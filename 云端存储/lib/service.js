@@ -787,10 +787,26 @@ export function createService(opts) {
     };
   }
 
-  // 管理员：用户列表（含已用容量）。
-  async function listUsers(admin) {
+  // 管理员：用户列表（含已用容量）；传 kw/limit 时按用户名筛选并限量，limit=0 仅返回总数。
+  async function listUsers(admin, query = {}) {
     assertAdmin(admin);
-    return {users: await repository.listUsers()};
+    const hasKw = query.kw !== undefined && query.kw !== null && String(query.kw).trim() !== '';
+    const hasLimit = query.limit !== undefined && query.limit !== null && String(query.limit).trim() !== '';
+    if (!hasKw && !hasLimit) {
+      const users = await repository.listUsers();
+      return {users, total: users.length, hasMore: false};
+    }
+    const kw = parseKeyword(query.kw).toLowerCase();
+    let limit = 20;
+    if (hasLimit) {
+      const n = Number(query.limit);
+      if (!Number.isInteger(n) || n < 0 || n > MAX_PAGE_LIMIT) {
+        throw badRequest(`limit 需为 0–${MAX_PAGE_LIMIT} 的整数`, 'invalid_limit');
+      }
+      limit = n;
+    }
+    const {rows, total} = await repository.searchUsers({kw, limit});
+    return {users: rows, total, hasMore: rows.length < total};
   }
 
   // 管理员：创建普通用户并分配容量。

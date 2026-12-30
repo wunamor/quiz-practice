@@ -11,6 +11,7 @@
       <JumpDialog />
       <RecordDialog />
       <ResetDialog />
+      <PracticeSettingsDialog />
       <UiSettingsDialog />
       <CloudConflictDialog />
     </template>
@@ -32,6 +33,7 @@ import StatsDialog from '../components/StatsDialog.vue';
 import JumpDialog from '../components/JumpDialog.vue';
 import RecordDialog from '../components/RecordDialog.vue';
 import ResetDialog from '../components/ResetDialog.vue';
+import PracticeSettingsDialog from '../components/PracticeSettingsDialog.vue';
 import UiSettingsDialog from '../components/UiSettingsDialog.vue';
 import CloudConflictDialog from '../components/CloudConflictDialog.vue';
 import { createShortcutHandler } from '../composables/useShortcuts.js';

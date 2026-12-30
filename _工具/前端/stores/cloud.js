@@ -20,6 +20,8 @@ let autoMergeSyncChanged = false;
 let lifecycleSyncBusy = false;
 let lastLifecycleSyncAt = 0;
 const LIFECYCLE_SYNC_THROTTLE_MS = 10000;
+const ADMIN_USER_SEARCH_LIMIT = 10;
+let userSearchSeq = 0;
 let hooks = { onAuthChange: null, onSyncDone: null, onApplied: null, sanitize: null };
 
 export function setCloudHooks(next) {
@@ -128,6 +130,11 @@ export const useCloudStore = defineStore('cloud', {
     pendingConflict: null,
     lastInviteCode: '',
     users: [],
+    userSearchKw: '',
+    usersTotal: 0,
+    usersTotalAll: 0,
+    usersHasMore: false,
+    usersLoading: false,
     invites: [],
     syncInfo: '',
     // 自动同步运行态（从 quiz.js 下沉）：{on, owner}，owner 为挂载定时器时的科目 key。
@@ -199,6 +206,13 @@ export const useCloudStore = defineStore('cloud', {
     showLoggedOut() {
       const hadUser = !!this.me;
       this.me = null;
+      this.users = [];
+      this.userSearchKw = '';
+      this.usersTotal = 0;
+      this.usersTotalAll = 0;
+      this.usersHasMore = false;
+      this.usersLoading = false;
+      userSearchSeq += 1;
       if (hadUser && typeof hooks.onAuthChange === 'function') hooks.onAuthChange(false);
     },
     enterLoggedIn(user) {
@@ -514,14 +528,71 @@ export const useCloudStore = defineStore('cloud', {
       if (!this.me || this.me.role !== 'admin') return;
       const api = getApiAdapter();
       try {
-        const [u, inv] = await Promise.all([api.listUsers(), api.listInvites()]);
-        this.users = u.users || [];
+        const [u, inv] = await Promise.all([api.listUsers({ limit: 0 }), api.listInvites()]);
+        const rawUsers = Array.isArray(u.users) ? u.users : [];
+        this.usersTotalAll = Number.isFinite(Number(u.total)) ? Number(u.total) : rawUsers.length;
         this.invites = inv.invites || [];
+        if (String(this.userSearchKw || '').trim()) {
+          await this.searchAdminUsers(this.userSearchKw, { silent: true });
+        } else {
+          this.users = [];
+          this.usersTotal = 0;
+          this.usersHasMore = false;
+        }
       } catch (err) {
         if (err && err.status === 401) this.sessionExpired();
         else if (err && err.status === 403) { /* 权限被降级时静默隐藏 */ }
         else this.setMsg(friendlyError(err), 'warn');
       }
+    },
+    async searchAdminUsers(rawKw, opts) {
+      if (!this.me || this.me.role !== 'admin') return;
+      const kw = String(rawKw == null ? '' : rawKw).trim().toLowerCase();
+      this.userSearchKw = kw;
+      const seq = ++userSearchSeq;
+      if (!kw) {
+        this.users = [];
+        this.usersTotal = 0;
+        this.usersHasMore = false;
+        this.usersLoading = false;
+        return;
+      }
+      const api = getApiAdapter();
+      const limit = (opts && Number.isInteger(opts.limit) && opts.limit > 0) ? opts.limit : ADMIN_USER_SEARCH_LIMIT;
+      if (!(opts && opts.silent)) this.usersLoading = true;
+      try {
+        const res = await api.listUsers({ kw, limit });
+        if (seq !== userSearchSeq) return;
+        const rawUsers = Array.isArray(res.users) ? res.users : [];
+        const hasServerTotal = Number.isFinite(Number(res.total));
+        if (hasServerTotal) {
+          this.users = rawUsers;
+          this.usersTotal = Number(res.total);
+          this.usersHasMore = Boolean(res.hasMore) || this.usersTotal > rawUsers.length;
+        } else {
+          // 兼容尚未升级的旧版后端（忽略 kw/limit 返回全量）：前端兜底按用户名筛选并限量。
+          const filtered = rawUsers.filter(u => String(u && u.username || '').toLowerCase().includes(kw));
+          this.usersTotalAll = rawUsers.length;
+          this.usersTotal = filtered.length;
+          this.users = filtered.slice(0, limit);
+          this.usersHasMore = filtered.length > limit;
+        }
+      } catch (err) {
+        if (seq !== userSearchSeq) return;
+        if (err && err.status === 401) this.sessionExpired();
+        else if (err && err.status === 403) { /* 权限被降级时静默隐藏 */ }
+        else this.setMsg(friendlyError(err), 'warn');
+      } finally {
+        if (seq === userSearchSeq) this.usersLoading = false;
+      }
+    },
+    clearAdminUserSearch() {
+      userSearchSeq += 1;
+      this.userSearchKw = '';
+      this.users = [];
+      this.usersTotal = 0;
+      this.usersHasMore = false;
+      this.usersLoading = false;
     },
     async adminCreateUser(username, password, mb) {
       if (this.busy) return false;
@@ -532,7 +603,9 @@ export const useCloudStore = defineStore('cloud', {
       this.busy = true;
       try {
         const res = await api.createUser({ username: name, password, quota_bytes: Math.round(mb * 1048576) });
-        this.setMsg(`已创建用户 ${res.user && res.user.username ? res.user.username : name}。`, 'ok');
+        const createdName = res.user && res.user.username ? res.user.username : name;
+        this.userSearchKw = String(createdName).trim().toLowerCase();
+        this.setMsg(`已创建用户 ${createdName}。`, 'ok');
         await this.loadAdmin();
         return true;
       } catch (err) { this.handleActionError(err); return false; } finally { this.busy = false; }
@@ -620,6 +693,7 @@ export function resetCloudForTest() {
   autoMergeSyncChanged = false;
   lifecycleSyncBusy = false;
   lastLifecycleSyncAt = 0;
+  userSearchSeq = 0;
   hooks = { onAuthChange: null, onSyncDone: null, onApplied: null, sanitize: null };
 }
 

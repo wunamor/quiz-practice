@@ -107,12 +107,18 @@ async function checkPage(base) {
   ok(r.status === 404, 'missing asset returns 404');
 }
 
-// 校验健康检查与科目列表：云同步保持隐藏，科目与题量来自本地注册表。
+// 校验健康检查、本地测试云账号登录与科目列表。
 async function checkCatalog(base) {
   section('catalog');
   let r = await httpReq(base, '/api/cloud/health');
-  ok(r.status === 200 && r.data && r.data.ok === false && r.data.local === true,
-    'health returns {ok:false, local:true} to hide cloud login/sync');
+  ok(r.status === 200 && r.data && r.data.ok === true && r.data.service === 'quiz-cloud',
+    'health returns {ok:true, service:"quiz-cloud"} so local cloud sync can be tested');
+  const loginRes = await httpReq(base, '/api/cloud/login', {
+    method: 'POST', headers: {'content-type': 'application/json'},
+    body: JSON.stringify({username: 'test', password: 'test1234'}),
+  });
+  ok(loginRes.status === 200 && loginRes.data && loginRes.data.user && loginRes.data.user.username === 'test',
+    'local memory test account (test/test1234) can log in');
   r = await httpReq(base, '/api/cloud/subjects');
   const subjects = (r.data && r.data.subjects) || [];
   const xi = subjects.find(s => s.key === 'xi-econ');
@@ -268,7 +274,7 @@ async function checkIndexTagsExam(base) {
 async function run() {
   let out = '';
   let err = '';
-  const child = spawn('cmd.exe', ['/d', '/c', '启动刷题.cmd', '--port', '0'], {
+  const child = spawn('cmd.exe', ['/d', '/c', '启动刷题.cmd', '--port', '0', '--local-cloud'], {
     cwd: COURSE_ROOT, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stdout.on('data', c => { out += c.toString('utf8'); });

@@ -18,8 +18,24 @@
     </div>
     <div class="save-wrap">
       <span id="saveState" class="stat" :class="ui.saveHint.cls" data-ui="saveState">{{ ui.saveHint.text }}</span>
-      <button type="button" id="recordBtn" data-rec="open" data-ui="record" @click="quiz.openRecordAction()">记录备份</button>
       <button type="button" id="statsBtn" data-st="open" @click="quiz.openStatsModal()">统计</button>
+      <button
+        type="button"
+        id="syncBtn"
+        class="sync-icon-btn"
+        :class="{ 'is-syncing': cloud.busy }"
+        :disabled="cloud.busy"
+        data-rec="sync"
+        data-ui="record"
+        :title="cloud.me ? (cloud.busy ? '正在同步…' : '手动同步') : '手动同步（请先登录云同步）'"
+        :aria-label="cloud.busy ? '正在同步' : '手动同步'"
+        @click="quiz.syncNowAction()"
+      >
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+          <polyline points="21 3 21 9 15 9" />
+        </svg>
+      </button>
       <button
         type="button"
         id="pcSettingsBtn"
@@ -32,19 +48,9 @@
         @click="quiz.togglePcSettings()"
       ><GearIcon :size="19" /></button>
       <div id="pcSettingsMenu" class="pc-settings-menu" role="menu" aria-label="设置" :hidden="!ui.pcSettingsOpen">
+        <button type="button" role="menuitem" id="pcPracticeEntry" @click="openPracticeFromMenu">刷题设置</button>
         <button type="button" role="menuitem" id="pcUiEntry" data-u="open" @click="openUiFromMenu">界面显示</button>
-        <button type="button" role="menuitem" id="pcRecordEntry" data-rec="modal" @click="openRecordFromMenu">本地导出 / 导入</button>
-        <button
-          type="button"
-          role="menuitem"
-          id="pcCloudEntry"
-          data-pc="cloud"
-          aria-controls="cloudFold"
-          :aria-expanded="ui.pcCloudOpen ? 'true' : 'false'"
-          :hidden="!quiz.pcCloudEntryVisible"
-          @click="quiz.openPcCloud()"
-        >云同步（可选）</button>
-        <span id="pcCloudUnavailable" class="pc-settings-note" :hidden="quiz.pcCloudEntryVisible">{{ quiz.pcCloudNoteText }}</span>
+        <button type="button" role="menuitem" id="pcRecordEntry" data-rec="modal" @click="openRecordFromMenu">备份与同步</button>
       </div>
     </div>
     <div class="panel-filter-bar">
@@ -59,13 +65,25 @@
         @click="quiz.filterBarAction('toggle')"
       >{{ filters.filterOpen ? '收起筛选 ▴' : '展开筛选 ▾' }}</button>
     </div>
-    <FilterPanel />
-    <CloudPanel @position="quiz.positionPcCloud()" />
-    <div id="wrongBar" class="row" data-ui="wrongTools" :hidden="!quiz.wrongToolsVisible" style="margin-top:6px">
-      <button type="button" data-w="export" @click="quiz.wrongAction('export')">⤓ 导出 错题集.txt</button>
-      <button type="button" data-w="clear" @click="quiz.wrongAction('clear')">✖ 清空错题记录</button>
-      <span class="stat">错题统计会一直保留在本地学习记录里</span>
+    <div class="panel-practice-bar">
+      <span class="panel-filter-label">刷题设置</span>
+      <button
+        type="button"
+        id="panelPracticeBtn"
+        class="filter-toggle-btn"
+        @click="quiz.openPracticeModal()"
+      >打开设置</button>
     </div>
+    <div class="panel-practice-bar">
+      <span class="panel-filter-label">备份与同步</span>
+      <button
+        type="button"
+        id="panelRecordBtn"
+        class="filter-toggle-btn"
+        @click="quiz.openRecordModal()"
+      >打开</button>
+    </div>
+    <FilterPanel />
     <div id="stat" class="stat" data-ui="stat" style="margin-top:4px">{{ quiz.statText }}</div>
     <div class="hint" id="hint" data-ui="shortcutHint">
       ⌨ <kbd>A</kbd>~<kbd>F</kbd> / <kbd>1</kbd>~<kbd>6</kbd> 选项 · <kbd>←</kbd><kbd>→</kbd> 翻题 ·
@@ -81,16 +99,17 @@
 import { computed, ref, watch } from 'vue';
 import GearIcon from './GearIcon.vue';
 import FilterPanel from './FilterPanel.vue';
-import CloudPanel from './CloudPanel.vue';
 import { useQuizStore } from '../stores/quiz.js';
 import { useUiStore } from '../stores/ui.js';
 import { useFiltersStore } from '../stores/filters.js';
 import { useProgressStore } from '../stores/progress.js';
+import { useCloudStore } from '../stores/cloud.js';
 
 const quiz = useQuizStore();
 const ui = useUiStore();
 const filters = useFiltersStore();
 const progress = useProgressStore();
+const cloud = useCloudStore();
 
 // 搜索框保留用户原始输入（含未 trim 的空格），只在提交给状态时 trim，与旧模板一致。
 const kwInput = ref(filters.kw || '');
@@ -110,6 +129,10 @@ function clearKw() {
   quiz.setKeyword('');
   const el = typeof document !== 'undefined' ? document.getElementById('kw') : null;
   if (el) el.focus();
+}
+function openPracticeFromMenu() {
+  quiz.closePcSettings();
+  quiz.openPracticeModal();
 }
 function openUiFromMenu() {
   quiz.closePcSettings();

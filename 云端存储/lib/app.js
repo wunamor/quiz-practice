@@ -321,7 +321,7 @@ export function createApp(opts = {}) {
       if (head === 'admin') {
         if (segments[1] === 'users' && segments.length === 2) {
           const user = await requireUser();
-          if (method === 'GET') { sendJson(res, 200, await service.listUsers(user)); return; }
+          if (method === 'GET') { sendJson(res, 200, await service.listUsers(user, query)); return; }
           if (method === 'POST') { sendJson(res, 201, await service.adminCreateUser(user, body)); return; }
         }
         if (segments[1] === 'users' && segments.length === 3 && method === 'PATCH') {

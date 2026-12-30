@@ -18,7 +18,38 @@ describe('normalizeState', () => {
     expect(s.idx).toBe(0);
     expect(s.kw).toBe('');
     expect(s.sync).toEqual({ auto: true, everyMin: 5, snaps: 10, syncAt: 0 });
-    expect(s.opts).toEqual({ dropWrongOnCorrect: true, answerMode: 'lenient', shuffleOptions: true, optsAt: 0 });
+    expect(s.opts).toEqual({
+      dropWrongOnCorrect: true,
+      answerMode: 'lenient',
+      shuffleOptions: true,
+      requeueScope: 'wrongRemain',
+      requeueCollections: ['wrongRemain'],
+      requeueBase: 6,
+      requeueMultiplier: 2,
+      requeueMaxRetries: 2,
+      optsAt: 0,
+    });
+  });
+
+  it('错题间隔重练配置校验：多选集合、重练次数 1–5、旧字段兼容、脏值回落', () => {
+    const ok = QuizCore.normalizeState({
+      opts: { requeueCollections: ['remain', 'hot', 'bad', 'remain'], requeueBase: 8, requeueMultiplier: 2.5, requeueMaxRetries: 4, optsAt: 3 },
+    });
+    expect(ok.opts.requeueCollections).toEqual(['remain', 'hot']);
+    expect(ok.opts.requeueBase).toBe(8);
+    expect(ok.opts.requeueMultiplier).toBe(2.5);
+    expect(ok.opts.requeueMaxRetries).toBe(4);
+    const legacyAll = QuizCore.normalizeState({ opts: { requeueScope: 'all' } });
+    expect(legacyAll.opts.requeueCollections).toEqual(['wrongRemain', 'remain', 'all', 'wrong', 'hot']);
+    const legacyOff = QuizCore.normalizeState({ opts: { requeueScope: 'off' } });
+    expect(legacyOff.opts.requeueCollections).toEqual([]);
+    const bad = QuizCore.normalizeState({
+      opts: { requeueScope: 'bad', requeueBase: 0, requeueMultiplier: 9, requeueMaxRetries: 99 },
+    });
+    expect(bad.opts.requeueCollections).toEqual(['wrongRemain']);
+    expect(bad.opts.requeueBase).toBe(6);
+    expect(bad.opts.requeueMultiplier).toBe(2);
+    expect(bad.opts.requeueMaxRetries).toBe(2);
   });
 
   it('选项乱序开关：旧存档缺省回落 true，显式 false 保留，脏值回落 true', () => {

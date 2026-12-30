@@ -28,6 +28,17 @@ export default defineConfig({
     emptyOutDir: true,
     cssCodeSplit: true,
     sourcemap: false,
+    // 仅拆分 Vue/Pinia/Router 为独立 chunk：保持 Element Plus 原生 tree-shaking，同时确保单 chunk <1 MiB 避开 Windows esbuild 临时文件删除报错。
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/vue') || id.includes('node_modules/@vue') || id.includes('node_modules/pinia')) {
+            return 'vendor-vue';
+          }
+          return undefined;
+        },
+      },
+    },
   },
   test: {
     environment: 'jsdom',

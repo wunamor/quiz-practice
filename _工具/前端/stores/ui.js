@@ -130,6 +130,12 @@ export const useUiStore = defineStore('ui', {
       return true;
     },
     closeUiModal() { this.closeModal('ui'); },
+    openPracticeModal() {
+      if (!this.openModal('practice')) return false;
+      this.focusEl('practiceClose');
+      return true;
+    },
+    closePracticeModal() { this.closeModal('practice'); },
     uiAction(action) {
       if (action === 'open') return this.openUiModal();
       if (action === 'close') { this.closeUiModal(); return; }

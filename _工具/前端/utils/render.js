@@ -217,15 +217,29 @@ function buildVerdictView(q, v, ctx, mem) {
   const nullTip = q.answerSource === '原页无答案' ? '原页未提供答案，请结合课本核对' : '这道题老师没标注答案，按作业答案对照';
   const modeTip = q.type === 'blank' && v.ok !== null && q.answer ? `（${answerModeName(v.mode || ctx.answerMode)}）` : '';
   const pickedLabel = textQ ? '你填' : '你选';
-  const main = (v.ok === true
-    ? (v.deferMaster
-      ? '✔ 正确 —— 已放到本轮末尾再确认一次，答对后移出剩余错题'
-      : '✔ 正确，自动进入下一题')
-    : v.ok === false
-      ? (v.consolidateWrong
-        ? '✘ 答错了 —— 仍留在剩余错题，下一轮继续练'
-        : '✘ 答错了 —— 已加入错题集，看完解析再下一题')
-      : '⚠ ' + nullTip) + modeTip;
+  let main;
+  if (v.ok === true) {
+    if (v.deferMaster) {
+      main = `✔ 正确（进度 ${v.requeueLevel}/${v.requeueTarget}）—— 已排到 ${v.requeueGap} 题后巩固，达标后${v.inWrongRemain ? '移出剩余错题' : '完成巩固'}`;
+    } else if (v.requeueGraduated) {
+      main = `✔ 正确（已达标 ${v.requeueTarget}/${v.requeueTarget}）—— 自动进入下一题`;
+    } else {
+      main = '✔ 正确，自动进入下一题';
+    }
+  } else if (v.ok === false) {
+    if (v.requeueStopped) {
+      main = '✘ 答错了 —— 本轮已达止损上限，仍保留在错题集中，下一轮继续练';
+    } else if (v.requeueStepBack) {
+      main = `✘ 答错了（退回 ${v.requeueLevel}/${v.requeueTarget}）—— 间隔缩短为 ${v.requeueGap} 题后重练`;
+    } else if (v.requeueGap > 0) {
+      main = `✘ 答错了（${v.requeueLevel}/${v.requeueTarget}）—— ${v.requeueGap} 题后再重练`;
+    } else {
+      main = '✘ 答错了 —— 已加入错题集，看完解析再下一题';
+    }
+  } else {
+    main = '⚠ ' + nullTip;
+  }
+  main += modeTip;
   const detail = `${pickedLabel}：${pickedText || (textQ ? '（未填）' : '（未选）')}　正确：${ansDisp}`;
   return { cls: 'verdict' + (v.ok ? ' ok' : (v.ok === null ? '' : ' no')), main, detail };
 }
@@ -300,8 +314,8 @@ export function questionView(q, m, ctx) {
     id: q.id,
     subjectKey: ctx.subjectKey || '',
     type: q.type,
-    requeueTimes: Number(ctx.requeueTimes) || 0,
-    requeueKind: ctx.requeueKind || '',
+    requeueLevel: typeof ctx.requeueLevel === 'number' ? ctx.requeueLevel : -1,
+    requeueTarget: Number(ctx.requeueTarget) || 0,
     badge: questionBadgeText(q),
     tags: questionTags(q, ctx.eff),
     pos: Math.min(ctx.pos, ctx.total),

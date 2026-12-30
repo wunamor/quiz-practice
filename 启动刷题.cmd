@@ -13,13 +13,21 @@ if not %errorlevel%==0 (
 )
 
 echo 正在启动期末刷题本地预览（当前工作区未发布版本），请稍候...
-echo 启动后支持：[R] 快速重载题库  [B] 重建前端并重载  [O] 打开浏览器  [Q] 退出
+echo 启动后支持：[R] 快速重载题库  [B] 重建前端并重载  [S] 重启服务  [O] 打开浏览器  [Q] 退出
+set "OPEN_FLAG=--open"
+:run
 if "%~1"=="" (
-  node "%SERVER%" --open
+  node "%SERVER%" %OPEN_FLAG%
 ) else (
   node "%SERVER%" %*
 )
 set "RC=%ERRORLEVEL%"
+if "%RC%"=="42" (
+  echo.
+  echo 正在重启本地预览服务（加载最新服务端脚本）...
+  set "OPEN_FLAG="
+  goto :run
+)
 if not "%RC%"=="0" (
   echo.
   echo 本地预览启动失败（退出码 %RC%）。

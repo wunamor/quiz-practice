@@ -75,8 +75,10 @@ describe('页面骨架', () => {
     expect(el('#settingsPanel > .save-wrap')).toBeTruthy();
     expect(el('#settingsPanel > .panel-filter-bar')).toBeTruthy();
     expect(el('#settingsPanel > #filterFold')).toBeTruthy();
-    expect(el('#settingsPanel > #cloudFold')).toBeTruthy();
-    expect(el('#settingsPanel > #wrongBar')).toBeTruthy();
+    expect(el('#settingsPanel > #cloudFold')).toBeNull();
+    expect(el('#recordModal #cloudFold')).toBeTruthy();
+    expect(el('#recordModal [data-w="export"]')).toBeTruthy();
+    expect(el('#recordModal [data-w="clear"]')).toBeTruthy();
     expect(el('#settingsPanel > #stat')).toBeTruthy();
     expect(el('#settingsPanel > .hint#hint')).toBeTruthy();
     expect(el('header .prog > #prog')).toBeTruthy();
@@ -466,24 +468,31 @@ describe('抽屉与浮层', () => {
     expect(document.getElementById('recordModal').hidden).toBe(false);
   });
 
-  it('云同步浮层锚定到齿轮按钮下方', async () => {
+  it('备份与同步弹窗内嵌云同步账号管理，PC 与移动端不再跳转外层浮层', async () => {
     const r = await mountView();
     wrapper = r.app;
     const quiz = r.quiz;
     const ui = useUiStore();
     quiz.applyUiDom();
-    // health 通过后云入口可用
-    expect(ui.pcCloudOpen).toBe(false);
-    const opened = quiz.openPcCloud();
+    document.getElementById('pcSettingsBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await nextTick();
-    expect(opened).toBe(true);
+    document.getElementById('pcRecordEntry').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+    expect(ui.modal).toBe('record');
     const fold = document.getElementById('cloudFold');
-    expect(fold.classList.contains('pc-open')).toBe(true);
-    expect(fold.style.top).toMatch(/px$/);
-    expect(fold.style.right).toMatch(/px$/);
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(fold.classList.contains('cloud-fold-embedded')).toBe(true);
+    expect(fold.style.display).toBe('none');
+    document.getElementById('recordCloudEntry').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await nextTick();
+    expect(ui.modal).toBe('record');
     expect(ui.pcCloudOpen).toBe(false);
+    expect(fold.style.display).not.toBe('none');
+    const authBox = document.getElementById('cloudAuthBox');
+    expect(authBox.querySelector('.el-tabs')).toBeTruthy();
+    expect(authBox.querySelector('#cloudAuthBtn').classList.contains('el-button')).toBe(true);
+    document.getElementById('recordCloudEntry').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+    expect(fold.style.display).toBe('none');
   });
 });
 
@@ -542,7 +551,9 @@ describe('统计与记录弹窗', () => {
     wrapper = r.app;
     const quiz = r.quiz;
     quiz.save();
-    document.getElementById('recordBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(document.getElementById('recordBtn')).toBeNull();
+    expect(document.getElementById('syncBtn')).not.toBeNull();
+    document.getElementById('pcRecordEntry').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await nextTick();
     const ta = document.getElementById('recordText');
     expect(ta.value).toContain('"app": "xxtquiz-record"');
@@ -550,6 +561,15 @@ describe('统计与记录弹窗', () => {
     document.getElementById('recordExport').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await nextTick();
     expect(useBackupStore().recordMsg).toContain('已重新生成');
+  });
+
+  it('顶栏刷新图标触发手动同步，未登录提示登录', async () => {
+    const r = await mountView();
+    wrapper = r.app;
+    const ui = useUiStore();
+    document.getElementById('syncBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+    expect(ui.toast.text).toContain('请先在「云同步（可选）」登录账号');
   });
 
   it('重新刷题弹窗带备份勾选态', async () => {
@@ -638,9 +658,9 @@ describe('设置区排版结构契约', () => {
   it('设置项与说明独立成组，填空判定选项文案精简', async () => {
     const r = await mountView();
     wrapper = r.app;
-    const practice = document.querySelector('.filter-practice');
+    const practice = document.querySelector('#practiceModal .filter-practice');
     expect(practice.querySelector('.practice-group-practice')).toBeTruthy();
-    expect(practice.querySelector('.practice-group-sync')).toBeTruthy();
+    expect(document.querySelector('#recordModal .practice-group-sync')).toBeTruthy();
     const items = Array.from(practice.querySelectorAll('.practice-group-practice > .practice-item'));
     expect(items.length).toBe(3);
     const modeSelect = document.getElementById('cfgAnswerMode');
@@ -659,9 +679,25 @@ describe('设置区排版结构契约', () => {
     expect(dropItem.querySelector('.help-tip-btn').getAttribute('aria-label')).toBe('答对后自动移出错题集说明');
     expect(practice.querySelectorAll('.practice-group-practice .filter-practice-note').length).toBe(0);
     expect(practice.querySelectorAll('.practice-group-practice .help-tip-btn').length).toBe(3);
-    const autoSyncItem = document.getElementById('cfgAutoSync').closest('.practice-item');
-    expect(autoSyncItem.contains(document.getElementById('syncInfo'))).toBe(true);
+    const syncGroup = document.querySelector('.practice-group-sync');
+    expect(syncGroup.contains(document.getElementById('cfgAutoSync'))).toBe(true);
+    expect(syncGroup.contains(document.getElementById('syncInfo'))).toBe(true);
     expect(document.getElementById('cfgShuffleOptions').closest('.filter-practice')).toBe(practice);
+    // 筛选面板只保留纯筛选条件；刷题设置独立到 #practiceModal，备份/同步/错题导出统一收口到 #recordModal。
+    const filterFold = document.getElementById('filterFold');
+    expect(filterFold.contains(document.getElementById('requeueScopeChecks'))).toBe(false);
+    expect(filterFold.contains(document.getElementById('cfgAutoSync'))).toBe(false);
+    expect(filterFold.contains(document.getElementById('cfgShuffleOptions'))).toBe(false);
+    expect(document.getElementById('practiceModal').contains(document.getElementById('cfgAutoSync'))).toBe(false);
+    expect(document.getElementById('recordModal').contains(document.getElementById('cfgAutoSync'))).toBe(true);
+    expect(document.getElementById('recordModal').contains(document.getElementById('recordText'))).toBe(true);
+    const practiceEntry = document.getElementById('pcPracticeEntry');
+    expect(practiceEntry).toBeTruthy();
+    practiceEntry.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+    expect(document.getElementById('practiceModal').hidden).toBe(false);
+    expect(document.querySelectorAll('#requeueScopeChecks input[type="checkbox"]').length).toBe(5);
+    expect(document.getElementById('cfgRequeueMaxRetries')).toBeTruthy();
   });
 
   it('HelpTip 为圆形 ? 按钮且不误触复选框，移动端点击切换并支持点外部关闭', async () => {
