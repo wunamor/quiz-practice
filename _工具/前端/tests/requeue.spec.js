@@ -480,6 +480,124 @@ describe('会话内错题阶梯重练（答对升阶 ×n / 答错退阶 ÷n / �
     expect(quiz.activeRequeue).toBeNull();
   });
 
+  it('未作答的重练题按下一题跳过后不会消失，隔 1 道正常题后再次弹出', async () => {
+    quiz.setRequeueBase(2);
+    seedWrongSingles([1, 11, 12, 13, 14]);
+    quiz.setWrongSort('id');
+    quiz.setCollection('wrongRemain');
+    await whenIdle();
+
+    quiz.chooseKey(wrongKeyOf()); // id=1, dueStep=2
+    quiz.next(); // idx=1, id=11, step=1
+    quiz.next(); // step=2 -> 弹出重练 id=1
+    expect(quiz.activeRequeue).toBeTruthy();
+    expect(quiz.currentQuestion.id).toBe(1);
+
+    // 未作答直接进入下一题：先回正常题 id=12，但 id=1 留在队列中
+    quiz.next();
+    expect(quiz.activeRequeue).toBeNull();
+    expect(quiz.currentQuestion.id).toBe(12);
+
+    // 再下一题：重练 id=1 重新弹出，且状态保留
+    quiz.next();
+    expect(quiz.activeRequeue).toBeTruthy();
+    expect(quiz.currentQuestion.id).toBe(1);
+    expect(quiz.activeRequeue.level).toBe(0);
+  });
+
+  it('未作答的重练题仅查看答案后跳过，重新弹出时仍为干净未作答态', async () => {
+    quiz.setRequeueBase(2);
+    seedWrongSingles([1, 11, 12, 13, 14]);
+    quiz.setWrongSort('id');
+    quiz.setCollection('wrongRemain');
+    await whenIdle();
+
+    quiz.chooseKey(wrongKeyOf()); // id=1, dueStep=2
+    quiz.next(); // idx=1, id=11
+    quiz.next(); // 弹出重练 id=1
+    expect(quiz.activeRequeue).toBeTruthy();
+    expect(quiz.currentQuestion.id).toBe(1);
+
+    // 只显示答案，未作答就跳过
+    quiz.reveal(quiz.currentQuestion);
+    quiz.next();
+    expect(quiz.activeRequeue).toBeNull();
+    expect(quiz.currentQuestion.id).toBe(12);
+
+    quiz.next();
+    expect(quiz.activeRequeue).toBeTruthy();
+    expect(quiz.currentQuestion.id).toBe(1);
+    expect(quiz.st.revealed[1]).toBeFalsy();
+  });
+
+  it('末尾排空阶段跳过未作答重练题：多题时轮换不丢题，仅剩一题时留在当前题', async () => {
+    quiz.setRequeueBase(10);
+    seedWrongSingles([1, 11, 12]);
+    quiz.setWrongSort('id');
+    quiz.setCollection('wrongRemain');
+    await whenIdle();
+
+    quiz.chooseKey(wrongKeyOf()); // id=1
+    quiz.next(); // idx=1, id=11
+    quiz.chooseKey(wrongKeyOf()); // id=11
+    quiz.next(); // idx=2, id=12（末题）
+    quiz.next(); // end drain -> 弹出第 1 道重练
+    const f1 = quiz.currentQuestion.id;
+
+    // 未作答跳过 F1 -> 切换到 F2，F1 保留在队中
+    quiz.next();
+    expect(quiz.activeRequeue).toBeTruthy();
+    const f2 = quiz.currentQuestion.id;
+    expect(f2).not.toBe(f1);
+
+    // 作答并完成 F2 止损/标掌握，让队列只剩 F1
+    quiz.markMastered(quiz.currentQuestion);
+    quiz.next();
+    expect(quiz.activeRequeue).toBeTruthy();
+    expect(quiz.currentQuestion.id).toBe(f1);
+
+    // 仅剩 F1 且未作答，按下一题留在当前题并提示，不提前结束
+    quiz.next();
+    expect(quiz.activeRequeue).toBeTruthy();
+    expect(quiz.currentQuestion.id).toBe(f1);
+    expect(quiz.filters.roundEnded).toBe(false);
+    expect(quiz.ui.toast.text).toContain('尚未作答');
+  });
+
+  it('重练题手动标为已掌握后按下一题或上一题都不会被误恢复', async () => {
+    quiz.setRequeueBase(2);
+    seedWrongSingles([1, 11, 12, 13, 14]);
+    quiz.setWrongSort('id');
+    quiz.setCollection('wrongRemain');
+    await whenIdle();
+
+    // 路径 1：markMastered + next()
+    quiz.chooseKey(wrongKeyOf()); // id=1, dueStep=2
+    quiz.next(); // id=11, step=1
+    quiz.next(); // step=2 -> 重练 id=1
+    expect(quiz.currentQuestion.id).toBe(1);
+    quiz.markMastered(quiz.currentQuestion);
+    quiz.next(); // -> id=12
+    expect(quiz.activeRequeue).toBeNull();
+    expect(quiz.currentQuestion.id).toBe(12);
+    quiz.next(); // -> id=13（不再弹出 id=1）
+    expect(quiz.activeRequeue).toBeNull();
+    expect(quiz.currentQuestion.id).toBe(13);
+
+    // 路径 2：markMastered + prev()
+    quiz.chooseKey(wrongKeyOf()); // id=13, dueStep=step+2
+    quiz.next(); // id=14
+    quiz.next(); // 末尾排空弹出重练 id=13
+    expect(quiz.activeRequeue).toBeTruthy();
+    expect(quiz.currentQuestion.id).toBe(13);
+    quiz.markMastered(quiz.currentQuestion);
+    quiz.prev(); // 回到 id=14
+    expect(quiz.activeRequeue).toBeNull();
+    quiz.next(); // id=13 已掌握且移出队列，直接进入结束页
+    expect(quiz.activeRequeue).toBeNull();
+    expect(quiz.filters.roundEnded).toBe(true);
+  });
+
   it('只有 1 道错题时不会原地无限重弹同一题', async () => {
     seedWrongSingles([1]);
     quiz.setWrongSort('id');

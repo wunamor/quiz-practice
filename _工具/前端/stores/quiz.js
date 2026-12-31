@@ -170,6 +170,24 @@ function popDueRequeue(excludeId, forceAtEnd) {
   return null;
 }
 
+function requeueAtHead(rq) {
+  if (!rq || !rq.q) return;
+  requeueQueue = [rq, ...requeueQueue.filter(it => it.id !== rq.id)];
+}
+
+// 跳过未作答的重练/巩固题后放回队尾，且至少排在当前步之后（不抢占其他已到期重练题；无其他到期题时隔 1 道正常题重出）。
+function requeueAfterSkip(rq) {
+  if (!rq || !rq.q) return;
+  const dueStep = Math.max(rq.dueStep || 0, requeueStep + 1);
+  requeueQueue = [...requeueQueue.filter(it => it.id !== rq.id), Object.assign({}, rq, { dueStep })];
+}
+
+// 离开未作答的重练/巩固题时是否需要放回队列：
+// 排除已判定锁定（已答/已判）以及已被标掌握/止损/清除（requeueStats 中已不存在）的条目。
+function shouldRestoreSkippedRequeue(quiz, rq) {
+  return !!(rq && rq.q && !quiz.isJudgeLocked(rq.q) && requeueStats.has(rq.id));
+}
+
 function activateRequeue(quiz, due, originIdx) {
   if (!quiz || !due) return;
   if (typeof originIdx === 'number' && originIdx >= 0) requeueOriginIdx = originIdx;
@@ -850,10 +868,12 @@ export const useQuizStore = defineStore('quiz', {
         return;
       }
       const ok = p.join('') === (q.answerLetters || '').split('').sort().join('');
+      // 先写入会话保留再入账与加锁：避免动态集合（remain/wrong/wrongRemain）下 recordAttempt
+      // 让 poolList 瞬移，导致 lockJudge 用下一题的 judgeSig 加锁并在 syncView 中误解锁。
+      keepInSession(this, q);
       const rqInfo = applyAttemptWithRequeue(this, q, ok, p.join(''));
       this.lockJudge(q);
       this.st.revealed[q.id] = 1;
-      keepInSession(this, q);
       filters.verdict = Object.assign({
         id: q.id, ok, picked: p.join(''), ans: q.answerLetters || q.answer || '',
       }, rqInfo);
@@ -885,10 +905,11 @@ export const useQuizStore = defineStore('quiz', {
         return;
       }
       const ok = matched === true;
+      // 先写入会话保留再入账与加锁，避免动态集合下 judgeSig 漂移导致判题锁失效。
+      keepInSession(this, q);
       const rqInfo = applyAttemptWithRequeue(this, q, ok, input);
       this.lockJudge(q);
       this.st.revealed[q.id] = 1;
-      keepInSession(this, q);
       filters.verdict = Object.assign({
         id: q.id, ok, picked: input, ans: q.answer || '', text: true, mode,
       }, rqInfo);
@@ -954,12 +975,12 @@ export const useQuizStore = defineStore('quiz', {
       const q = this.currentQuestion;
       if (!q || this.isJudgeLocked(q)) return;
       const wasRequeue = !!this.activeRequeue;
+      // 与剩余题一致先写入会话保留，再入账与加锁，避免动态集合下当前题瞬移导致 judgeSig 漂移或列表位移。
+      keepInSession(this, q);
       // 简答题没有「提交答案」动作，C/X 自评时把输入框正文一并写入 attempts.lastPick，避免重做清空草稿后无记录可查。
       applyAttemptWithRequeue(this, q, ok, currentAnswerText(q, this.st));
       this.lockJudge(q);
       this.filters.verdict = null;
-      // 与剩余题一致先写入会话保留，再计算下一题，避免错题集下当前题当场移出列表造成瞬移。
-      keepInSession(this, q);
       this.filters.answerHiddenId = 0;
       const a = this.poolList;
       if (wasRequeue) {
@@ -1099,22 +1120,45 @@ export const useQuizStore = defineStore('quiz', {
         return;
       }
       if (this.activeRequeue) {
-        const prevId = this.activeRequeue.id;
-        this.activeRequeue = null;
-        filters.verdict = null;
-        filters.answerHiddenId = 0;
-        requeueStep += 1;
+        const rq = this.activeRequeue;
+        const prevId = rq.id;
+        const shouldRestore = shouldRestoreSkippedRequeue(this, rq);
         // 末尾排空阶段允许连续弹出剩余的重练/巩固题；常规阶段离开后必回正常题（防扎堆）。
         if (requeueEndPending) {
           const due = popDueRequeue(prevId, true);
           if (due) {
+            this.activeRequeue = null;
+            filters.verdict = null;
+            filters.answerHiddenId = 0;
+            requeueStep += 1;
+            if (shouldRestore) requeueAfterSkip(rq);
             activateRequeue(this, due);
             this.save(); this.syncView(); return;
           }
+          if (shouldRestore) {
+            // 末尾排空且仅剩当前这道未作答的重练题：不丢题、不提前进入结束页。
+            filters.verdict = null;
+            filters.answerHiddenId = 0;
+            this.syncView();
+            this.showEdgeHint(
+              'requeue-unanswered:' + this.activeKey + ':' + prevId,
+              '该重练错题尚未作答，已留在当前题',
+            );
+            return;
+          }
+          this.activeRequeue = null;
+          filters.verdict = null;
+          filters.answerHiddenId = 0;
+          requeueStep += 1;
           requeueEndPending = false;
           requeueOriginIdx = -1;
           this.enterRoundEnd(); return;
         }
+        this.activeRequeue = null;
+        filters.verdict = null;
+        filters.answerHiddenId = 0;
+        requeueStep += 1;
+        if (shouldRestore) requeueAfterSkip(rq);
         requeueOriginIdx = -1;
         this.save(); this.syncView(); return;
       }
@@ -1184,13 +1228,12 @@ export const useQuizStore = defineStore('quiz', {
         clearAutoNextTimer();
         const rq = this.activeRequeue;
         const originIdx = requeueOriginIdx;
+        const shouldRestore = shouldRestoreSkippedRequeue(this, rq);
         this.activeRequeue = null;
         requeueEndPending = false;
         requeueOriginIdx = -1;
-        // 未作答的重练/巩固题按上一题回看时放回队头，避免意外丢题。
-        if (rq && rq.q && !this.isJudgeLocked(rq.q)) {
-          requeueQueue = [rq, ...requeueQueue.filter(it => it.id !== rq.id)];
-        }
+        // 未作答且未清除的重练/巩固题按上一题回看时放回队头，避免意外丢题。
+        if (shouldRestore) requeueAtHead(rq);
         if (originIdx >= 0) {
           const a = this.poolList;
           this.st.idx = a.length ? Math.max(0, Math.min(a.length - 1, originIdx)) : 0;

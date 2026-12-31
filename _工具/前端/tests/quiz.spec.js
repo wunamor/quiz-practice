@@ -130,6 +130,83 @@ describe('判题、判题锁与导航', () => {
     expect(quiz.boxView.lockedBar).toBe(true);
   });
 
+  it('剩余题答完（答对/答错/末题）后再次点击仍被判题锁拦截，不会重复作答', async () => {
+    quiz.setCollection('remain');
+    quiz.setTypeChecked('single', true);
+    await whenIdle();
+
+    // 答对后 650ms 内再点不会二次作答
+    const q1 = quiz.currentQuestion;
+    const right1 = quiz.displayOptionsOf(q1).find(o => o.canon === q1.options[0].key);
+    const wrong1 = quiz.displayOptionsOf(q1).find(o => o.canon !== q1.options[0].key);
+    quiz.chooseKey(right1.key);
+    expect(quiz.currentJudgedLocked).toBe(true);
+    expect(quiz.boxView.lockedBar).toBe(true);
+    expect(quiz.st.attempts[q1.id].total).toBe(1);
+    quiz.chooseKey(wrong1.key);
+    quiz.chooseKey(right1.key);
+    expect(quiz.st.attempts[q1.id].total).toBe(1);
+    expect(quiz.st.right[q1.id]).toBe(1);
+
+    // 切到下一题答错后停留在当前题，再次点击不会重复计错或重答
+    quiz.next();
+    const q2 = quiz.currentQuestion;
+    const right2 = quiz.displayOptionsOf(q2).find(o => o.canon === q2.options[0].key);
+    const wrong2 = quiz.displayOptionsOf(q2).find(o => o.canon !== q2.options[0].key);
+    quiz.chooseKey(wrong2.key);
+    expect(quiz.currentJudgedLocked).toBe(true);
+    expect(quiz.boxView.lockedBar).toBe(true);
+    expect(quiz.st.attempts[q2.id].total).toBe(1);
+    expect(quiz.st.attempts[q2.id].wrong).toBe(1);
+    quiz.chooseKey(right2.key);
+    quiz.chooseKey(wrong2.key);
+    expect(quiz.st.attempts[q2.id].total).toBe(1);
+    expect(quiz.st.attempts[q2.id].wrong).toBe(1);
+    expect(quiz.st.wrong[q2.id]).toBeTruthy();
+
+    // 剩余题只有最后 1 题时同样锁死，不因 poolList 瞬移清空而解锁
+    quiz.setTypeChecked('single', false);
+    quiz.setTypeChecked('judge', true);
+    await whenIdle();
+    const only = quiz.currentQuestion;
+    const wrongOnly = quiz.displayOptionsOf(only).find(o => o.canon !== only.options[0].key);
+    quiz.chooseKey(wrongOnly.key);
+    expect(quiz.currentJudgedLocked).toBe(true);
+    expect(quiz.st.attempts[only.id].total).toBe(1);
+    quiz.chooseKey(wrongOnly.key);
+    expect(quiz.st.attempts[only.id].total).toBe(1);
+  });
+
+  it('剩余题填空题与错题集答对后同样保持判题锁', async () => {
+    quiz.setCollection('remain');
+    quiz.setTypeChecked('short', true);
+    await whenIdle();
+    const blank = quiz.poolList.find(q => q.type === 'blank');
+    expect(blank).toBeTruthy();
+    quiz.jumpToLocalId(blank.id);
+    quiz.judgeBlank(blank, 'wrong-answer');
+    expect(quiz.currentJudgedLocked).toBe(true);
+    expect(quiz.st.attempts[blank.id].total).toBe(1);
+    quiz.judgeBlank(blank, blank.answer || 'another');
+    expect(quiz.st.attempts[blank.id].total).toBe(1);
+
+    // 错题集答对（dropWrongOnCorrect 开启）后也不因会话保留滞后解锁
+    useProgressStore().recordAttempt({ id: 1, type: 'single' }, false, 'B');
+    quiz.setTypeChecked('short', false);
+    quiz.setTypeChecked('single', true);
+    quiz.setCollection('wrong');
+    await whenIdle();
+    const wq = quiz.currentQuestion;
+    expect(wq).toBeTruthy();
+    const rightW = quiz.displayOptionsOf(wq).find(o => o.canon === wq.options[0].key);
+    const wrongW = quiz.displayOptionsOf(wq).find(o => o.canon !== wq.options[0].key);
+    quiz.chooseKey(rightW.key);
+    expect(quiz.currentJudgedLocked).toBe(true);
+    expect(quiz.st.attempts[wq.id].total).toBe(2);
+    quiz.chooseKey(wrongW.key);
+    expect(quiz.st.attempts[wq.id].total).toBe(2);
+  });
+
   it('答错停在当前题并计入错题集', () => {
     const q = quiz.currentQuestion;
     const wrong = quiz.displayOptionsOf(q).find(o => o.canon !== q.options[0].key);
