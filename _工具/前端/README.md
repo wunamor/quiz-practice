@@ -29,6 +29,10 @@
 ├── components\             TopBar / SettingsPanel / PracticeSettingsDialog / FilterPanel / CloudPanel /
 │                           RecordDialog / ContextBar / QuestionPanel / ExamPanel / RichText + 其他弹窗组件 + GearIcon / LogoIcon / HelpTip
 ├── composables\useShortcuts.js  键盘处理（顺序照抄旧模板）
+├── domain\                 声明式领域层（零 Vue/Pinia 静态环依赖）：
+│   ├── collections.js      集合策略注册表（COLLECTION_POLICIES / getCollectionPolicy / listCollectionsBy / matchesCollectionQuestion）
+│   ├── answerPipeline.js   轻量同步 AOP 答题动作管线（before 短路 → coreMutate → after）
+│   └── plugins\            6 个内置答题切面插件（lock-guard / session-keep / requeue / wrong-book / persist / view-and-auto-next）
 ├── stores\                 见「三」的拆分说明（12 个 store + 1 个宿主桥）：
 │   ├── catalog / progress / filters / ui / cloud   叶子 store（cloud 含自动云同步）
 │   ├── bank / tags / backup / exam / jump / view   从 quiz.js 拆出的功能子 store
@@ -138,6 +142,38 @@ npm test               # Vitest：jsdom + 假后端，10 个 spec 文件 / 241 �
 | `diff.spec.js` | 选项乱序 / 重练洗牌与判分比对等纯函数 |
 | `speech.spec.js` | 语音朗读相关逻辑 |
 | `view.spec.js` | 挂载 QuizView：DOM 结构、模板事件（题卡/模考/弹窗）、RichText 代码高亮、ContextBar/q-dock/pager-note、快捷键、抽屉与浮层、设置菜单拆项（刷题设置 / 界面显示 / 备份与同步）、`#syncBtn` 手动同步图标、设置区下拉框 `.filter-select` 单层边框、测试 helper 安装/清理 `window.__api` |
+| `contracts.spec.js` | 数据驱动的集合策略契约矩阵（基于 `COLLECTION_POLICIES` 自动展开：判题锁、选项乱序、会话保留、结束页进入/退回、「再刷一轮」范围与目标跳转） |
+| `pipeline.spec.js` | 同步 AOP 答题管线生命周期、`before` 短路拦截、6 个内置切面插件单测与热插拔自定义插件集成用例 |
+
+## 六、扩展指南：新增集合 / 编写答题插件
+
+### 新增集合
+
+1. 在 `domain\collections.js` 的 `COLLECTION_POLICIES` 新增一条冻结策略对象（字段说明与不变量见文件头注释：`keepOnAction`、`endPageOnLastNext`、`resetScope`、`redoTarget`、`isWrongCollection`、`useWrongSort`、`excludeMastered`、`queryMode`、`restoreRemainOnMissing`）。
+2. 在 `utils\constants.js` 的 `COLL_NAME` 同步补充展示文案（与 `policy.label` 一致），并在 `FilterPanel.vue`（按需含 `PracticeSettingsDialog.vue`）加入下拉/多选选项。
+3. 如需专属空池文案，在 `utils\render.js` 的 `emptyPoolLines()` 补充分支。
+4. 运行 `npm test`：`tests\contracts.spec.js` 会自动把新集合纳入全部契约矩阵校验。
+
+### 编写答题插件（同步 AOP）
+
+内置插件固定注册顺序：`lock-guard` → `session-keep` → `requeue` → `wrong-book` → `persist` → `view-and-auto-next`。
+
+- `before` / `after` 钩子必须保持**同步**（禁止 `async/await`）；异步副作用（定时器、语音、上传）仅在 `after` 末尾调度。
+- 任意插件的 `before(ctx)` 返回 `false` 或置 `ctx.aborted = true`，管线立即短路中止，跳过核心变更与全部 `after`。
+- 通过 `registerAnswerPlugin(plugin)`（或 `answerPipeline.use(plugin)`）热插拔挂载，返回注销函数：
+
+```js
+import { registerAnswerPlugin } from './stores/quiz.js';
+
+const dispose = registerAnswerPlugin({
+  name: 'streak-counter',
+  after(ctx) {
+    if (ctx.action !== 'judge' || typeof ctx.ok !== 'boolean') return;
+    // 在此维护音效、连对统计等扩展逻辑，无需改动 stores/quiz.js
+  },
+});
+// 需要卸载时调用 dispose()
+```
 
 改 `_工具\前端\` 之后至少要过：`npm test` → `..\自测\_local_preview_test.js` → `..\..\_工具\build_quiz.py --static`。
 旧模板（`legacy\` + `quiz_spa_template.html`）的回滚路径由 `..\自测\_spa_test.js` 守着，仍须 `ALL PASSED`。

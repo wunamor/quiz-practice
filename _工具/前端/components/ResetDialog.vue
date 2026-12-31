@@ -33,11 +33,17 @@
 import { computed } from 'vue';
 import { useQuizStore } from '../stores/quiz.js';
 import { useUiStore } from '../stores/ui.js';
+import { getCollectionPolicy } from '../domain/collections.js';
 
 const quiz = useQuizStore();
 const ui = useUiStore();
 
 const isWrongScope = computed(() => quiz.resetScope === 'wrong');
+// 目标跳转集合与文案统一从集合策略表派生，避免在弹窗里硬编码集合名。
+const targetLabel = computed(() => {
+  const scopePolicy = getCollectionPolicy(isWrongScope.value ? 'wrong' : 'all');
+  return getCollectionPolicy(scopePolicy.redoTarget).label;
+});
 const resetText = computed(() => {
   if (isWrongScope.value) {
     return quiz.resetHard
@@ -50,8 +56,8 @@ const resetText = computed(() => {
 });
 // 完成卡「再刷一轮」的联动说明：明确告知确认后会切到哪个集合、是否保留题型筛选。
 const doneNote = computed(() => (isWrongScope.value
-  ? '确认后会重置错题集本轮进度，错题重新放回「剩余错题」，并自动切换到「剩余错题」从第 1 题开始（当前题型筛选保留）。'
-  : '确认后会重置全部题目本轮进度，并自动切换到「剩余题」从第 1 题开始（当前题型筛选保留）。'));
+  ? `确认后会重置错题集本轮进度，错题重新放回「${targetLabel.value}」，并自动切换到「${targetLabel.value}」从第 1 题开始（当前题型筛选保留）。`
+  : `确认后会重置全部题目本轮进度，并自动切换到「${targetLabel.value}」从第 1 题开始（当前题型筛选保留）。`));
 const hardLabel = computed(() => (isWrongScope.value
   ? '彻底重置：同时清空错题集内题目的答题统计、已掌握和错题记录（需再次确认，不影响其他题目）'
   : '彻底重置：同时清空答题统计、已掌握和错题本（需再次确认）'));

@@ -15,6 +15,7 @@ import { useProgressStore } from './progress.js';
 import { useFiltersStore } from './filters.js';
 import { useUiStore } from './ui.js';
 import { getQuizHost } from './quizHost.js';
+import { getCollectionPolicy } from '../domain/collections.js';
 
 // 非响应式资源：组卷 / 补拉的 AbortController、在途 Promise、题号→题目缓存。
 let examController = null;
@@ -94,6 +95,7 @@ export const useExamStore = defineStore('exam', {
       const st = this.st;
       const host = getQuizHost();
       const coll = st.collection;
+      const policy = getCollectionPolicy(coll);
       const payload = { seed, ratio: examRatioOf(this.subject) };
       const desc = { collection: coll, empty: false };
       if (!host) { desc.empty = true; return { payload: null, desc }; }
@@ -101,14 +103,14 @@ export const useExamStore = defineStore('exam', {
       if (this.filters.kw) payload.kw = this.filters.kw;
       if (st.chapter) payload.chapter = st.chapter;
       if (st.points && st.points.length) payload.points = st.points.slice().sort();
-      if (coll === 'wrong' || coll === 'wrongRemain') {
+      if (policy.isWrongCollection) {
         const ids = host.wrongIdsFor(coll);
         if (!ids.length) { desc.empty = true; return { payload: null, desc }; }
         payload.ids = ids.map(id => `${this.activeKey}:${id}`);
-      } else if (coll === 'remain') {
+      } else if (policy.queryMode === 'exclude') {
         const excl = host.remainExcludeForQuery();
         if (excl.length) payload.exclude = excl.map(id => `${this.activeKey}:${id}`);
-      } else if (coll === 'hot') payload.hot = true;
+      } else if (policy.queryMode === 'hot') payload.hot = true;
       return { payload, desc };
     },
     // 发起组卷；成功后写入 st.exam 与试卷题目缓存。返回在途 Promise，重复调用（已有卷 / 正在拉）直接复用。

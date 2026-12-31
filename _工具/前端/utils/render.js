@@ -8,6 +8,7 @@ import {
 } from './quiz.js';
 import { buildEnglishSpeechTexts } from './speech.js';
 import { buildAnswerDiff } from './diff.js';
+import { getCollectionPolicy } from '../domain/collections.js';
 
 // ---- 顶部上下文行：集合徽章 + 模式徽章 + 筛选摘要 ----
 export function contextView(st, mode, extra, eff) {
@@ -21,8 +22,7 @@ export function contextView(st, mode, extra, eff) {
     tagParts.push('章节：' + (ch ? (ch.name || ch.key) : st.chapter));
   }
   if (st.points && st.points.length) tagParts.push('知识点 ' + st.points.length + ' 个');
-  const isWrong = st.collection === 'wrong' || st.collection === 'wrongRemain';
-  const showWrongSort = isWrong && st.order !== 'rand';
+  const showWrongSort = getCollectionPolicy(st.collection).useWrongSort && st.order !== 'rand';
   const filter = [typesCn, (showWrongSort ? SORT_NAME[st.wrongSort] || '' : ''), ...tagParts].filter(Boolean).join(' · ');
   const pos = extra ? String(extra) : '';
   return {
@@ -51,7 +51,8 @@ export function moreErrorCardView(message) {
 
 // 空池提示按集合拆成多行（错题空池首条包含换行，模板用 <br v-if="i > 0"> 还原）。
 export function emptyPoolLines(st, kw) {
-  const isWrong = st.collection === 'wrong' || st.collection === 'wrongRemain';
+  const policy = getCollectionPolicy(st.collection);
+  const isWrong = policy.isWrongCollection;
   const wrongCount = Object.keys(st.wrong || {}).length;
   if (isWrong && !kw && !wrongCount) {
     return [
@@ -60,11 +61,11 @@ export function emptyPoolLines(st, kw) {
     ];
   }
   if (isWrong && !kw) {
-    return [st.collection === 'wrongRemain'
+    return [policy.excludeMastered
       ? '剩余错题已经刷完，错题集里的题都已掌握或移出。'
       : '错题集合里的题在当前筛选条件下没有可显示的内容。'];
   }
-  if (st.collection === 'remain' && !kw && !(st.types || []).length) {
+  if (policy.queryMode === 'exclude' && !kw && !(st.types || []).length) {
     return ['剩余题 = 没答对过、且不在错题集的题。当前题库里没有符合这个口径的题了（答对或收进错题集都会移出剩余题），可以切到「全部题目」复习，或换个题型 / 搜索条件。'];
   }
   return ['当前筛选条件下没有题目，换个题型或题目集合试试。'];

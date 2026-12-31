@@ -111,6 +111,7 @@ import { useProgressStore } from '../stores/progress.js';
 import { useTagsStore } from '../stores/tags.js';
 import { useBankStore } from '../stores/bank.js';
 import { useUiStore } from '../stores/ui.js';
+import { getCollectionPolicy } from '../domain/collections.js';
 
 const quiz = useQuizStore();
 const filters = useFiltersStore();
@@ -121,9 +122,9 @@ const ui = useUiStore();
 
 const typeDefs = TYPE_DEFS;
 const groups = computed(() => tags.pointGroups.groups);
-// 错题排序只在错题集合且非随机顺序下显示；随机顺序时隐藏，避免与「随机顺序」语义冲突。
+// 错题排序只在启用 wrongSort 的错题集合且非随机顺序下显示；随机顺序时隐藏，避免与「随机顺序」语义冲突。
 const sortWrapVisible = computed(() =>
-  ['wrong', 'wrongRemain'].includes(progress.st.collection) && progress.st.order !== 'rand'
+  getCollectionPolicy(progress.st.collection).useWrongSort && progress.st.order !== 'rand'
 );
 
 // 模式切换：确认弹窗打开时把下拉恢复到当前模式（与旧模板 openModeModal 里的回填一致）。

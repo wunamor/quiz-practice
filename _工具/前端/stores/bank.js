@@ -15,6 +15,7 @@ import { useProgressStore } from './progress.js';
 import { useFiltersStore } from './filters.js';
 import { useUiStore } from './ui.js';
 import { getQuizHost } from './quizHost.js';
+import { getCollectionPolicy, matchesCollectionQuestion } from '../domain/collections.js';
 
 // 随机顺序种子盐：刷新 / 测试复位时重生成，保证同一会话内多次重拉可复现、跨会话不撞车。
 let sessionSalt = Date.now().toString(36) + Math.random().toString(36).slice(2);
@@ -58,26 +59,18 @@ export const useBankStore = defineStore('bank', {
         a = a.filter(q => Array.isArray(q.points) && q.points.some(k => sel.includes(k)));
       }
       if (st.collection !== 'all') {
-        const coll = st.collection;
+        const policy = getCollectionPolicy(st.collection);
         a = a.filter(q => {
-          // 动态集合（剩余题/错题/剩余错题）把本会话保留的题继续留在池内，刷新或切集合后才过滤。
-          const kept = coll === 'remain' || coll === 'wrong' || coll === 'wrongRemain'
-            ? s.filters.sessionKeptHas(s.activeKey, q.id)
-            : false;
-          let hit;
-          if (coll === 'remain') hit = kept || (!st.right[q.id] && !st.wrong[q.id]);
-          else if (coll === 'wrong') hit = kept || !!st.wrong[q.id];
-          else if (coll === 'wrongRemain') hit = kept || (!!st.wrong[q.id] && !st.right[q.id]);
-          else if (coll === 'hot') hit = q.count > 1;
-          else hit = true;
-          return hit;
+          // 策略声明 keepOnAction 的动态集合把本会话保留的题继续留在池内，刷新或切集合后才过滤。
+          const kept = policy.keepOnAction ? s.filters.sessionKeptHas(s.activeKey, q.id) : false;
+          return matchesCollectionQuestion(policy, q, st, kept);
         });
       }
       const kw = (s.filters.kw || '').trim().toLowerCase();
       if (kw) a = a.filter(q => (q.stem || '').toLowerCase().includes(kw));
       return a;
     },
-    isDynamicCollection() { return ['remain', 'wrong', 'wrongRemain'].includes(this.st.collection); },
+    isDynamicCollection() { return getCollectionPolicy(this.st.collection).keepOnAction; },
     currentTypeCounts(s) { return typeCountsViewOf(s.bank, s.subject).counts; },
     typeCountsPending(s) { return typeCountsViewOf(s.bank, s.subject).pending; },
     summaryTotal(s) {
@@ -129,10 +122,11 @@ export const useBankStore = defineStore('bank', {
     },
     wrongIdsFor(collection) {
       const key = this.activeKey;
+      const policy = getCollectionPolicy(collection);
       const ids = new Set();
       Object.keys(this.st.wrong || {}).map(Number).forEach(id => {
         if (!Number.isInteger(id) || id <= 0 || !this.st.wrong[id]) return;
-        if (collection === 'wrongRemain' && this.st.right[id]) return;
+        if (policy.excludeMastered && this.st.right[id]) return;
         ids.add(id);
       });
       // 本会话刚做对/标记掌握而被移出错题集的题仍按显式 ids 保留，直到刷新、切集合或重置。
@@ -146,12 +140,13 @@ export const useBankStore = defineStore('bank', {
       const key = this.activeKey;
       const st = this.st;
       const coll = st.collection;
+      const policy = getCollectionPolicy(coll);
       const chapter = st.chapter || '';
       const points = Array.isArray(st.points) ? st.points.slice().sort() : [];
       const desc = {
         subjectKey: key, collection: coll, types: (st.types || []).slice().sort(),
         kw: this.filters.kw || '', chapter, points,
-        order: st.order === 'rand' ? 'rand' : 'seq', seed: '', ids: [], exclude: [], hot: coll === 'hot',
+        order: st.order === 'rand' ? 'rand' : 'seq', seed: '', ids: [], exclude: [], hot: policy.queryMode === 'hot',
         empty: false, emptyReason: '', limit: PAGE_SIZE,
       };
       const params = { limit: PAGE_SIZE };
@@ -159,7 +154,7 @@ export const useBankStore = defineStore('bank', {
       if (desc.kw) params.kw = desc.kw;
       if (desc.chapter) params.chapter = desc.chapter;
       if (desc.points.length) params.points = desc.points.join(',');
-      if (coll === 'wrong' || coll === 'wrongRemain') {
+      if (policy.isWrongCollection) {
         const ids = this.wrongIdsFor(coll);
         desc.ids = ids;
         if (!ids.length) {
@@ -175,12 +170,12 @@ export const useBankStore = defineStore('bank', {
           desc.order = 'ids'; params.order = 'ids';
         }
       } else {
-        if (coll === 'remain') {
+        if (policy.queryMode === 'exclude') {
           const excl = this.remainExcludeForQuery();
           desc.exclude = excl;
           if (excl.length) params.exclude = excl.slice(0, MAX_FILTER_IDS).map(id => `${key}:${id}`).join(',');
         }
-        if (coll === 'hot') params.hot = 1;
+        if (policy.queryMode === 'hot') params.hot = 1;
         if (desc.order === 'rand') {
           desc.seed = `${key}:${st.shuffleNonce || 0}:${sessionSalt}`;
           params.order = 'rand'; params.seed = desc.seed;
@@ -466,7 +461,7 @@ export const useBankStore = defineStore('bank', {
         const hit = await this.findIndexEntry(rt, params, lastId, false);
         if (!hit || rt !== this.active) return false;
         if (hit.found) return await this.focusIndexEntry(rt, hit);
-        if (this.st.collection === 'remain') return await this.restoreRemainAfterGone(rt, lastId, params);
+        if (getCollectionPolicy(this.st.collection).restoreRemainOnMissing) return await this.restoreRemainAfterGone(rt, lastId, params);
       } catch (e) { return false; }
       return false;
     },
