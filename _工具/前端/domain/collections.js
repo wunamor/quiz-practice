@@ -143,8 +143,9 @@ export function listCollectionsBy(predicate) {
  * @returns {boolean}
  */
 export function matchesCollectionQuestion(policy, q, st, kept) {
+  if (!q) return false;
   if (!policy || policy.queryMode === 'all') return true;
-  if (policy.queryMode === 'hot') return (q && q.count) > 1;
+  if (policy.queryMode === 'hot') return q.count > 1;
   if (kept) return true;
   const right = st && st.right ? !!st.right[q.id] : false;
   const wrong = st && st.wrong ? !!st.wrong[q.id] : false;

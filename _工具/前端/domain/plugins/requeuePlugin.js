@@ -139,6 +139,8 @@ export function createRequeueController(getParams) {
    */
   function applyTransition(quiz, q, ok) {
     const rq = quiz.activeRequeue;
+    // 同题校验：异常路径下 activeRequeue 若与当前 ctx.q 不一致，按非重练题处理，避免跨题污染重练阶梯。
+    const isSameRequeue = !!(rq && rq.id === Number(q.id));
     const enabled = isEnabled(quiz);
     const { base, mult, target } = readParams();
     const collPolicy = getCollectionPolicy(quiz.st.collection);
@@ -153,7 +155,7 @@ export function createRequeueController(getParams) {
       requeueGap: 0,
       inWrongRemain,
     };
-    if (!rq) {
+    if (!isSameRequeue) {
       if (ok) {
         clearFor(q.id);
       } else if (enabled) {

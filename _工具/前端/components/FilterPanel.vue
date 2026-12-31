@@ -20,14 +20,14 @@
             <option value="remain">剩余题</option>
             <option value="wrong">错题</option>
             <option value="wrongRemain">剩余错题</option>
-            <option value="hot">高频题</option>
+            <option v-if="ENABLE_HOT_COLLECTION" value="hot">高频题</option>
           </select>
         </label>
         <label data-ui="mode">模式
           <select id="mode" aria-label="刷题模式" :value="progress.st.mode" @change="onModeChange">
             <option value="mem">背题模式（只看答案）</option>
             <option value="quiz">刷题模式</option>
-            <option value="exam">全真模考</option>
+            <option v-if="ENABLE_EXAM_MODE" value="exam">全真模考</option>
           </select>
         </label>
         <label data-ui="order">顺序
@@ -104,7 +104,7 @@
 // 筛选面板：仅保留纯筛选条件（题型胶囊、集合/模式/顺序/排序、考纲章节与知识点）。
 // 刷题偏好、错题间隔重练与自动备份已独立至 PracticeSettingsDialog。
 import { computed, ref, watch } from 'vue';
-import { TYPE_DEFS } from '../utils/constants.js';
+import { ENABLE_EXAM_MODE, ENABLE_HOT_COLLECTION, TYPE_DEFS } from '../utils/constants.js';
 import { useQuizStore } from '../stores/quiz.js';
 import { useFiltersStore } from '../stores/filters.js';
 import { useProgressStore } from '../stores/progress.js';

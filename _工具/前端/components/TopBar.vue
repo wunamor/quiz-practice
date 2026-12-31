@@ -10,6 +10,7 @@
         </select>
       </label>
       <button
+        v-if="ENABLE_EXAM_MODE"
         type="button"
         id="examSubmitTop"
         class="exam-submit-btn"
@@ -55,6 +56,7 @@ import GearIcon from './GearIcon.vue';
 import LogoIcon from './LogoIcon.vue';
 import SettingsPanel from './SettingsPanel.vue';
 import { computed } from 'vue';
+import { ENABLE_EXAM_MODE } from '../utils/constants.js';
 import { useQuizStore } from '../stores/quiz.js';
 import { useCatalogStore } from '../stores/catalog.js';
 import { useUiStore } from '../stores/ui.js';

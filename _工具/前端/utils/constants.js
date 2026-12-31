@@ -25,6 +25,30 @@ export const COLL_NAME = {all: '全部题目', remain: '剩余题', wrong: '错�
 export const MODE_NAME = {mem: '背题模式', quiz: '刷题模式', exam: '全真模考'};
 export const SORT_NAME = {wrong: '按错误次数', rate: '按错误率', recent: '按最近做错', id: '按题号顺序'};
 
+// 暂缓开放功能的显式特性开关：底层 stores/exam.js 与 domain/collections.js 能力完整保留，
+// 后续需要恢复「高频题」或「全真模考」入口时只需将对应开关改为 true。
+export const ENABLE_HOT_COLLECTION = false;
+export const ENABLE_EXAM_MODE = false;
+
+/**
+ * 将当前被特性开关隐藏的 collection / mode 安全回退到可用默认值（remain / quiz）。
+ * @param {object} st 学习状态对象。
+ * @returns {boolean} 是否发生了回退修改。
+ */
+export function sanitizeDisabledFeatures(st) {
+  if (!st || typeof st !== 'object') return false;
+  let changed = false;
+  if (!ENABLE_HOT_COLLECTION && st.collection === 'hot') {
+    st.collection = 'remain';
+    changed = true;
+  }
+  if (!ENABLE_EXAM_MODE && st.mode === 'exam') {
+    st.mode = 'quiz';
+    changed = true;
+  }
+  return changed;
+}
+
 export const TYPE_SCORE = {single: 1, multi: 2, judge: 1};
 export const DEFAULT_EXAM_RATIO = {single: 60, multi: 5, judge: 10};
 

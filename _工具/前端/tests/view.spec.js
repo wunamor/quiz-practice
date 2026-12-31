@@ -704,7 +704,8 @@ describe('设置区排版结构契约', () => {
     practiceEntry.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await nextTick();
     expect(document.getElementById('practiceModal').hidden).toBe(false);
-    expect(document.querySelectorAll('#requeueScopeChecks input[type="checkbox"]').length).toBe(5);
+    expect(document.querySelectorAll('#requeueScopeChecks input[type="checkbox"]').length).toBe(4);
+    expect(document.querySelector('#requeueScopeChecks input[value="hot"]')).toBeNull();
     expect(document.getElementById('cfgRequeueMaxRetries')).toBeTruthy();
   });
 
@@ -805,9 +806,10 @@ describe('阶段 3B 模板化渲染契约', () => {
   it('模考选项点击、交卷与结果卡按钮均由模板事件驱动', async () => {
     env.restore();
     env = setupApp({ subject: { exam: { single: 3, multi: 1, judge: 1 } } });
-    const r = await mountView('/exam');
+    const r = await mountView('/practice');
     wrapper = r.app;
     const quiz = r.quiz;
+    quiz.requestModeSwitch('exam');
     await whenIdle();
     await nextTick();
     expect(document.querySelector('#box .qhead-star')).toBeNull();
@@ -1326,5 +1328,90 @@ describe('英语自动发音开关与答对有限等待跳题', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe('隐藏高频题与全真模考入口及安全回退', () => {
+  it('默认 UI 不渲染高频题、全真模考入口与相关文案', async () => {
+    const r = await mountView('/practice');
+    wrapper = r.app;
+    await nextTick();
+
+    const collectionValues = Array.from(document.querySelectorAll('#collection option')).map(o => o.value);
+    const collectionLabels = Array.from(document.querySelectorAll('#collection option')).map(o => o.textContent.trim());
+    expect(collectionValues).not.toContain('hot');
+    expect(collectionLabels).not.toContain('高频题');
+
+    const modeValues = Array.from(document.querySelectorAll('#mode option')).map(o => o.value);
+    const modeLabels = Array.from(document.querySelectorAll('#mode option')).map(o => o.textContent.trim());
+    expect(modeValues).not.toContain('exam');
+    expect(modeLabels).not.toContain('全真模考');
+
+    expect(document.querySelector('#requeueScopeChecks input[value="hot"]')).toBeNull();
+    expect(document.getElementById('examSubmitTop')).toBeNull();
+    expect(document.getElementById('helpModal').textContent).not.toContain('全真模考');
+  });
+
+  it('启动加载、切科与导入旧存档带 hot/exam 时安全回退到 remain/quiz', async () => {
+    localStorage.setItem('xxtquiz::test', JSON.stringify({
+      version: 2,
+      collection: 'hot',
+      mode: 'exam',
+      exam: { ids: [1, 2], no: 1, picks: {}, submit: false },
+    }));
+    const r = await mountView('/');
+    wrapper = r.app;
+    await whenIdle();
+    await nextTick();
+
+    expect(r.quiz.st.collection).toBe('remain');
+    expect(r.quiz.st.mode).toBe('quiz');
+    expect(r.quiz.st.exam).toBeNull();
+    expect(document.getElementById('collection').value).toBe('remain');
+    expect(document.getElementById('mode').value).toBe('quiz');
+
+    // 导入旧备份带 hot/exam 同样安全回退
+    r.quiz.applyImportedState({
+      version: 2,
+      collection: 'hot',
+      mode: 'exam',
+      exam: { ids: [1], no: 0, picks: {}, submit: false },
+    });
+    await whenIdle();
+    expect(r.quiz.st.collection).toBe('remain');
+    expect(r.quiz.st.mode).toBe('quiz');
+    expect(r.quiz.st.exam).toBeNull();
+  });
+
+  it('切科到带 hot/exam 旧存档的科目及访问 /hot /exam 预设时安全回退', async () => {
+    env.restore();
+    env = setupApp({
+      subjects: [
+        { key: 's1', name: '科目一', status: 'active', questionCount: 5 },
+        { key: 's2', name: '科目二', status: 'active', questionCount: 5 },
+      ],
+    });
+    localStorage.setItem('xxtquiz::s2', JSON.stringify({
+      version: 2,
+      collection: 'hot',
+      mode: 'exam',
+      exam: { ids: [1], no: 0, picks: {}, submit: false },
+    }));
+    const r = await mountView('/hot');
+    wrapper = r.app;
+    await whenIdle();
+    expect(r.quiz.st.collection).toBe('remain');
+    expect(r.quiz.st.mode).toBe('quiz');
+
+    r.quiz.applyRoutePreset({ mode: 'exam', collection: 'hot' });
+    await whenIdle();
+    expect(r.quiz.st.collection).toBe('remain');
+    expect(r.quiz.st.mode).toBe('quiz');
+
+    r.quiz.switchSubject('s2', { history: false });
+    await whenIdle();
+    expect(r.quiz.st.collection).toBe('remain');
+    expect(r.quiz.st.mode).toBe('quiz');
+    expect(r.quiz.st.exam).toBeNull();
   });
 });

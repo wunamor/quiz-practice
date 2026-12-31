@@ -1,7 +1,8 @@
 // 刷题主流程与各子 store 门面：判题与导航、视图渲染、模式切换与重置、备份与恢复。
 import { defineStore } from 'pinia';
 import {
-  COLL_NAME, MODE_NAME, SORT_NAME, TYPE_DEFS,
+  COLL_NAME, ENABLE_EXAM_MODE, ENABLE_HOT_COLLECTION, MODE_NAME, SORT_NAME, TYPE_DEFS,
+  sanitizeDisabledFeatures,
 } from '../utils/constants.js';
 import {
   answerMatches, answerModeName, answerNoteText,
@@ -413,6 +414,11 @@ export const useQuizStore = defineStore('quiz', {
             return;
           }
           this.sanitizeActiveTags();
+          // 云端全量覆盖若带有已隐藏的集合/模式（hot/exam），安全回退到 remain/quiz。
+          if (sanitizeDisabledFeatures(this.st)) {
+            this.st.exam = null;
+            this.saveLocalOnly();
+          }
           this.resetTransientForReload({ keepPointSearch: true, keepSummaryTotal: true, clearTransient: true });
           this.resetExamState();
           this.applyUiDom();
@@ -462,6 +468,11 @@ export const useQuizStore = defineStore('quiz', {
       const rt = catalog.ensureRuntime(subject);
       progress.loadFor(rt);
       this.sanitizeSubjectTagState(rt);
+      // 启动/切科加载旧存档时，若带有已隐藏的集合/模式（hot/exam），安全回退到 remain/quiz。
+      if (sanitizeDisabledFeatures(this.st)) {
+        this.st.exam = null;
+        this.saveLocalOnly();
+      }
       this.resetTransientForReload({ clearTransient: true });
       filters.anchorRestore = 0;
       filters.setFilterOpen(filters.loadFilterOpen(key), { key, persist: false });
@@ -949,6 +960,46 @@ export const useQuizStore = defineStore('quiz', {
       if (this.canEnterRoundEnd()) { this.enterRoundEnd(); return; }
       this.syncView();
     },
+    // 合并翻页尾部公共流程：推进下标 → 分页续载 → 结束页判定或末尾提示。
+    // heldQ 分支与普通翻页共用，保持既有行为一致并降低未来改动漏改风险。
+    advanceOrFinish(oldIdx, opts) {
+      const a = this.poolList;
+      const canLoadMore = !!(this.bank.hasMore && !this.bank.error && !this.bank.moreError);
+      const tryAdvance = !(opts && opts.skipAdvance);
+      const clampIdx = !!(opts && opts.clampIdx);
+      const saveOnEnd = !!(opts && opts.saveOnEnd);
+
+      if (tryAdvance && oldIdx + 1 < a.length) {
+        this.st.idx = oldIdx + 1;
+        this.save();
+        this.syncView();
+        return;
+      }
+      if (tryAdvance && canLoadMore) {
+        const rt = this.active;
+        const token = this.bank.reqId;
+        if (clampIdx) this.st.idx = a.length ? Math.min(oldIdx, a.length - 1) : 0;
+        this.save();
+        this.syncView();
+        const pending = (this.bank.loading || this.bank.loadingMore)
+          ? useBankStore().getPendingLoadPromise()
+          : this.loadMore();
+        if (pending) Promise.resolve(pending).then(() => this.advanceAfterMore(rt, token, oldIdx));
+        return;
+      }
+      if (clampIdx) {
+        this.st.idx = a.length ? (tryAdvance ? a.length - 1 : Math.min(oldIdx, a.length - 1)) : 0;
+      }
+      if (saveOnEnd) this.save();
+      if (this.canEnterRoundEnd()) {
+        this.enterRoundEnd();
+        return;
+      }
+      this.syncView();
+      if (!a.length || (this.st.idx >= a.length - 1 && !canLoadMore)) {
+        this.showEndHint();
+      }
+    },
     next() {
       viewAutoNextPlugin.clearTimer();
       stopSpeech();
@@ -1023,43 +1074,15 @@ export const useQuizStore = defineStore('quiz', {
       if (heldQ) {
         const oldIdx = this.st.idx;
         filters.heldId = 0;
-        const a = this.poolList;
-        if (a.some(x => x.id === heldQ.id)) {
-          if (oldIdx + 1 < a.length) { this.st.idx = oldIdx + 1; this.save(); this.syncView(); return; }
-          if (this.bank.hasMore && !this.bank.error && !this.bank.moreError) {
-            const rt = this.active, token = this.bank.reqId;
-            this.st.idx = Math.min(oldIdx, a.length - 1);
-            this.save(); this.syncView();
-            const pending = (this.bank.loading || this.bank.loadingMore) ? useBankStore().getPendingLoadPromise() : this.loadMore();
-            if (pending) Promise.resolve(pending).then(() => this.advanceAfterMore(rt, token, oldIdx));
-            return;
-          }
-          this.st.idx = a.length ? a.length - 1 : 0;
-          this.save();
-          if (this.canEnterRoundEnd()) { this.enterRoundEnd(); return; }
-          this.syncView();
-          if (!a.length || oldIdx >= a.length - 1) this.showEndHint();
-          return;
-        }
-        this.st.idx = a.length ? Math.min(oldIdx, a.length - 1) : 0;
-        this.save();
-        if (this.canEnterRoundEnd()) { this.enterRoundEnd(); return; }
-        this.syncView();
-        if (!a.length || (this.st.idx >= a.length - 1 && !(this.bank.hasMore && !this.bank.error && !this.bank.moreError))) this.showEndHint();
+        const stillInPool = this.poolList.some(x => x.id === heldQ.id);
+        this.advanceOrFinish(oldIdx, {
+          skipAdvance: !stillInPool,
+          clampIdx: true,
+          saveOnEnd: true,
+        });
         return;
       }
-      const a = this.poolList;
-      if (this.st.idx < a.length - 1) { this.st.idx += 1; this.save(); this.syncView(); return; }
-      if (this.bank.hasMore && !this.bank.error && !this.bank.moreError) {
-        const rt = this.active, token = this.bank.reqId, oldIdx = this.st.idx;
-        this.save(); this.syncView();
-        const pending = (this.bank.loading || this.bank.loadingMore) ? useBankStore().getPendingLoadPromise() : this.loadMore();
-        if (pending) Promise.resolve(pending).then(() => this.advanceAfterMore(rt, token, oldIdx));
-        return;
-      }
-      if (this.canEnterRoundEnd()) { this.enterRoundEnd(); return; }
-      this.syncView();
-      this.showEndHint();
+      this.advanceOrFinish(this.st.idx);
     },
     prev() {
       viewAutoNextPlugin.clearTimer();
@@ -1507,11 +1530,15 @@ export const useQuizStore = defineStore('quiz', {
     // 路由预设：/#/practice 等只映射模式与集合，科目仍由 ?subject=<key> 决定。
     applyRoutePreset(preset) {
       if (!preset) return false;
-      const nextMode = preset.mode;
+      let nextMode = preset.mode;
+      let nextCollection = preset.collection;
+      // 特性开关关闭时，URL hash 预设（如 #/exam、#/hot）安全回退到 quiz / remain。
+      if (!ENABLE_EXAM_MODE && nextMode === 'exam') nextMode = 'quiz';
+      if (!ENABLE_HOT_COLLECTION && nextCollection === 'hot') nextCollection = 'remain';
       const apply = () => {
-        if (preset.collection) {
-          if (this.st.collection !== preset.collection) this.filters.clearSessionKeptFor(this.activeKey);
-          this.st.collection = preset.collection;
+        if (nextCollection) {
+          if (this.st.collection !== nextCollection) this.filters.clearSessionKeptFor(this.activeKey);
+          this.st.collection = nextCollection;
         }
         this.resetView();
         this.save();
@@ -1542,6 +1569,8 @@ export const useQuizStore = defineStore('quiz', {
       settings.absorbFromState(nextState);
       progress.setSt(QuizCore.normalizeState(nextState));
       this.sanitizeActiveTags();
+      // 导入备份若带有已隐藏的集合/模式（hot/exam），安全回退到 remain/quiz。
+      if (sanitizeDisabledFeatures(this.st)) this.st.exam = null;
       this.resetTransientForReload({ clearTransient: true });
       useExamStore().resetExamState();
       this.save();
@@ -1571,6 +1600,8 @@ export const useQuizStore = defineStore('quiz', {
 export function resetQuizModuleForTest() {
   viewAutoNextPlugin.clearTimer();
   requeueController.reset(null);
+  // 恢复默认内置插件列表，避免单个用例未注销的自定义插件泄漏到后续测试。
+  answerPipeline.reset();
   // 会话保留集是 filters.js 的模块级 Set，不随 Pinia 重建，跨用例必须手动清空。
   useFiltersStore().clearAllSessionKept();
   // 选项乱序开关、盐与缓存同样属于模块级资源，跨用例复位避免顺序串扰。

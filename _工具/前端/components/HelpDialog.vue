@@ -34,16 +34,18 @@
         <dt><kbd>←</kbd> / <kbd>K</kbd>　<kbd>→</kbd> / <kbd>J</kbd></dt><dd>上一题 / 下一题</dd>
         <dt>其他键</dt><dd>选项字母、数字和判题键在背题模式不生效，避免误计分</dd>
       </dl>
-      <h3 class="help-sec">全真模考</h3>
-      <dl class="kbd-grid">
-        <dt><kbd>A</kbd>~<kbd>F</kbd> / <kbd>1</kbd>~<kbd>6</kbd></dt><dd>选择选项；单选、判断选完自动跳下一题，多选可反复勾选</dd>
-        <dt><kbd>←</kbd> / <kbd>K</kbd>　<kbd>→</kbd> / <kbd>J</kbd></dt><dd>上一题 / 下一题</dd>
-        <dt><kbd>Space</kbd> / <kbd>Enter</kbd></dt><dd>交卷并批改（先弹二次确认，未做完会提示剩余题数）</dd>
-      </dl>
+      <template v-if="ENABLE_EXAM_MODE">
+        <h3 class="help-sec">全真模考</h3>
+        <dl class="kbd-grid">
+          <dt><kbd>A</kbd>~<kbd>F</kbd> / <kbd>1</kbd>~<kbd>6</kbd></dt><dd>选择选项；单选、判断选完自动跳下一题，多选可反复勾选</dd>
+          <dt><kbd>←</kbd> / <kbd>K</kbd>　<kbd>→</kbd> / <kbd>J</kbd></dt><dd>上一题 / 下一题</dd>
+          <dt><kbd>Space</kbd> / <kbd>Enter</kbd></dt><dd>交卷并批改（先弹二次确认，未做完会提示剩余题数）</dd>
+        </dl>
+      </template>
       <ul class="help-list">
         <li>切换模式确认框、题号跳转弹窗打开时，答题和翻题快捷键暂停，<kbd>Esc</kbd> 关闭当前弹窗。</li>
         <li>快捷键说明弹窗打开时，答题和翻题快捷键暂停。</li>
-        <li>模考交卷后快捷键暂停；背题模式不支持选答和判题。</li>
+        <li>{{ ENABLE_EXAM_MODE ? '模考交卷后快捷键暂停；背题模式不支持选答和判题。' : '背题模式不支持选答和判题。' }}</li>
       </ul>
       <div class="modal-bar help-bar">
         <label class="chk"><input v-model="ui.helpDismissChecked" type="checkbox" id="helpDismissChk"><span>以后不再自动显示</span></label>
@@ -55,6 +57,7 @@
 
 <script setup>
 // 快捷键大全：纯静态文案，弹窗开关与「以后不再自动显示」勾选态直连 ui store。
+import { ENABLE_EXAM_MODE } from '../utils/constants.js';
 import { useUiStore } from '../stores/ui.js';
 
 const ui = useUiStore();

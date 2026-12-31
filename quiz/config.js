@@ -39,12 +39,12 @@ window.__QUIZ_CONFIG__ = {
       "name": "项目管理",
       "dir": "项目管理",
       "order": 70,
-      "questionCount": 307,
+      "questionCount": 290,
       "counts": {
-        "single": 145,
-        "multi": 58,
-        "judge": 68,
-        "short": 36
+        "single": 140,
+        "multi": 50,
+        "judge": 62,
+        "short": 38
       },
       "hotCount": 0
     },

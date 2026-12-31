@@ -5,6 +5,7 @@ import {
   COLLECTION_POLICIES,
   getCollectionPolicy,
   listCollectionsBy,
+  matchesCollectionQuestion,
 } from '../domain/collections.js';
 import { COLL_NAME } from '../utils/constants.js';
 import {
@@ -110,6 +111,15 @@ describe('集合策略注册表元不变量', () => {
     expect(getCollectionPolicy('')).toBe(COLLECTION_POLICIES.all);
     expect(listCollectionsBy(p => p.isWrongCollection).map(p => p.key).sort()).toEqual(['wrong', 'wrongRemain']);
     expect(listCollectionsBy().length).toBe(ALL_POLICIES.length);
+  });
+
+  it('matchesCollectionQuestion 对空题对象安全返回 false', () => {
+    const st = { right: { 1: 1 }, wrong: { 2: { at: 1 } } };
+    ALL_POLICIES.forEach(policy => {
+      expect(matchesCollectionQuestion(policy, null, st, false)).toBe(false);
+      expect(matchesCollectionQuestion(policy, undefined, st, true)).toBe(false);
+    });
+    expect(matchesCollectionQuestion(null, null, st, false)).toBe(false);
   });
 });
 

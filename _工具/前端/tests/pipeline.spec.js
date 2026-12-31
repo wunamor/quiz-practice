@@ -92,17 +92,97 @@ describe('createAnswerPipeline 同步生命周期', () => {
     const log = [];
     const disposeA = pipeline.use({ name: 'a', after() { log.push('a-v1'); } });
     pipeline.use({ name: 'b', after() { log.push('b'); } });
-    pipeline.registerPlugin({ name: 'a', after() { log.push('a-v2'); } });
+    const disposeAV2 = pipeline.registerPlugin({ name: 'a', after() { log.push('a-v2'); } });
     expect(pipeline.getPlugins().map(p => p.name)).toEqual(['a', 'b']);
 
     pipeline.run({}, null);
     expect(log).toEqual(['a-v2', 'b']);
 
+    // 旧注销闭包不得误删同名覆盖后的新插件
     log.length = 0;
-    expect(disposeA()).toBe(true);
+    expect(disposeA()).toBe(false);
+    expect(pipeline.getPlugins().map(p => p.name)).toEqual(['a', 'b']);
+    expect(disposeAV2()).toBe(true);
     expect(pipeline.remove('missing')).toBe(false);
     pipeline.run({}, null);
     expect(log).toEqual(['b']);
+  });
+
+  it('after 阶段插件抛错会被隔离并记录日志，不阻断后续 persist 与 view 插件', () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const executed = [];
+    const boom = new Error('boom');
+    const pipeline = createAnswerPipeline([
+      {
+        name: 'custom-throw',
+        after() {
+          executed.push('custom-throw');
+          throw boom;
+        },
+      },
+      {
+        name: 'persist',
+        after() { executed.push('persist'); },
+      },
+      {
+        name: 'view-and-auto-next',
+        after() { executed.push('view-and-auto-next'); },
+      },
+    ]);
+
+    try {
+      const res = pipeline.run({}, () => { executed.push('core'); });
+      expect(res.aborted).toBe(false);
+      expect(executed).toEqual(['core', 'custom-throw', 'persist', 'view-and-auto-next']);
+      expect(errSpy).toHaveBeenCalledTimes(1);
+      expect(errSpy.mock.calls[0][1]).toBe(boom);
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
+
+  it('run() 基于快照遍历，插件执行期间动态增删不引起索引错位', () => {
+    const calls = [];
+    const pipeline = createAnswerPipeline();
+    pipeline.use({
+      name: 'first',
+      before() {
+        calls.push('before:first');
+        pipeline.remove('first');
+        pipeline.use({ name: 'late', after() { calls.push('after:late'); } });
+      },
+      after() { calls.push('after:first'); },
+    });
+    pipeline.use({
+      name: 'second',
+      before() { calls.push('before:second'); },
+      after() { calls.push('after:second'); },
+    });
+
+    pipeline.run({}, () => { calls.push('core'); });
+    expect(calls).toEqual(['before:first', 'before:second', 'core', 'after:first', 'after:second']);
+    expect(pipeline.getPlugins().map(p => p.name)).toEqual(['second', 'late']);
+  });
+
+  it('resetQuizModuleForTest 会将 answerPipeline 恢复为默认内置插件', () => {
+    const env = setupApp();
+    try {
+      registerAnswerPlugin({ name: 'leaked-test-plugin', after() {} });
+      expect(answerPipeline.getPlugins().some(p => p.name === 'leaked-test-plugin')).toBe(true);
+
+      resetQuizModuleForTest();
+      expect(answerPipeline.getPlugins().map(p => p.name)).toEqual([
+        'lock-guard',
+        'session-keep',
+        'requeue',
+        'wrong-book',
+        'persist',
+        'view-and-auto-next',
+      ]);
+    } finally {
+      answerPipeline.reset();
+      env.restore();
+    }
   });
 });
 
@@ -205,6 +285,39 @@ describe('内置插件职责单测', () => {
     expect(ctrl.popDue(99, true)).toBeNull();
   });
 
+  it('requeuePlugin 遇到 activeRequeue.id 与当前题不一致时按非重练题处理，不串用进度', () => {
+    const ctrl = createRequeueController(() => ({
+      collections: ['wrongRemain'],
+      base: 2,
+      mult: 2,
+      target: 2,
+    }));
+    const plugin = createRequeuePlugin(ctrl);
+    const qA = { id: 101 };
+    const qB = { id: 202 };
+    const quiz = {
+      activeKey: 'test',
+      activeRequeue: { q: qA, id: 101, level: 1, target: 2, gap: 4, wrongHits: 0 },
+      st: { mode: 'quiz', collection: 'wrongRemain' },
+      isJudgeLocked: () => false,
+    };
+
+    // qB 答对但 activeRequeue 指向 qA：不应触发 qA 的毕业/升阶或延迟入账
+    const ctxHitB = { quiz, q: qB, ok: true, recordAttempt: true };
+    plugin.after(ctxHitB);
+    expect(ctxHitB.rqInfo.deferMaster).toBe(false);
+    expect(ctxHitB.rqInfo.requeueGraduated).toBe(false);
+    expect(ctxHitB.rqInfo.requeueLevel).toBe(0);
+    expect(ctxHitB.rqInfo.requeueGap).toBe(0);
+
+    // qB 答错但 activeRequeue 指向 qA：应按新错题 level 0、gap 2 入队，而不是继承 qA 的 level 1
+    const ctxWrongB = { quiz, q: qB, ok: false, recordAttempt: true };
+    plugin.after(ctxWrongB);
+    expect(ctxWrongB.rqInfo.requeueStepBack).toBe(false);
+    expect(ctxWrongB.rqInfo.requeueLevel).toBe(0);
+    expect(ctxWrongB.rqInfo.requeueGap).toBe(2);
+  });
+
   it('wrongBookPlugin 按 deferMaster 入账、合成 verdict 并透传 afterAttempt 返回标记', () => {
     const plugin = createWrongBookPlugin();
     const recordAttempt = vi.fn();
@@ -280,6 +393,22 @@ describe('内置插件职责单测', () => {
     next.mockClear();
     plugin.after({ quiz, rt, q: { id: 7 }, ok: true, autoNext: true });
     plugin.clearTimer();
+    vi.advanceTimersByTime(AUTO_NEXT_DELAY_MS + 100);
+    expect(next).not.toHaveBeenCalled();
+
+    // clearTimer 后收到晚到 onWordDone('end') 不再挂载定时器、不再触发翻页
+    next.mockClear();
+    onWordDoneRef = null;
+    plugin.after({ quiz, rt, q: { id: 7 }, ok: true, autoNext: true, autoNextDelay: 'speech' });
+    expect(typeof onWordDoneRef).toBe('function');
+    plugin.clearTimer();
+    onWordDoneRef('end');
+    vi.advanceTimersByTime(AUTO_NEXT_SPEECH_TIMEOUT_MS + AUTO_NEXT_DELAY_MS + 100);
+    expect(next).not.toHaveBeenCalled();
+
+    // 缺少 rt 时不得误放行自动翻页
+    next.mockClear();
+    plugin.after({ quiz, rt: null, q: { id: 7 }, ok: true, autoNext: true });
     vi.advanceTimersByTime(AUTO_NEXT_DELAY_MS + 100);
     expect(next).not.toHaveBeenCalled();
 

@@ -34,21 +34,31 @@ export function createViewAndAutoNextPlugin(options = {}) {
   const speechTimeoutMs = Number.isFinite(options.speechTimeoutMs) ? options.speechTimeoutMs : AUTO_NEXT_SPEECH_TIMEOUT_MS;
 
   let autoNextTimer = null;
+  // 自增代际号：每次 clearTimer() 递增，拦截切题/切科/手动翻页后晚到的定时器与朗读回调。
+  let timerGen = 0;
 
   function clearTimer() {
+    timerGen += 1;
     if (autoNextTimer !== null) {
       clearTimeout(autoNextTimer);
       autoNextTimer = null;
     }
   }
 
+  function canAdvanceFor(quiz, rt, q) {
+    // rt 缺失或与当前激活 runtime 不一致时一律拦截，避免异常上下文误放行导致跨科跳题。
+    if (!rt || rt !== quiz.active) return false;
+    const v = quiz.filters && quiz.filters.verdict;
+    return !!(v && v.id === q.id && typeof quiz.next === 'function');
+  }
+
   function scheduleDefaultNext(quiz, rt, q) {
     clearTimer();
+    const myGen = timerGen;
     autoNextTimer = setTimeout(() => {
       autoNextTimer = null;
-      if (rt && rt !== quiz.active) return;
-      const v = quiz.filters && quiz.filters.verdict;
-      if (v && v.id === q.id && typeof quiz.next === 'function') {
+      if (myGen !== timerGen) return;
+      if (canAdvanceFor(quiz, rt, q)) {
         quiz.next();
       }
     }, delayMs);
@@ -56,24 +66,27 @@ export function createViewAndAutoNextPlugin(options = {}) {
 
   function scheduleSpeechNext(quiz, rt, q) {
     clearTimer();
+    let myGen = timerGen;
     let advanced = false;
     let wordDoneFired = false;
     const doAdvance = () => {
-      if (advanced) return;
+      if (advanced || myGen !== timerGen) return;
       advanced = true;
       clearTimer();
-      if (rt && rt !== quiz.active) return;
-      const v = quiz.filters && quiz.filters.verdict;
-      if (v && v.id === q.id && typeof quiz.next === 'function') {
+      if (canAdvanceFor(quiz, rt, q)) {
         quiz.next();
       }
     };
     const wordStarted = autoSpeak(quiz, q, {
       wordOnly: true,
       onWordDone: reason => {
+        // 代际已过期或已处理过回调时直接忽略，杜绝切题/切科后晚到回调残留定时器。
+        if (myGen !== timerGen || wordDoneFired) return;
         wordDoneFired = true;
         if (advanced || reason === 'stopped') return;
+        // 替换兜底定时器时复用 clearTimer()，并同步更新本地代际号以免后续推进被自身误拦。
         clearTimer();
+        myGen = timerGen;
         const wait = reason === 'error' ? delayMs : speechPadMs;
         autoNextTimer = setTimeout(() => {
           autoNextTimer = null;
@@ -81,6 +94,8 @@ export function createViewAndAutoNextPlugin(options = {}) {
         }, wait);
       },
     });
+    // 若 autoSpeak 同步触发了外部 clearTimer()，不再挂载兜底定时器。
+    if (myGen !== timerGen) return;
     if (wordStarted) {
       if (!advanced && !wordDoneFired) {
         autoNextTimer = setTimeout(() => {

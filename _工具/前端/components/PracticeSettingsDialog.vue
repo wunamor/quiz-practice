@@ -66,7 +66,7 @@
             <span class="practice-section-title">英语自动发音</span>
             <HelpTip
               label="英语自动发音说明"
-              content="仅在英语科目刷题模式显示答案或判题时生效；答对单词时会有限等待读音播完（上限 2.8 秒）再跳题，播放失败回退 650ms；背题与模考不自动朗读"
+              :content="speechHelpContent"
             />
           </div>
           <div class="practice-group practice-group-speech">
@@ -94,7 +94,7 @@
             <span class="practice-section-title">错题间隔重练</span>
             <HelpTip
               label="错题间隔重练说明"
-              content="仅在刷题模式生效（背题与模考不触发）；可多选生效集合，全部取消即关闭。答错进入重练（0 阶，间隔 B）；每次答对升 1 阶且间隔 ×n，达标 M 次后移出；答错退 1 阶且间隔 ÷n（单题累计答错 M+3 次本轮止损）"
+              :content="requeueHelpContent"
             />
           </div>
           <div class="practice-group practice-group-requeue">
@@ -175,17 +175,25 @@
 // 纯刷题设置弹窗：刷题偏好、错题间隔重练与重新刷题；备份与同步已独立至 RecordDialog。
 import { computed } from 'vue';
 import HelpTip from './HelpTip.vue';
+import { ENABLE_EXAM_MODE, ENABLE_HOT_COLLECTION } from '../utils/constants.js';
 import { useQuizStore } from '../stores/quiz.js';
 import { useUiStore } from '../stores/ui.js';
 import { useProgressStore } from '../stores/progress.js';
 
-const scopeOptions = [
+const inactiveModesText = ENABLE_EXAM_MODE ? '背题与模考' : '背题模式';
+const speechHelpContent = `仅在英语科目刷题模式显示答案或判题时生效；答对单词时会有限等待读音播完（上限 2.8 秒）再跳题，播放失败回退 650ms；${inactiveModesText}不自动朗读`;
+const requeueHelpContent = `仅在刷题模式生效（${inactiveModesText}不触发）；可多选生效集合，全部取消即关闭。答错进入重练（0 阶，间隔 B）；每次答对升 1 阶且间隔 ×n，达标 M 次后移出；答错退 1 阶且间隔 ÷n（单题累计答错 M+3 次本轮止损）`;
+
+const allScopeOptions = [
   { key: 'wrongRemain', label: '剩余错题' },
   { key: 'remain', label: '剩余题' },
   { key: 'all', label: '全部题目' },
   { key: 'wrong', label: '错题' },
   { key: 'hot', label: '高频题' },
 ];
+const scopeOptions = ENABLE_HOT_COLLECTION
+  ? allScopeOptions
+  : allScopeOptions.filter(item => item.key !== 'hot');
 
 const quiz = useQuizStore();
 const ui = useUiStore();
@@ -193,7 +201,7 @@ const progress = useProgressStore();
 
 const requeueOff = computed(() => progress.requeueCollections.length === 0);
 const requeueRuleHint = computed(() => {
-  if (requeueOff.value) return '未勾选生效集合，已关闭间隔重练（背题与模考始终不触发）';
+  if (requeueOff.value) return `未勾选生效集合，已关闭间隔重练（${inactiveModesText}始终不触发）`;
   const base = progress.requeueBase;
   const mult = progress.requeueMultiplier;
   const target = progress.requeueMaxRetries;
