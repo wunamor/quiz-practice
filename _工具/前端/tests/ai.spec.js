@@ -210,6 +210,8 @@ describe('domain/aiPresets 双预设表拆分与隔离', () => {
       models: ['glm-4.7-flash', 'glm-4-flash-250414'],
     });
     expect(resolveAiApiBaseUrl('zhipu', 'https://open.bigmodel.cn/api/paas/v4')).toBe('/api/ai-proxy/zhipu');
+    expect(resolveAiApiBaseUrl('zhipu', '', { apiBase: '/api/cloud' })).toBe('/api/ai-proxy/zhipu');
+    expect(resolveAiApiBaseUrl('zhipu', '', { apiBase: 'https://api.774822.xyz/api/cloud' })).toBe('https://api.774822.xyz/api/ai-proxy/zhipu');
     ['deepseek', 'siliconflow', 'qwen', 'kimi', 'openrouter', 'openai', 'gemini'].forEach(pid => {
       expect(getApiAiPreset(pid).useProxy).not.toBe(true);
       expect(resolveAiApiBaseUrl(pid, '')).toMatch(/^https:\/\//);

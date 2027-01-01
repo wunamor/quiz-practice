@@ -194,9 +194,12 @@ export const useAiStore = defineStore('ai', {
       });
       return out;
     },
-    /** 当前 API 平台最终生效的接口 Base URL（仅 custom 使用 customBaseUrl）。 */
+    /** 当前 API 平台最终生效的接口 Base URL（仅 custom 使用 customBaseUrl；反代平台随线上 apiBase 自动指向 API 服务源）。 */
     resolvedApiBaseUrl() {
-      return resolveAiApiBaseUrl(this.currentApiPreset, this.currentApiProfile.customBaseUrl);
+      const catalog = useCatalogStore();
+      return resolveAiApiBaseUrl(this.currentApiPreset, this.currentApiProfile.customBaseUrl, {
+        apiBase: catalog.apiBase,
+      });
     },
     /** 当前 API 平台是否经本站零日志轻量反代转发。 */
     isCurrentApiProxied() {

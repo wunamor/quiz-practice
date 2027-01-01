@@ -287,21 +287,33 @@ export function isAiProxyPreset(presetOrId) {
 /** 校验合法的同源 AI 反代路径（仅允许 `/api/ai-proxy/<provider>`，防止任意相对路径或穿越）。 */
 const AI_PROXY_BASE_PATH_RE = /^\/api\/ai-proxy\/[a-z0-9-]+$/i;
 
+/** 从运行时 apiBase 提取反代服务 origin；同源相对路径（如 /api/cloud）返回空串。 */
+export function resolveAiProxyOrigin(apiBase) {
+  const raw = String(apiBase == null ? '' : apiBase).trim();
+  if (!/^https?:\/\//i.test(raw)) return '';
+  try { return new URL(raw).origin; } catch (e) { return ''; }
+}
+
 /**
  * 解析当前 API 平台的接口基础地址（去除末尾斜杠）。
  * 仅自定义平台（id === 'custom'）使用用户填写的 customBaseUrl，内置平台严格使用预设地址。
- * 反代平台返回同源 `/api/ai-proxy/<provider>`，直连平台返回经过 http/https 校验的官方地址。
+ * 反代平台在传入绝对 apiBase（如线上 https://api.774822.xyz/api/cloud）时自动拼上对应 origin，
+ * 本地同源（/api/cloud）时保持相对路径 `/api/ai-proxy/<provider>`。
  * @param {ApiAiPlatformPreset|string} presetOrId API 预设对象或 ID。
  * @param {string} [customBaseUrl] 自定义接口地址。
+ * @param {{ apiBase?: string }} [opts] 可选运行时参数。
  * @returns {string} 规范化后的 API 基础地址；无有效地址返回空串。
  */
-export function resolveAiApiBaseUrl(presetOrId, customBaseUrl) {
+export function resolveAiApiBaseUrl(presetOrId, customBaseUrl, opts) {
   const preset = typeof presetOrId === 'string' ? getApiAiPreset(presetOrId) : (presetOrId || getApiAiPreset(DEFAULT_API_PLATFORM_ID));
   if (preset.id === 'custom') {
     return sanitizeHttpUrl(customBaseUrl).replace(/\/+$/, '');
   }
   const raw = String(preset.apiBaseUrl || '').trim().replace(/\/+$/, '');
-  if (preset.useProxy && AI_PROXY_BASE_PATH_RE.test(raw)) return raw;
+  if (preset.useProxy && AI_PROXY_BASE_PATH_RE.test(raw)) {
+    const origin = resolveAiProxyOrigin(opts && opts.apiBase);
+    return origin ? (origin + raw) : raw;
+  }
   return sanitizeHttpUrl(raw).replace(/\/+$/, '');
 }
 
