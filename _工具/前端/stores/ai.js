@@ -34,6 +34,8 @@ import {
   makeAiChatCacheKey,
   setAiChatCache,
 } from '../utils/aiChatCache.js';
+import { decryptSecretsVault, encryptSecretsVault } from '../utils/secretVaultCrypto.js';
+import { deleteSecretVault, fetchSecretVault, uploadSecretVault } from '../apis/secretVault.js';
 import { copyText } from '../utils/backup.js';
 import { AI_SECRETS_KEY, AI_WINDOW_NAME } from '../utils/constants.js';
 import { QuizCore } from '../utils/storage/core.js';
@@ -130,6 +132,13 @@ export const useAiStore = defineStore('ai', {
     askDraft: '',
     /** 按 API 平台缓存本会话拉取到的可用模型列表（非持久化，不污染云同步）。 */
     fetchedModelsByPlatform: {},
+    /** 零知识加密密文库状态（仅保存元数据，绝不存储同步口令）。 */
+    vaultLoading: false,
+    vaultBusy: false,
+    vaultExists: false,
+    vaultUpdatedAt: null,
+    vaultLoaded: false,
+    vaultError: '',
   }),
   getters: {
     /** 当前生效的可同步非隐私 AI 配置。 */
@@ -216,6 +225,13 @@ export const useAiStore = defineStore('ai', {
     hasApiKey() { return !!this.currentApiKey; },
     /** 当前 API 平台 API Key 的脱敏掩码。 */
     maskedCurrentApiKey() { return maskApiKey(this.currentApiKey); },
+    /** 本机已配置非空 API Key 的平台 ID 列表。 */
+    configuredSecretPlatformIds(s) {
+      const src = secretsLoaded ? (s.secrets || {}) : readSecretsFromStorage();
+      return Object.keys(src).filter(k => typeof src[k] === 'string' && src[k].trim());
+    },
+    /** 本机是否至少配置了 1 个平台的 API Key。 */
+    hasAnyApiKey() { return this.configuredSecretPlatformIds.length > 0; },
   },
   actions: {
     // ---------- 本地隐私 API Key ----------
@@ -260,6 +276,141 @@ export const useAiStore = defineStore('ai', {
     /** 清除指定 API 平台的本地 API Key。 */
     clearApiKey(platformId) {
       return this.setApiKey(platformId || this.config.apiPlatformId, '');
+    },
+
+    // ---------- 零知识加密云同步（仅手动触发，绝不接入自动同步） ----------
+    /** 重置云端密文库状态元数据（登出时调用）。 */
+    resetVaultStatus() {
+      this.vaultLoading = false;
+      this.vaultBusy = false;
+      this.vaultExists = false;
+      this.vaultUpdatedAt = null;
+      this.vaultLoaded = false;
+      this.vaultError = '';
+    },
+    /** 查询云端密文备份状态（仅元数据与密文存在性，不触碰本机 Key）。 */
+    async refreshSecretVaultStatus(opts) {
+      const options = opts || {};
+      const catalog = useCatalogStore();
+      this.vaultLoading = true;
+      this.vaultError = '';
+      try {
+        const res = await fetchSecretVault({
+          apiBase: catalog.apiBase,
+          fetchImpl: options.fetchImpl,
+        });
+        this.vaultExists = !!(res && res.exists && res.vault);
+        this.vaultUpdatedAt = (res && res.exists && Number.isFinite(Number(res.updatedAt)))
+          ? Number(res.updatedAt)
+          : null;
+        this.vaultLoaded = true;
+        return { ok: true, exists: this.vaultExists, updatedAt: this.vaultUpdatedAt };
+      } catch (err) {
+        this.vaultError = (err && err.message) ? err.message : '获取云端密文状态失败';
+        return { ok: false, code: err && err.code ? err.code : 'error', status: err && err.status ? err.status : 0, message: this.vaultError };
+      } finally {
+        this.vaultLoading = false;
+      }
+    },
+    /** 使用用户输入的同步口令在浏览器端加密本机全部 API Key 并手动上传。 */
+    async uploadSecretsToVault(passphrase, opts) {
+      const options = opts || {};
+      this.ensureSecretsLoaded();
+      const platformIds = this.configuredSecretPlatformIds;
+      if (!platformIds.length) {
+        return { ok: false, code: 'empty_secrets', message: '本机尚未配置任何平台的 API Key' };
+      }
+      const catalog = useCatalogStore();
+      this.vaultBusy = true;
+      this.vaultError = '';
+      try {
+        const envelope = await encryptSecretsVault(this.secrets, passphrase);
+        const res = await uploadSecretVault(envelope, {
+          apiBase: catalog.apiBase,
+          fetchImpl: options.fetchImpl,
+        });
+        this.vaultExists = true;
+        this.vaultUpdatedAt = (res && Number.isFinite(Number(res.updatedAt))) ? Number(res.updatedAt) : Date.now();
+        this.vaultLoaded = true;
+        return {
+          ok: true,
+          platforms: platformIds,
+          platformNames: platformIds.map(id => getApiAiPreset(id).name),
+          updatedAt: this.vaultUpdatedAt,
+        };
+      } catch (err) {
+        const message = (err && err.message) ? err.message : '加密上传失败，请稍后重试';
+        this.vaultError = message;
+        return { ok: false, code: err && err.code ? err.code : 'error', status: err && err.status ? err.status : 0, message };
+      } finally {
+        this.vaultBusy = false;
+      }
+    },
+    /** 拉取云端密文并在浏览器端解密，按平台合并写入本机 `xxtquiz::ai-secrets`（覆盖同名、保留其他）。 */
+    async downloadSecretsFromVault(passphrase, opts) {
+      const options = opts || {};
+      this.ensureSecretsLoaded();
+      const catalog = useCatalogStore();
+      this.vaultBusy = true;
+      this.vaultError = '';
+      try {
+        const fetched = await fetchSecretVault({
+          apiBase: catalog.apiBase,
+          fetchImpl: options.fetchImpl,
+        });
+        if (!fetched || !fetched.exists || !fetched.vault) {
+          this.vaultExists = false;
+          this.vaultUpdatedAt = null;
+          this.vaultLoaded = true;
+          return { ok: false, code: 'empty_vault', message: '云端暂无加密备份' };
+        }
+        const decrypted = await decryptSecretsVault(fetched.vault, passphrase);
+        const syncedIds = Object.keys(decrypted);
+        const merged = Object.assign({}, this.secrets, decrypted);
+        const saved = writeSecretsToStorage(merged);
+        if (!saved) {
+          return { ok: false, code: 'storage_error', message: '写入本机浏览器存储失败，请检查存储权限' };
+        }
+        this.secrets = merged;
+        this.vaultExists = true;
+        this.vaultUpdatedAt = Number.isFinite(Number(fetched.updatedAt)) ? Number(fetched.updatedAt) : this.vaultUpdatedAt;
+        this.vaultLoaded = true;
+        return {
+          ok: true,
+          platforms: syncedIds,
+          platformNames: syncedIds.map(id => getApiAiPreset(id).name),
+          updatedAt: this.vaultUpdatedAt,
+        };
+      } catch (err) {
+        const message = (err && err.message) ? err.message : '解密拉取失败，请稍后重试';
+        this.vaultError = message;
+        return { ok: false, code: err && err.code ? err.code : 'error', status: err && err.status ? err.status : 0, message };
+      } finally {
+        this.vaultBusy = false;
+      }
+    },
+    /** 清空云端密文备份（不影响本机 API Key）。 */
+    async clearSecretVault(opts) {
+      const options = opts || {};
+      const catalog = useCatalogStore();
+      this.vaultBusy = true;
+      this.vaultError = '';
+      try {
+        const res = await deleteSecretVault({
+          apiBase: catalog.apiBase,
+          fetchImpl: options.fetchImpl,
+        });
+        this.vaultExists = false;
+        this.vaultUpdatedAt = null;
+        this.vaultLoaded = true;
+        return { ok: true, deleted: !!(res && res.deleted) };
+      } catch (err) {
+        const message = (err && err.message) ? err.message : '清空云端密文失败，请稍后重试';
+        this.vaultError = message;
+        return { ok: false, code: err && err.code ? err.code : 'error', status: err && err.status ? err.status : 0, message };
+      } finally {
+        this.vaultBusy = false;
+      }
     },
 
     // ---------- 可同步配置 ----------

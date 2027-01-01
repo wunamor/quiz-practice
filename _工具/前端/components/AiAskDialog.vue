@@ -10,11 +10,43 @@
   >
     <div class="modal ai-ask-modal">
       <div class="modal-head ai-ask-head">
-        <div class="ai-ask-title-wrap">
-          <h2 id="aiAskTitle">问 AI · {{ ai.currentApiPreset.name }}</h2>
-          <span class="tag">{{ ai.resolvedModel || '未选模型' }}</span>
+        <h2 id="aiAskTitle">问 AI</h2>
+        <div class="ai-ask-selectors">
+          <select
+            id="aiAskPlatformSelect"
+            class="ai-ask-mini-select"
+            aria-label="快速切换 API 平台"
+            :disabled="ai.askStreaming"
+            :value="ai.apiPlatformId"
+            @change="onPlatformChange($event.target.value)"
+          >
+            <optgroup v-for="grp in groupedApiPresets" :key="grp.region" :label="grp.label">
+              <option v-for="p in grp.items" :key="p.id" :value="p.id">{{ p.name }}</option>
+            </optgroup>
+          </select>
+          <select
+            v-if="hasModelOptions"
+            id="aiAskModelSelect"
+            class="ai-ask-mini-select ai-ask-model-select"
+            aria-label="快速切换模型"
+            :disabled="ai.askStreaming"
+            :value="ai.currentApiProfile.modelChoice"
+            @change="onModelChange($event.target.value)"
+          >
+            <option value="">默认（{{ ai.currentApiPreset.defaultModel || '请先选择' }}）</option>
+            <option v-for="m in ai.availableModelsForCurrentApi" :key="m" :value="m">{{ m }}</option>
+          </select>
+          <span v-else class="tag">{{ ai.resolvedModel || '未选模型' }}</span>
         </div>
         <div class="ai-ask-head-actions">
+          <button
+            v-if="!ai.hasApiKey"
+            type="button"
+            id="aiAskConfigKeyBtn"
+            class="link-btn ai-ask-config-key-btn"
+            title="前往 AI 问答设置填写当前平台的 API Key"
+            @click="openApiKeySettings"
+          >配置 Key</button>
           <button
             type="button"
             id="aiAskClearBtn"
@@ -39,7 +71,60 @@
         </div>
       </div>
 
-      <div class="ai-chat-wrap">
+      <div v-if="ai.askQuestion" class="ai-ask-mobile-tabs" role="tablist" aria-label="AI 问答与原题视图切换">
+        <button
+          type="button"
+          id="aiAskTabChat"
+          role="tab"
+          class="ai-ask-tab-btn"
+          :class="{ active: mobileTab === 'chat' }"
+          :aria-selected="mobileTab === 'chat' ? 'true' : 'false'"
+          @click="mobileTab = 'chat'"
+        >AI 对话</button>
+        <button
+          type="button"
+          id="aiAskTabQuestion"
+          role="tab"
+          class="ai-ask-tab-btn"
+          :class="{ active: mobileTab === 'question' }"
+          :aria-selected="mobileTab === 'question' ? 'true' : 'false'"
+          @click="mobileTab = 'question'"
+        >查看原题 · 题 {{ ai.askQuestion.id }}</button>
+      </div>
+
+      <div
+        class="ai-ask-main"
+        :class="{
+          'no-question': !ai.askQuestion,
+          'is-tab-question': ai.askQuestion && mobileTab === 'question',
+        }"
+      >
+        <aside v-if="ai.askQuestion" id="aiAskQuestionPane" class="ai-q-pane" aria-label="当前题目详情">
+          <div class="ai-q-pane-head">
+            <span class="ai-q-preview-tag">题 {{ ai.askQuestion.id }} · {{ qPreview.type }}</span>
+          </div>
+          <div class="ai-q-preview-stem">{{ qPreview.stem }}</div>
+          <ul v-if="qPreview.options.length" class="ai-q-preview-opts">
+            <li
+              v-for="o in qPreview.options"
+              :key="o.key"
+              :class="{ 'is-answer': o.isAnswer, 'is-user-wrong': o.isUserWrong }"
+            >
+              <span class="ai-q-opt-key">{{ o.key }}.</span>
+              <span>{{ o.text }}</span>
+            </li>
+          </ul>
+          <div class="ai-q-preview-meta">
+            <span><strong>参考答案：</strong>{{ qPreview.answer }}</span>
+            <span v-if="qPreview.hasUserAnswer"><strong>我的作答：</strong>{{ qPreview.userAnswer }}</span>
+          </div>
+          <div v-if="qPreview.explain" class="ai-q-preview-explain">
+            <strong>解析：</strong>{{ qPreview.explain }}
+          </div>
+        </aside>
+
+        <section class="ai-chat-pane" aria-label="AI 流式对话">
+          <div class="ai-chat-wrap">
         <div
           ref="chatBodyRef"
           class="ai-chat-body"
@@ -62,9 +147,9 @@
             class="ai-msg"
             :class="msg.role === 'user' ? 'ai-msg-user' : 'ai-msg-assistant'"
           >
-            <div class="ai-msg-head">
-              <span class="ai-msg-role">{{ msg.role === 'user' ? '我' : ai.currentApiPreset.name }}</span>
-              <div v-if="msg.role === 'assistant'" class="ai-msg-actions">
+            <div v-if="msg.role === 'assistant'" class="ai-msg-head">
+              <span class="ai-msg-role">{{ ai.currentApiPreset.name }}</span>
+              <div class="ai-msg-actions">
                 <button
                   type="button"
                   class="ai-msg-copy-btn ai-msg-regen-btn"
@@ -102,6 +187,13 @@
           <div v-if="ai.askError" id="aiAskError" class="ai-ask-error" role="alert">
             <div>{{ ai.askError }}</div>
             <div class="ai-ask-error-actions">
+              <button
+                v-if="ai.askErrorCode === 'missing_key'"
+                type="button"
+                id="aiAskErrorConfigKeyBtn"
+                class="link-btn ai-ask-config-key-btn"
+                @click="openApiKeySettings"
+              >去配置 Key</button>
               <button
                 v-if="ai.askMessages.length"
                 type="button"
@@ -143,12 +235,13 @@
 
         <div class="ai-ask-input-row">
           <textarea
+            ref="inputRef"
             id="aiAskInput"
             rows="1"
             placeholder="继续追问（Enter 发送，Shift+Enter 换行）…"
             aria-label="继续追问输入框"
             :value="ai.askDraft"
-            @input="ai.askDraft = $event.target.value"
+            @input="onInputDraft"
             @keydown.enter="onInputEnter"
           ></textarea>
           <button
@@ -167,6 +260,8 @@
           >发送</button>
         </div>
       </div>
+        </section>
+      </div>
     </div>
   </div>
 </template>
@@ -177,19 +272,86 @@
  * 支持流式输出、随时停止、单条复制 Markdown 原文、快捷追问胶囊、多轮追问、
  * 切题会话隔离与一键改用浏览器打开兜底。
  */
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import MarkdownView from './MarkdownView.vue';
+import { API_AI_PRESETS, API_PRESET_GROUPS } from '../domain/aiPresets.js';
+import { buildQuestionPromptContext } from '../utils/aiPrompt.js';
+import { displayOptions } from '../utils/quiz.js';
 import { copyText } from '../utils/backup.js';
 import { useAiStore } from '../stores/ai.js';
+import { useCatalogStore } from '../stores/catalog.js';
+import { useFiltersStore } from '../stores/filters.js';
+import { useProgressStore } from '../stores/progress.js';
 import { useUiStore } from '../stores/ui.js';
 
 const BOTTOM_RESUME_THRESHOLD = 32;
 const SCROLL_UP_DETACH_THRESHOLD = 40;
 const SCROLLABLE_MIN_DIFF = 8;
+const INPUT_MIN_HEIGHT = 44;
+const INPUT_MAX_HEIGHT = 180;
 
 const ai = useAiStore();
+const catalog = useCatalogStore();
+const filters = useFiltersStore();
+const progress = useProgressStore();
 const ui = useUiStore();
 const chatBodyRef = ref(null);
+const inputRef = ref(null);
+// 窄屏/移动端（< 960px）在「AI 对话」与「查看原题」之间切换；PC 宽屏左右分栏常显无需切换。
+const mobileTab = ref('chat');
+
+const qPreview = computed(() => {
+  const q = ai.askQuestion;
+  if (!q) {
+    return {
+      type: '',
+      stem: '',
+      stemSummary: '',
+      options: [],
+      answer: '未标注',
+      userAnswer: '',
+      hasUserAnswer: false,
+      explain: '',
+    };
+  }
+  const ctx = buildQuestionPromptContext(q, {
+    subjectName: catalog.activeSubject ? catalog.activeSubject.name : '',
+    subjectKey: catalog.activeKey || '',
+    st: progress.st,
+    verdict: filters.verdict,
+  });
+  const ansCanon = String(q.answerLetters || '').toUpperCase();
+  const verdict = (filters.verdict && filters.verdict.id === q.id) ? filters.verdict : null;
+  const picks = (progress.st && progress.st.picks && Array.isArray(progress.st.picks[q.id]))
+    ? progress.st.picks[q.id].join('')
+    : '';
+  const userCanon = String((verdict && verdict.picked) || picks || '').toUpperCase();
+  const dispOpts = displayOptions(q, catalog.activeKey || '').map(o => ({
+    key: o.key,
+    text: o.text,
+    isAnswer: !!ansCanon && ansCanon.includes(o.canon),
+    isUserWrong: !!userCanon && userCanon.includes(o.canon) && !ansCanon.includes(o.canon),
+  }));
+  const stemText = String(q.stem || '').trim();
+  const singleLine = stemText.replace(/\s+/g, ' ');
+  return {
+    type: ctx.type || '题目',
+    stem: stemText,
+    stemSummary: singleLine || '（无题干文字）',
+    options: dispOpts,
+    answer: ctx.answer || '未标注',
+    userAnswer: ctx.userAnswer || '',
+    hasUserAnswer: !!(ctx.userAnswer && ctx.userAnswer !== '尚未作答'),
+    explain: (ctx.explain && ctx.explain !== '无') ? ctx.explain : '',
+  };
+});
+// 顶栏快速切换：复用 API 预设分组与当前平台可用模型列表（含已保存的非预设模型）。
+const groupedApiPresets = computed(() =>
+  API_PRESET_GROUPS
+    .map(g => ({ region: g.region, label: g.label, items: API_AI_PRESETS.filter(p => p.region === g.region) }))
+    .filter(g => g.items.length > 0)
+);
+const hasModelOptions = computed(() => ai.availableModelsForCurrentApi.length > 0);
 // 智能吸底状态：默认跟随底部；用户主动上滑离开底部后暂停下拉，滚回底部附近或主动发送时恢复。
 const autoScroll = ref(true);
 const isScrollable = ref(false);
@@ -310,11 +472,61 @@ function onJumpToBottom() {
   resumeAndScrollBottom({ smooth: true });
 }
 
-watch(() => ui.modal, modal => {
-  if (modal === 'ai-ask') resumeAndScrollBottom();
+function autoResizeInput() {
+  const el = inputRef.value;
+  if (!el) return;
+  el.style.height = 'auto';
+  const rawH = Number(el.scrollHeight) || 0;
+  if (rawH > 0) {
+    const nextH = Math.min(Math.max(rawH, INPUT_MIN_HEIGHT), INPUT_MAX_HEIGHT);
+    el.style.height = `${nextH}px`;
+    el.style.overflowY = rawH > INPUT_MAX_HEIGHT ? 'auto' : 'hidden';
+  } else {
+    el.style.height = `${INPUT_MIN_HEIGHT}px`;
+    el.style.overflowY = 'hidden';
+  }
+}
+
+function onInputDraft(e) {
+  ai.askDraft = e.target.value;
+  nextTick(autoResizeInput);
+}
+
+function onPlatformChange(platformId) {
+  if (ai.askStreaming) return;
+  ai.setApiPlatform(platformId);
+  if (!ai.hasApiKey) {
+    ui.showToast(`「${ai.currentApiPreset.name}」尚未配置 API Key，请先在设置中填写`, 'warn');
+  }
+}
+
+function onModelChange(modelChoice) {
+  if (ai.askStreaming) return;
+  ai.setApiModelChoice(modelChoice);
+}
+
+function openApiKeySettings() {
+  ai.stopAskStream();
+  ui.closeAiAskModal();
+  ui.openAiSettingsModal();
+}
+
+watch(() => ai.askDraft, () => {
+  nextTick(autoResizeInput);
 });
 
+watch(() => ui.modal, modal => {
+  if (modal === 'ai-ask') {
+    mobileTab.value = 'chat';
+    resumeAndScrollBottom();
+    nextTick(autoResizeInput);
+  }
+});
+
+onMounted(autoResizeInput);
+
 watch(() => ai.askQuestionKey, () => {
+  mobileTab.value = 'chat';
   resumeAndScrollBottom();
 });
 

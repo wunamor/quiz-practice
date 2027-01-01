@@ -13,6 +13,16 @@
   --warn: #ffb84c;
   --input: #111820;
   --bd-strong: #2f3d4f;
+  /* 统一字号 Token：修改 --fs-scale 可等比缩放全站字号，也可直接微调单档变量。 */
+  --fs-scale: 1;
+  --fs-xs: calc(12px * var(--fs-scale));   /* 原 10–11px 极小角标 / 提示 / 标签 → 抬升至 12px 可读底线 */
+  --fs-sm: calc(13px * var(--fs-scale));   /* 原 12–12.5px 次要文案 / 胶囊 / 辅助按钮 */
+  --fs-md: calc(14px * var(--fs-scale));   /* 原 13–14px 表单 / 弹窗正文 / 选项说明 */
+  --fs-base: calc(15px * var(--fs-scale)); /* 原 14.5–15.5px 基础正文与主体控件 */
+  --fs-lg: calc(16px * var(--fs-scale));   /* 原 16–16.5px 题干 / 选项 / AI 对话正文 */
+  --fs-xl: calc(18px * var(--fs-scale));   /* 原 17–18px 小标题 / 强调数值 */
+  --fs-2xl: calc(20px * var(--fs-scale));  /* 原 20px 主标题 / 图标按钮 */
+  --fs-3xl: calc(22px * var(--fs-scale));  /* 原 22px 移动端主操作大字号 */
 }
 * {
   box-sizing: border-box;
@@ -52,7 +62,9 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
-  font: 15px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+  font-family: -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+  font-size: var(--fs-base);
+  line-height: 1.7;
 }
 button,.opt,.chk,select,.hint-btn {
   touch-action: manipulation;

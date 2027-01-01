@@ -2,10 +2,12 @@
 // 所有接口挂在 /api/cloud 前缀下；路由前缀被平台保留或剥离时都能匹配。
 import { AppError, badRequest, forbidden, notFound, toErrorResponse, unauthorized } from './errors.js';
 import { buildClearCookie, buildSessionCookie, parseCookies, SESSION_COOKIE_NAME } from './auth.js';
-import { loadConfig } from './service.js';
+import { loadConfig, MAX_VAULT_BYTES } from './service.js';
 import { AI_PROXY_PREFIX, createAiProxyHandler } from './aiProxy.js';
 
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const SECRET_VAULT_PATH = '/api/ai-secrets-vault';
+const MAX_VAULT_BODY_BYTES = MAX_VAULT_BYTES + 4096;
 
 // 归一化请求路径：去查询串、去绝对 URL 前缀、去尾部斜杠、兼容 /api/cloud 前缀保留或剥离。
 function normalizePath(rawUrl) {
@@ -179,6 +181,8 @@ export function createApp(opts = {}) {
     }
     try {
       const method = String((req && req.method) || 'GET').toUpperCase();
+      const rawCleanPath = rawUrlPath.length > 1 ? rawUrlPath.replace(/\/+$/, '') : rawUrlPath;
+      const isSecretVaultPath = rawCleanPath === SECRET_VAULT_PATH;
       const pathname = normalizePath(req && req.url);
       const query = parseQuery(req && req.url);
       const corsHeaders = buildCorsHeaders(req, config);
@@ -193,7 +197,7 @@ export function createApp(opts = {}) {
           return;
         }
         const preflight = {
-          'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
+          'Access-Control-Allow-Methods': isSecretVaultPath ? 'GET,PUT,DELETE,OPTIONS' : 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
           'Access-Control-Allow-Headers': 'Content-Type,Accept,Authorization,X-Setup-Token',
           'Access-Control-Max-Age': '600',
           'Content-Length': '0',
@@ -208,14 +212,15 @@ export function createApp(opts = {}) {
       }
 
       // 健康检查完全不依赖数据库与环境配置，方便静态页与部署探活。
-      if (method === 'GET' && pathname === '/health') {
+      if (method === 'GET' && !isSecretVaultPath && pathname === '/health') {
         sendJson(res, 200, {ok: true, service: 'quiz-cloud', time: Date.now()});
         return;
       }
 
       if (WRITE_METHODS.has(method)) checkOrigin(req, config);
+      const bodyLimit = isSecretVaultPath ? MAX_VAULT_BODY_BYTES : config.maxBodyBytes;
       const body = (method === 'POST' || method === 'PUT' || method === 'PATCH')
-        ? await readJsonBody(req, config.maxBodyBytes) : {};
+        ? await readJsonBody(req, bodyLimit) : {};
 
       const service = typeof serviceSource === 'function' ? await serviceSource() : serviceSource;
       if (!service) throw new AppError(500, 'internal_error', '服务未初始化');
@@ -228,6 +233,26 @@ export function createApp(opts = {}) {
         const user = token ? await service.authenticate(token) : null;
         if (!user) throw unauthorized('请先登录');
         return user;
+      }
+
+      // 零知识加密 API Key 密文库：GET / PUT / DELETE /api/ai-secrets-vault（严禁打印密文日志）。
+      if (isSecretVaultPath) {
+        if (method === 'GET') {
+          const user = await requireUser();
+          sendJson(res, 200, await service.getSecretVault(user));
+          return;
+        }
+        if (method === 'PUT') {
+          const user = await requireUser();
+          sendJson(res, 200, await service.putSecretVault(user, body));
+          return;
+        }
+        if (method === 'DELETE') {
+          const user = await requireUser();
+          sendJson(res, 200, await service.deleteSecretVault(user));
+          return;
+        }
+        throw new AppError(405, 'method_not_allowed', '请求方法不被允许');
       }
 
       // 公开：初始化管理员。

@@ -1779,6 +1779,161 @@ try {
     ok(logged.length === 0 && !combinedLogs.includes(SECRET_KEY) && !combinedLogs.includes(SECRET_PROMPT),
       'ai-proxy produces zero console logs and never leaks secrets or prompts');
   }
+
+  section('15. secret vault (zero-knowledge encrypted API key backup)');
+  {
+    const vaultOrigin = 'https://allowed.example';
+    const vaultApp = createApp({service, config: Object.assign({}, config, {allowedOrigins: [vaultOrigin]})});
+    const vaultServer = http.createServer((req, res) => { vaultApp(req, res).catch(() => {}); });
+    await new Promise(resolve => vaultServer.listen(0, '127.0.0.1', resolve));
+    const vaultPort = vaultServer.address().port;
+    const vaultUrl = `http://127.0.0.1:${vaultPort}/api/ai-secrets-vault`;
+    const sampleSalt = Buffer.from('0123456789abcdef').toString('base64');
+    const sampleIv = Buffer.from('0123456789ab').toString('base64');
+    const sampleCipher = Buffer.from('opaque-ciphertext-secret-marker-xyz').toString('base64');
+    const validVault = {
+      v: 1,
+      alg: 'AES-256-GCM',
+      kdf: 'PBKDF2-SHA256',
+      iterations: 300000,
+      salt: sampleSalt,
+      iv: sampleIv,
+      ciphertext: sampleCipher,
+    };
+
+    const logged = [];
+    const origLog = console.log;
+    const origErr = console.error;
+    const origWarn = console.warn;
+    console.log = (...args) => logged.push(args.join(' '));
+    console.error = (...args) => logged.push(args.join(' '));
+    console.warn = (...args) => logged.push(args.join(' '));
+
+    async function vaultReq(method, {cookie = '', body = undefined, origin = vaultOrigin} = {}) {
+      const headers = {Accept: 'application/json'};
+      if (origin) headers.Origin = origin;
+      if (cookie) headers.Cookie = cookie;
+      const init = {method, headers};
+      if (body !== undefined) {
+        headers['Content-Type'] = 'application/json';
+        init.body = typeof body === 'string' ? body : JSON.stringify(body);
+      }
+      const r = await fetch(vaultUrl, init);
+      const text = await r.text();
+      let json = null;
+      try { json = JSON.parse(text); } catch (e) {}
+      return {status: r.status, headers: r.headers, text, json};
+    }
+
+    async function loginCookie(username, password) {
+      const r = await fetch(`http://127.0.0.1:${vaultPort}/api/cloud/login`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', Origin: vaultOrigin},
+        body: JSON.stringify({username, password}),
+      });
+      const sc = r.headers.get('set-cookie') || '';
+      return sc.split(';')[0];
+    }
+
+    try {
+      // OPTIONS 预检
+      const optOk = await vaultReq('OPTIONS');
+      ok(optOk.status === 204
+        && optOk.headers.get('access-control-allow-origin') === vaultOrigin
+        && optOk.headers.get('access-control-allow-credentials') === 'true'
+        && (optOk.headers.get('access-control-allow-methods') || '').includes('PUT')
+        && (optOk.headers.get('access-control-allow-methods') || '').includes('DELETE'),
+      'secret vault OPTIONS preflight allows whitelisted origin with credentials and GET/PUT/DELETE');
+
+      const optBad = await vaultReq('OPTIONS', {origin: 'https://evil.example'});
+      ok(optBad.status === 403, 'secret vault OPTIONS rejects unlisted origin with 403');
+
+      // 未登录访问全部返回 401
+      const unauthGet = await vaultReq('GET');
+      const unauthPut = await vaultReq('PUT', {body: {vault: validVault}});
+      const unauthDel = await vaultReq('DELETE');
+      ok(unauthGet.status === 401 && unauthPut.status === 401 && unauthDel.status === 401,
+        'secret vault GET/PUT/DELETE require login (401)');
+
+      const adminActor = await repository.findUserById(adminId);
+      const vaultAlice = (await service.adminCreateUser(adminActor, {username: 'vault_alice', password: 'vault-alice-pass'})).user;
+      await service.adminCreateUser(adminActor, {username: 'vault_bob', password: 'vault-bob-pass'});
+      const aliceCookie = await loginCookie('vault_alice', 'vault-alice-pass');
+      const bobCookie = await loginCookie('vault_bob', 'vault-bob-pass');
+      const usedBefore = await repository.getUsedBytes(vaultAlice.id);
+
+      // 不允许的方法返回 405
+      const badMethod = await vaultReq('POST', {cookie: aliceCookie, body: {}});
+      ok(badMethod.status === 405, 'secret vault rejects POST with 405');
+
+      // 初始状态不存在
+      const initGet = await vaultReq('GET', {cookie: aliceCookie});
+      ok(initGet.status === 200 && initGet.json.exists === false && initGet.json.vault === null && initGet.json.updatedAt === null,
+        'secret vault initially reports exists=false');
+
+      // 非法信封格式拦截（400）
+      const badMissing = await vaultReq('PUT', {cookie: aliceCookie, body: {vault: {v: 1, salt: sampleSalt}}});
+      const badVersion = await vaultReq('PUT', {cookie: aliceCookie, body: {vault: Object.assign({}, validVault, {v: 2})}});
+      const badB64 = await vaultReq('PUT', {cookie: aliceCookie, body: {vault: Object.assign({}, validVault, {ciphertext: 'not-base64!!!'})}});
+      const badAlg = await vaultReq('PUT', {cookie: aliceCookie, body: {vault: Object.assign({}, validVault, {alg: 'NONE'})}});
+      const badIter = await vaultReq('PUT', {cookie: aliceCookie, body: {vault: Object.assign({}, validVault, {iterations: 1000})}});
+      const badArr = await vaultReq('PUT', {cookie: aliceCookie, body: {vault: []}});
+      ok([badMissing, badVersion, badB64, badAlg, badIter, badArr].every(r => r.status === 400 && r.json && r.json.error === 'invalid_vault'),
+        'secret vault rejects invalid envelopes with 400 invalid_vault');
+
+      // 超体积拦截（>32KB 返回 413）
+      const hugeCipher = Buffer.alloc(34 * 1024, 65).toString('base64');
+      const tooBig = await vaultReq('PUT', {cookie: aliceCookie, body: {vault: Object.assign({}, validVault, {ciphertext: hugeCipher})}});
+      ok(tooBig.status === 413 && tooBig.json && tooBig.json.error === 'payload_too_large',
+        'secret vault rejects envelopes larger than 32KB with 413');
+
+      // 正常 PUT / GET 往返
+      const putRes = await vaultReq('PUT', {cookie: aliceCookie, body: {vault: validVault}});
+      const getRes = await vaultReq('GET', {cookie: aliceCookie});
+      ok(putRes.status === 200 && putRes.json.exists === true && putRes.json.updatedAt > 0
+        && getRes.status === 200 && getRes.json.exists === true
+        && getRes.json.vault.ciphertext === sampleCipher
+        && getRes.json.vault.salt === sampleSalt
+        && getRes.json.vault.iv === sampleIv
+        && getRes.json.updatedAt === putRes.json.updatedAt,
+      'secret vault PUT/GET round-trips valid envelope and updatedAt');
+
+      // 不计入 quiz_records 配额
+      const usedAfter = await repository.getUsedBytes(vaultAlice.id);
+      ok(usedAfter === usedBefore, 'secret vault does not pollute quiz_records quota usage');
+
+      // 多用户严格隔离：bob 看不到 alice 的密文
+      const bobInit = await vaultReq('GET', {cookie: bobCookie});
+      ok(bobInit.status === 200 && bobInit.json.exists === false && bobInit.json.vault === null,
+        'secret vault isolates envelopes across users');
+
+      const bobCipher = Buffer.from('bob-private-ciphertext-marker').toString('base64');
+      const bobVault = Object.assign({}, validVault, {ciphertext: bobCipher});
+      await vaultReq('PUT', {cookie: bobCookie, body: {vault: bobVault}});
+      await vaultReq('DELETE', {cookie: bobCookie});
+      const aliceStill = await vaultReq('GET', {cookie: aliceCookie});
+      ok(aliceStill.status === 200 && aliceStill.json.exists === true && aliceStill.json.vault.ciphertext === sampleCipher,
+        'deleting bob vault does not affect alice vault');
+
+      // DELETE 幂等删除
+      const del1 = await vaultReq('DELETE', {cookie: aliceCookie});
+      const del2 = await vaultReq('DELETE', {cookie: aliceCookie});
+      const afterDel = await vaultReq('GET', {cookie: aliceCookie});
+      ok(del1.status === 200 && del1.json.ok === true && del1.json.deleted === true
+        && del2.status === 200 && del2.json.ok === true && del2.json.deleted === false
+        && afterDel.status === 200 && afterDel.json.exists === false && afterDel.json.vault === null,
+      'secret vault DELETE removes envelope idempotently');
+    } finally {
+      console.log = origLog;
+      console.error = origErr;
+      console.warn = origWarn;
+      await new Promise(resolve => vaultServer.close(resolve));
+    }
+
+    const vaultLogs = logged.join('\n');
+    ok(!vaultLogs.includes(sampleCipher) && !vaultLogs.includes(sampleSalt) && !vaultLogs.includes(sampleIv),
+      'secret vault never logs ciphertext, salt, or iv');
+  }
 } catch (err) {
   failed++;
   console.error('TEST CRASH:', err && err.stack ? err.stack : err);

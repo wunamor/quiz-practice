@@ -658,7 +658,7 @@ describe('设置区下拉框单层边框', () => {
     expect(taRule).toBeTruthy();
     expect(taRule[1]).toMatch(/max-width\s*:\s*100%/);
     expect(taRule[1]).toMatch(/resize\s*:\s*vertical/);
-    expect(css).toMatch(/\.filter-practice\s+select\s*\{[^}]*min-height\s*:\s*40px[^}]*font-size\s*:\s*16px/s);
+    expect(css).toMatch(/\.filter-practice\s+select\s*\{[^}]*min-height\s*:\s*40px[^}]*font-size\s*:\s*(?:16px|var\(--fs-lg\))/s);
   });
 });
 

@@ -227,9 +227,9 @@ function rewriteLocalCookie(cookie) {
     .replace(/;\s*SameSite=None/gi, '; SameSite=Lax');
 }
 
-// 将非题库类 /api/cloud/* 请求透明代理到线上云同步 API，实现「本地题库 + 线上账号同步互通」。
-async function proxyToRemoteCloud(req, res, subPath, search) {
-  const targetUrl = DEFAULT_REMOTE_API + subPath + (search || '');
+// 将非题库类 /api/cloud/* 或 /api/ai-secrets-vault 请求透明代理到线上云同步 API，实现「本地题库 + 线上账号同步互通」。
+async function proxyToRemoteCloud(req, res, subPath, search, baseUrlOverride) {
+  const targetUrl = (baseUrlOverride || DEFAULT_REMOTE_API) + subPath + (search || '');
   const method = String(req.method || 'GET').toUpperCase();
   const headers = {};
   if (req.headers['cookie']) headers['Cookie'] = req.headers['cookie'];
@@ -327,6 +327,31 @@ function createRequestHandler(getApp, controls, opts) {
       Promise.resolve(app(req, res)).catch(() => {
         if (!res.headersSent) {
           sendJson(res, 502, {error: 'upstream_error', message: 'AI 反代请求失败'});
+        } else {
+          res.end();
+        }
+      });
+      return;
+    }
+    if (pathname === '/api/ai-secrets-vault' || pathname === '/api/ai-secrets-vault/') {
+      if (useRemoteCloud) {
+        let remoteOrigin = '';
+        try { remoteOrigin = new URL(DEFAULT_REMOTE_API).origin; } catch (e) { remoteOrigin = ''; }
+        if (remoteOrigin) {
+          proxyToRemoteCloud(req, res, '/api/ai-secrets-vault', parsed.search, remoteOrigin).catch((err) => {
+            if (!res.headersSent) {
+              sendJson(res, 502, {ok: false, error: 'proxy_error', message: '连接线上云同步失败：' + (err && err.message ? err.message : err)});
+            } else {
+              res.end();
+            }
+          });
+          return;
+        }
+      }
+      const app = getApp();
+      Promise.resolve(app(req, res)).catch((err) => {
+        if (!res.headersSent) {
+          sendJson(res, 500, {error: '本地预览接口异常：' + (err && err.message ? err.message : err)});
         } else {
           res.end();
         }

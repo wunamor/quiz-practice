@@ -10,7 +10,7 @@ header {
   z-index: 9;
 }
 h1 {
-  font-size: 16px;
+  font-size: var(--fs-lg);
   margin: 0;
 }
 .topbar {
@@ -37,24 +37,24 @@ h1 {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--mut);
   white-space: nowrap;
 }
 .subject-wrap select {
   max-width: 160px;
   padding: 4px 7px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 .pager-note {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--mut);
   margin-top: 8px;
 }
 .pager-note button {
   margin-left: 6px;
   padding: 2px 8px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 .search-wrap {
   position: relative;
@@ -68,7 +68,7 @@ h1 {
   border: 1px solid var(--bd);
   border-radius: 20px;
   padding: 8px 34px 8px 14px;
-  font-size: 14px;
+  font-size: var(--fs-md);
   outline: none;
 }
 .search-wrap input:focus {
@@ -82,7 +82,7 @@ h1 {
   transform: translateY(-50%);
   padding: 0 8px;
   border-radius: 50%;
-  font-size: 15px;
+  font-size: var(--fs-base);
   line-height: 22px;
 }
 .save-wrap {
@@ -97,7 +97,7 @@ h1 {
 }
 .save-wrap button {
   padding: 4px 9px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   white-space: nowrap;
 }
 .save-wrap .sync-icon-btn {
@@ -140,7 +140,7 @@ h1 {
   align-items: center;
 }
 .ctl-label {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--mut);
   margin-right: 2px;
 }
@@ -153,7 +153,7 @@ h1 {
   border-radius: 8px;
   padding: 5px 9px;
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--fs-md);
   user-select: none;
 }
 .chk:hover {
@@ -167,14 +167,14 @@ h1 {
 .chk em {
   font-style: normal;
   color: var(--mut);
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 .right-ctls {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  font-size: 13px;
+  font-size: var(--fs-md);
 }
 .right-ctls label {
   display: inline-flex;
@@ -195,7 +195,7 @@ select {
   border: 1px solid var(--bd);
   border-radius: 8px;
   padding: 6px 9px;
-  font-size: 13px;
+  font-size: var(--fs-md);
   cursor: pointer;
 }
 button {
@@ -204,7 +204,7 @@ button {
   border: 1px solid var(--bd);
   border-radius: 8px;
   padding: 6px 11px;
-  font-size: 13px;
+  font-size: var(--fs-md);
   cursor: pointer;
   transition: border-color .12s,background .12s,color .12s;
 }
@@ -247,7 +247,7 @@ main {
   flex-wrap: wrap;
   margin: 2px 0 10px;
   min-height: 26px;
-  font-size: 14px;
+  font-size: var(--fs-md);
 }
 .ctx-badge {
   display: inline-block;
@@ -256,7 +256,7 @@ main {
   border: 1px solid #2d4a73;
   border-radius: 6px;
   padding: 1px 8px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-weight: 700;
 }
 .ctx-mode {
@@ -264,7 +264,7 @@ main {
 }
 .ctx-sub {
   color: var(--mut);
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 /* 考纲标签筛选：章节单选 + 搜索 + 紧凑知识点胶囊多选，跟在题型/右侧筛选控件之后。 */
 .tag-filter {
@@ -281,7 +281,7 @@ main {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--mut);
   white-space: nowrap;
   flex: 0 0 auto;
@@ -308,7 +308,7 @@ main {
   border: 1px solid var(--bd);
   border-radius: 8px;
   padding: 5px 30px 5px 9px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   outline: none;
 }
 #pointSearchClear {
@@ -320,7 +320,7 @@ main {
   border: 0;
   background: none;
   color: var(--mut);
-  font-size: 15px;
+  font-size: var(--fs-base);
   line-height: 20px;
 }
 .point-pills {
@@ -342,7 +342,7 @@ main {
   border: 1px solid var(--bd);
   background: #141c25;
   color: #c7d3e3;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   line-height: 1.4;
   white-space: nowrap;
   overflow: hidden;
@@ -362,7 +362,7 @@ main {
 }
 .point-pill.on::before,.point-pill[aria-pressed="true"]::before {
   content: '✓ ';
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: #8fc0ff;
 }
 /* 同名知识点合并后的「组内部分选中」态：虚线胶囊，点一次补齐整组，再点取消整组。 */
@@ -374,7 +374,7 @@ main {
 }
 .point-pill.part::before {
   content: '◐ ';
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: #8fc0ff;
 }
 .point-pills-meta {
@@ -383,12 +383,12 @@ main {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--mut);
 }
 .point-empty {
   display: block;
   padding: 6px 2px;
   text-align: center;
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }

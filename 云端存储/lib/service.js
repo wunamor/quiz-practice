@@ -8,6 +8,9 @@ import {
 
 // 单条学习记录上限：MEDIUMTEXT 最大 16MB，留 1 字节余量。
 export const MAX_STATE_BYTES = 16 * 1024 * 1024 - 1;
+// 零知识加密密文库体积上限：32KB（仅存放用户各平台 API Key 加密信封）。
+export const MAX_VAULT_BYTES = 32 * 1024;
+const VAULT_BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 const MAX_QUOTA_BYTES = 100 * 1024 * 1024 * 1024;
 const USERNAME_RE = /^[a-z0-9_]{3,32}$/;
 const DAY_MS = 86400000;
@@ -929,9 +932,78 @@ export function createService(opts) {
     return {ok: true, invite: publicInvite(latest)};
   }
 
+  // 校验并规范化零知识加密密文信封（白名单字段，不解析或记录密文内容）。
+  function validateVaultPayload(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw badRequest('密文信封格式不合法', 'invalid_vault');
+    }
+    if (raw.v !== 1) throw badRequest('不支持的密文信封版本', 'invalid_vault');
+    if (typeof raw.salt !== 'string' || !raw.salt || !VAULT_BASE64_RE.test(raw.salt)) {
+      throw badRequest('密文信封缺少合法的 salt', 'invalid_vault');
+    }
+    if (typeof raw.iv !== 'string' || !raw.iv || !VAULT_BASE64_RE.test(raw.iv)) {
+      throw badRequest('密文信封缺少合法的 iv', 'invalid_vault');
+    }
+    if (typeof raw.ciphertext !== 'string' || !raw.ciphertext || !VAULT_BASE64_RE.test(raw.ciphertext)) {
+      throw badRequest('密文信封缺少合法的 ciphertext', 'invalid_vault');
+    }
+    const alg = raw.alg === undefined ? 'AES-256-GCM' : raw.alg;
+    const kdf = raw.kdf === undefined ? 'PBKDF2-SHA256' : raw.kdf;
+    const iterations = raw.iterations === undefined ? 300000 : raw.iterations;
+    if (alg !== 'AES-256-GCM' || kdf !== 'PBKDF2-SHA256') {
+      throw badRequest('不支持的加密算法参数', 'invalid_vault');
+    }
+    if (typeof iterations !== 'number' || !Number.isInteger(iterations) || iterations < 100000 || iterations > 2000000) {
+      throw badRequest('PBKDF2 迭代次数不在安全范围内', 'invalid_vault');
+    }
+    const normalized = { v: 1, alg, kdf, iterations, salt: raw.salt, iv: raw.iv, ciphertext: raw.ciphertext };
+    const json = JSON.stringify(normalized);
+    const size = Buffer.byteLength(json, 'utf8');
+    if (size > MAX_VAULT_BYTES) {
+      throw new AppError(413, 'payload_too_large', '密文体积超过 32KB 上限');
+    }
+    return { normalized, json, size };
+  }
+
+  // 读取当前用户的零知识加密密文库（不存在时 exists=false）。
+  async function getSecretVault(user) {
+    if (!user) throw unauthorized();
+    const row = await repository.getSecretVault(user.id);
+    if (!row) return { exists: false, vault: null, updatedAt: null };
+    let vault = null;
+    try { vault = JSON.parse(row.vault_json); } catch (e) { vault = null; }
+    if (!vault || typeof vault !== 'object' || Array.isArray(vault)) {
+      return { exists: false, vault: null, updatedAt: null };
+    }
+    return { exists: true, vault, updatedAt: row.updated_at_ms };
+  }
+
+  // 保存或覆盖当前用户的零知识加密密文库（绝不接触口令与明文 Key）。
+  async function putSecretVault(user, input = {}) {
+    if (!user) throw unauthorized();
+    const rawVault = (input && Object.prototype.hasOwnProperty.call(input, 'vault')) ? input.vault : input;
+    const { normalized, json, size } = validateVaultPayload(rawVault);
+    const updatedAtMs = nowMs();
+    await repository.putSecretVault({
+      userId: user.id,
+      vaultJson: json,
+      sizeBytes: size,
+      updatedAtMs,
+    });
+    return { exists: true, vault: normalized, updatedAt: updatedAtMs };
+  }
+
+  // 删除当前用户的零知识加密密文库（不影响本机 Key，幂等）。
+  async function deleteSecretVault(user) {
+    if (!user) throw unauthorized();
+    const deleted = await repository.deleteSecretVault(user.id);
+    return { ok: true, deleted: !!deleted };
+  }
+
   return {
     setup, register, login, authenticate, logout, me, updateUsername, updatePassword,
     getRecord, putRecord,
+    getSecretVault, putSecretVault, deleteSecretVault,
     listSubjects, listQuestions, getQuestionIndex, createExam, getSubjectTags,
     listUsers, adminCreateUser, adminUpdateUser,
     listInvites, createInvite, revokeInvite,

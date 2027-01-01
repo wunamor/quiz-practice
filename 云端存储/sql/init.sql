@@ -99,3 +99,12 @@ CREATE TABLE IF NOT EXISTS questions (
   KEY idx_questions_subject_chapter (subject_key, status, chapter_key),
   CONSTRAINT fk_questions_subject FOREIGN KEY (subject_key) REFERENCES subjects (subject_key) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='统一题库题目（导入时解析入库，运行时不再解析原始 HTML）';
+
+CREATE TABLE IF NOT EXISTS user_secret_vaults (
+  user_id BIGINT UNSIGNED NOT NULL,
+  vault_json TEXT NOT NULL,
+  size_bytes INT UNSIGNED NOT NULL DEFAULT 0,
+  updated_at_ms BIGINT NOT NULL,
+  PRIMARY KEY (user_id),
+  CONSTRAINT fk_secret_vaults_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户 API Key 零知识加密密文库（仅存浏览器端加密信封）';

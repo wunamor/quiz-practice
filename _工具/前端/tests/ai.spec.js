@@ -1346,4 +1346,154 @@ describe('utils/aiChatCache 本地 LRU 对话缓存与隐私/同步隔离', () =
     expect(values).toContain('Pro/deepseek-ai/DeepSeek-V3');
     expect(select.value).toBe('Pro/deepseek-ai/DeepSeek-V3');
   });
+
+  it('AiAskDialog 支持顶栏快速切换平台/模型（流式态禁用），且提问输入框随内容自动增高并在清空后回缩', async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/', component: QuizView }],
+    });
+    await router.push('/');
+    await router.isReady();
+    wrapper = mount(QuizView, { global: { plugins: [router] }, attachTo: document.body });
+    await settle();
+
+    const ai = useAiStore();
+    const ui = useUiStore();
+    if (ui.modal) ui.closeModal();
+    ai.setMode('api');
+    ai.setApiPlatform('gemini');
+    ai.setApiKey('gemini', 'sk-gemini-test');
+    ui.openAiAskModal();
+    await nextTick();
+
+    const platformSel = document.getElementById('aiAskPlatformSelect');
+    const modelSel = document.getElementById('aiAskModelSelect');
+    expect(platformSel).toBeTruthy();
+    expect(modelSel).toBeTruthy();
+    expect(platformSel.value).toBe('gemini');
+
+    // 快速切换到 Gemma 4 模型
+    modelSel.value = 'gemma-4-26b-a4b-it';
+    modelSel.dispatchEvent(new Event('change'));
+    await nextTick();
+    expect(ai.resolvedModel).toBe('gemma-4-26b-a4b-it');
+
+    // 快速切换到硅基流动（未配 Key 时给出提示并显示顶栏/报错条「配置 Key」快捷入口）
+    platformSel.value = 'siliconflow';
+    platformSel.dispatchEvent(new Event('change'));
+    await nextTick();
+    expect(ai.apiPlatformId).toBe('siliconflow');
+    expect(ai.resolvedModel).toBe('Qwen/Qwen3-8B');
+    expect(ui.toast.text).toContain('尚未配置 API Key');
+    expect(document.getElementById('aiAskConfigKeyBtn')).toBeTruthy();
+
+    // 报错码为 missing_key 时报错条内同样提供「去配置 Key」一键跳转设置
+    ai.askError = '请先在设置中填写当前平台的 API Key。';
+    ai.askErrorCode = 'missing_key';
+    await nextTick();
+    const errConfigBtn = document.getElementById('aiAskErrorConfigKeyBtn');
+    expect(errConfigBtn).toBeTruthy();
+    errConfigBtn.click();
+    await nextTick();
+    expect(ui.modal).toBe('ai-settings');
+    ui.openAiAskModal();
+    ai.askError = '';
+    ai.askErrorCode = '';
+    await nextTick();
+
+    // 流式生成时禁用快速切换下拉
+    ai.askStreaming = true;
+    await nextTick();
+    expect(platformSel.disabled).toBe(true);
+    expect(modelSel.disabled).toBe(true);
+    ai.askStreaming = false;
+    await nextTick();
+
+    // 输入框自动增高（上限 180px，超长开启纵向滚动）并在清空后回缩到 44px
+    // 同时校验用户气泡不再渲染冗余的「我」标题行
+    ai.askMessages = [
+      { id: 'u-1', role: 'user', content: '什么是心动周期？' },
+      { id: 'a-1', role: 'assistant', content: '心脏一次收缩和舒张的过程。' },
+    ];
+    await nextTick();
+    expect(document.querySelector('.ai-msg-user .ai-msg-head')).toBeNull();
+    expect(document.querySelector('.ai-msg-assistant .ai-msg-role')).toBeTruthy();
+
+    const input = document.getElementById('aiAskInput');
+    let mockSh = 120;
+    Object.defineProperty(input, 'scrollHeight', { configurable: true, get: () => mockSh });
+    input.value = '一段较长的提问内容\n第二行\n第三行';
+    input.dispatchEvent(new Event('input'));
+    await nextTick();
+    expect(input.style.height).toBe('120px');
+    expect(input.style.overflowY).toBe('hidden');
+
+    mockSh = 320;
+    input.value = '超长提问'.repeat(120);
+    input.dispatchEvent(new Event('input'));
+    await nextTick();
+    expect(input.style.height).toBe('180px');
+    expect(input.style.overflowY).toBe('auto');
+
+    mockSh = 32;
+    input.value = '';
+    input.dispatchEvent(new Event('input'));
+    await nextTick();
+    expect(input.style.height).toBe('44px');
+    expect(input.style.overflowY).toBe('hidden');
+  });
+
+  it('AiAskDialog 支持 PC 左右分栏原题面板与窄屏 Tab 切换，并跟随选项乱序且不挤压底部发送按钮', async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/', component: QuizView }],
+    });
+    await router.push('/');
+    await router.isReady();
+    wrapper = mount(QuizView, { global: { plugins: [router] }, attachTo: document.body });
+    await settle();
+
+    const ai = useAiStore();
+    const quiz = useQuizStore();
+    const ui = useUiStore();
+    if (ui.modal) ui.closeModal();
+    setOptionShuffle(true);
+    ai.setMode('api');
+    ai.setApiPlatform('gemini');
+    ai.setApiKey('gemini', 'sk-gemini-test');
+    const q = quiz.currentQuestion;
+    expect(q).toBeTruthy();
+    ai.askQuestion = q;
+    ai.askQuestionKey = `bigdata::${q.id}`;
+    ui.openAiAskModal();
+    await nextTick();
+
+    const qPane = document.getElementById('aiAskQuestionPane');
+    expect(qPane).toBeTruthy();
+    const dispOpts = displayOptions(q, 'bigdata');
+    const optTexts = Array.from(qPane.querySelectorAll('.ai-q-preview-opts li')).map(el => el.textContent.trim());
+    expect(optTexts).toEqual(dispOpts.map(o => `${o.key}.${o.text}`));
+    const expectedDispAns = canonicalToDisplay(q, 'B', 'bigdata');
+    expect(qPane.textContent).toContain(`参考答案：${expectedDispAns}. MongoDB`);
+    expect(qPane.textContent).toContain('MongoDB 属于文档型 NoSQL 数据库');
+
+    // 窄屏 Tab 切换（默认 AI 对话，点击切换到查看原题，切回对话保持输入与消息挂载）
+    const tabChat = document.getElementById('aiAskTabChat');
+    const tabQuestion = document.getElementById('aiAskTabQuestion');
+    const mainEl = document.querySelector('.ai-ask-main');
+    expect(tabChat.getAttribute('aria-selected')).toBe('true');
+    expect(tabQuestion.getAttribute('aria-selected')).toBe('false');
+    expect(mainEl.classList.contains('is-tab-question')).toBe(false);
+
+    tabQuestion.click();
+    await nextTick();
+    expect(tabQuestion.getAttribute('aria-selected')).toBe('true');
+    expect(mainEl.classList.contains('is-tab-question')).toBe(true);
+
+    tabChat.click();
+    await nextTick();
+    expect(tabChat.getAttribute('aria-selected')).toBe('true');
+    expect(mainEl.classList.contains('is-tab-question')).toBe(false);
+    expect(document.getElementById('aiAskSendBtn')).toBeTruthy();
+  });
 });

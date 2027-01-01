@@ -267,11 +267,62 @@
               >{{ connResult.message }}</div>
 
               <div v-if="ai.isCurrentApiProxied" id="aiPrivacyNotice" class="ai-key-warning" role="alert">
-                <strong>隐私与安全提示（经本站反代）：</strong>该平台官方接口不支持浏览器跨域（CORS），请求将通过本站轻量反代转发至官方接口；服务端<strong>不记录日志、不存储 API Key 及对话内容</strong>。API Key 仅保存在本机浏览器（独立键 <code>xxtquiz::ai-secrets</code>，按平台隔离），绝不会上传云端或进入记录备份导出。如介意密钥经本站中转，可改用支持浏览器直连的平台或点击「改用浏览器打开」。
+                <strong>隐私与安全提示（经本站反代）：</strong>API Key <strong>默认仅存本机</strong>（独立键 <code>xxtquiz::ai-secrets</code>，按平台隔离）；若主动使用加密云同步，仅上传浏览器端经您个人口令加密后的密文，口令绝不离开本机。该平台官方接口不支持浏览器跨域（CORS），请求将通过本站轻量反代转发至官方接口；服务端<strong>不记录日志、不存储 API Key 及对话内容</strong>。如介意密钥经本站中转，可改用支持浏览器直连的平台或点击「改用浏览器打开」。
               </div>
               <div v-else id="aiPrivacyNotice" class="ai-key-warning" role="alert">
-                <strong>隐私与安全提示（浏览器直连）：</strong>API Key <strong>仅保存在本机浏览器</strong>（独立键 <code>xxtquiz::ai-secrets</code>，按平台隔离），请求由浏览器<strong>直连官方接口，不经过本站服务器</strong>，也不会上传云端或进入记录备份导出。请勿在公共电脑填写，并建议在平台后台为该 Key 配置消费额度上限。
+                <strong>隐私与安全提示（浏览器直连）：</strong>API Key <strong>默认仅存本机</strong>（独立键 <code>xxtquiz::ai-secrets</code>，按平台隔离）；若主动使用加密云同步，仅上传浏览器端经您个人口令加密后的密文，口令绝不离开本机。请求由浏览器<strong>直连官方接口，不经过本站服务器</strong>，也不会进入学习记录备份导出。请勿在公共电脑填写，并建议在平台后台为该 Key 配置消费额度上限。
               </div>
+            </div>
+
+            <!-- 零知识端到端加密云同步区块（仅手动触发） -->
+            <div id="aiVaultSection" class="ai-vault-box">
+              <div class="ai-vault-head">
+                <span class="ai-vault-title">API Key 加密云同步</span>
+                <span class="ai-vault-badge">零知识端到端</span>
+              </div>
+
+              <div v-if="!cloud.isLoggedIn" id="aiVaultLoginHint" class="filter-practice-note ai-vault-note">
+                登录云账号后可用
+              </div>
+              <template v-else>
+                <div id="aiVaultStatus" class="ai-vault-status">{{ vaultStatusText }}</div>
+                <div class="ai-vault-actions">
+                  <button
+                    type="button"
+                    id="aiVaultUploadBtn"
+                    :disabled="ai.vaultBusy || ai.vaultLoading"
+                    @click="openVaultDialog('upload')"
+                  >加密上传到云端</button>
+                  <button
+                    type="button"
+                    id="aiVaultDownloadBtn"
+                    :disabled="!ai.vaultExists || ai.vaultBusy || ai.vaultLoading"
+                    @click="openVaultDialog('download')"
+                  >从云端解密拉取</button>
+                  <button
+                    type="button"
+                    id="aiVaultDeleteBtn"
+                    :disabled="!ai.vaultExists || ai.vaultBusy || ai.vaultLoading"
+                    @click="requestDeleteVault"
+                  >清空云端密文</button>
+                </div>
+
+                <div
+                  v-if="deleteVaultConfirmOpen"
+                  id="aiVaultDeleteConfirmBox"
+                  class="ai-reset-confirm"
+                  role="alertdialog"
+                  aria-label="确认清空云端密文"
+                >
+                  <span class="ai-reset-confirm-text">
+                    确定清空云端加密备份吗？本机已保存的 API Key 不会被删除。
+                  </span>
+                  <div class="ai-reset-confirm-actions">
+                    <button type="button" id="aiVaultDeleteCancel" :disabled="ai.vaultBusy" @click="deleteVaultConfirmOpen = false">取消</button>
+                    <button type="button" id="aiVaultDeleteConfirm" class="primary" :disabled="ai.vaultBusy" @click="confirmDeleteVault">确认清空</button>
+                  </div>
+                </div>
+              </template>
             </div>
           </div>
         </section>
@@ -353,6 +404,15 @@
         <button type="button" id="aiSettingsDone" class="primary" @click="closeDialog">完成</button>
       </div>
     </div>
+
+    <AiVaultDialog
+      :open="vaultDialogOpen"
+      :mode="vaultDialogMode"
+      :busy="ai.vaultBusy"
+      :error-message="vaultDialogError"
+      @close="closeVaultDialog"
+      @submit="onVaultDialogSubmit"
+    />
   </div>
 </template>
 
@@ -365,6 +425,7 @@
  */
 import { computed, nextTick, ref, watch } from 'vue';
 import HelpTip from './HelpTip.vue';
+import AiVaultDialog from './AiVaultDialog.vue';
 import {
   API_AI_PRESETS,
   API_PRESET_GROUPS,
@@ -378,9 +439,11 @@ import {
   DEFAULT_AI_PROMPT_TEMPLATE,
 } from '../utils/aiPrompt.js';
 import { useAiStore } from '../stores/ai.js';
+import { useCloudStore } from '../stores/cloud.js';
 import { useUiStore } from '../stores/ui.js';
 
 const ai = useAiStore();
+const cloud = useCloudStore();
 const ui = useUiStore();
 
 const placeholders = AI_PROMPT_PLACEHOLDERS;
@@ -415,6 +478,19 @@ const testingConn = ref(false);
 const fetchingModels = ref(false);
 const connResult = ref(null);
 
+const vaultDialogOpen = ref(false);
+const vaultDialogMode = ref('upload');
+const vaultDialogError = ref('');
+const deleteVaultConfirmOpen = ref(false);
+
+const vaultStatusText = computed(() => {
+  if (ai.vaultLoading) return '正在检查云端密文状态…';
+  if (ai.vaultError && !ai.vaultLoaded) return ai.vaultError;
+  if (!ai.vaultExists) return '云端状态：暂无加密备份';
+  const ts = ai.vaultUpdatedAt ? new Date(ai.vaultUpdatedAt).toLocaleString() : '';
+  return ts ? `云端状态：已有加密备份（更新于 ${ts}）` : '云端状态：已有加密备份';
+});
+
 const sessionUrlDraft = ref(ai.currentSavedSessionUrl);
 const sessionUrlPlaceholder = computed(() => (
   `粘贴 ${ai.currentWebPreset.name} 旧对话链接以跨设备复用（留空则按平台默认）`
@@ -443,6 +519,7 @@ function currentEffectiveTemplate() {
 
 watch(() => ui.modal, modal => {
   resetConfirmOpen.value = false;
+  deleteVaultConfirmOpen.value = false;
   connResult.value = null;
   if (modal === 'ai-settings') {
     ai.ensureSecretsLoaded();
@@ -450,9 +527,29 @@ watch(() => ui.modal, modal => {
     keyDraft.value = '';
     sessionUrlDraft.value = ai.currentSavedSessionUrl;
     promptDraft.value = currentEffectiveTemplate();
+    if (ai.mode === 'api' && cloud.isLoggedIn) ai.refreshSecretVaultStatus();
   } else {
     editingKey.value = false;
     keyDraft.value = '';
+    vaultDialogOpen.value = false;
+    vaultDialogError.value = '';
+  }
+});
+
+watch(() => ai.mode, mode => {
+  if (ui.modal === 'ai-settings' && mode === 'api' && cloud.isLoggedIn && !ai.vaultLoaded && !ai.vaultLoading) {
+    ai.refreshSecretVaultStatus();
+  }
+});
+
+watch(() => cloud.isLoggedIn, loggedIn => {
+  if (!loggedIn) {
+    vaultDialogOpen.value = false;
+    vaultDialogError.value = '';
+    deleteVaultConfirmOpen.value = false;
+    ai.resetVaultStatus();
+  } else if (ui.modal === 'ai-settings' && ai.mode === 'api') {
+    ai.refreshSecretVaultStatus();
   }
 });
 
@@ -533,6 +630,65 @@ function clearKey() {
   keyDraft.value = '';
   connResult.value = null;
   ui.showToast('已清除当前平台的本机 API Key', 'ok');
+}
+
+function openVaultDialog(mode) {
+  deleteVaultConfirmOpen.value = false;
+  vaultDialogError.value = '';
+  if (mode === 'upload') {
+    ai.ensureSecretsLoaded();
+    if (!ai.hasAnyApiKey) {
+      ui.showToast('本机尚未配置任何平台的 API Key，请先添加至少一个 Key', 'warn');
+      return;
+    }
+  }
+  vaultDialogMode.value = mode === 'download' ? 'download' : 'upload';
+  vaultDialogOpen.value = true;
+}
+
+function closeVaultDialog() {
+  vaultDialogOpen.value = false;
+  vaultDialogError.value = '';
+}
+
+async function onVaultDialogSubmit(passphrase) {
+  vaultDialogError.value = '';
+  if (vaultDialogMode.value === 'upload') {
+    const res = await ai.uploadSecretsToVault(passphrase);
+    if (!res.ok) {
+      if (res.status === 401) cloud.sessionExpired();
+      vaultDialogError.value = res.message;
+      return;
+    }
+    closeVaultDialog();
+    ui.showToast(`已加密上传 ${res.platformNames.length} 个平台的 API Key（${res.platformNames.join('、')}）`, 'ok');
+    return;
+  }
+  const res = await ai.downloadSecretsFromVault(passphrase);
+  if (!res.ok) {
+    if (res.status === 401) cloud.sessionExpired();
+    vaultDialogError.value = res.message;
+    return;
+  }
+  closeVaultDialog();
+  const label = res.platformNames.length ? res.platformNames.join('、') : '无新增平台';
+  ui.showToast(`解密成功，已合并到本地：${label}`, 'ok');
+}
+
+function requestDeleteVault() {
+  if (!ai.vaultExists || ai.vaultBusy) return;
+  deleteVaultConfirmOpen.value = true;
+}
+
+async function confirmDeleteVault() {
+  deleteVaultConfirmOpen.value = false;
+  const res = await ai.clearSecretVault();
+  if (!res.ok) {
+    if (res.status === 401) cloud.sessionExpired();
+    ui.showToast(res.message, 'warn');
+    return;
+  }
+  ui.showToast('已清空云端密文备份，本机 API Key 未受影响', 'ok');
 }
 
 async function onFetchModels() {
@@ -661,6 +817,9 @@ function closeDialog() {
   editingKey.value = false;
   keyDraft.value = '';
   resetConfirmOpen.value = false;
+  deleteVaultConfirmOpen.value = false;
+  vaultDialogOpen.value = false;
+  vaultDialogError.value = '';
   ui.closeAiSettingsModal();
 }
 </script>

@@ -383,6 +383,42 @@ export function createMySqlRepository(db) {
       return num(rows[0] && rows[0].used);
     },
 
+    // 读取用户零知识加密密文库（独立于 quiz_records，不占学习记录配额）。
+    async getSecretVault(userId) {
+      const [rows] = await db.execute(
+        'SELECT user_id, vault_json, size_bytes, updated_at_ms FROM user_secret_vaults WHERE user_id = ? LIMIT 1',
+        [userId]
+      );
+      const row = rows[0];
+      if (!row) return null;
+      return {
+        user_id: num(row.user_id),
+        vault_json: row.vault_json,
+        size_bytes: num(row.size_bytes),
+        updated_at_ms: num(row.updated_at_ms),
+      };
+    },
+
+    // 写入或覆盖用户零知识加密密文库（主键 user_id）。
+    async putSecretVault(entry) {
+      await db.execute(
+        'INSERT INTO user_secret_vaults (user_id, vault_json, size_bytes, updated_at_ms) '
+        + 'VALUES (?, ?, ?, ?) '
+        + 'ON DUPLICATE KEY UPDATE vault_json = VALUES(vault_json), size_bytes = VALUES(size_bytes), '
+        + 'updated_at_ms = VALUES(updated_at_ms)',
+        [entry.userId, entry.vaultJson, entry.sizeBytes, entry.updatedAtMs]
+      );
+    },
+
+    // 删除用户零知识加密密文库（返回是否实际删除了行）。
+    async deleteSecretVault(userId) {
+      const [result] = await db.execute(
+        'DELETE FROM user_secret_vaults WHERE user_id = ?',
+        [userId]
+      );
+      return num(result && result.affectedRows) > 0;
+    },
+
     // 按邀请码哈希查邀请码；事务里传 forUpdate=true 会锁行，避免并发超用。
     async findInviteByHash(codeHash, forUpdate) {
       const [rows] = await db.execute(

@@ -85,6 +85,7 @@ export function createMemoryRepository() {
     sessions: new Map(),
     invites: [],
     records: new Map(),
+    secretVaults: new Map(),
     subjects: new Map(),
     questions: new Map(),
   };
@@ -246,6 +247,24 @@ export function createMemoryRepository() {
           if (record.user_id === Number(userId)) used += record.size_bytes;
         }
         return used;
+      },
+
+      async getSecretVault(userId) {
+        const row = state.secretVaults.get(Number(userId));
+        return row ? clone(row) : null;
+      },
+
+      async putSecretVault(entry) {
+        state.secretVaults.set(Number(entry.userId), {
+          user_id: Number(entry.userId),
+          vault_json: entry.vaultJson,
+          size_bytes: entry.sizeBytes,
+          updated_at_ms: entry.updatedAtMs,
+        });
+      },
+
+      async deleteSecretVault(userId) {
+        return state.secretVaults.delete(Number(userId));
       },
 
       async findInviteByHash(codeHash, forUpdate) {
@@ -464,6 +483,7 @@ export function createMemoryRepository() {
           sessions: cloneMap(state.sessions),
           invites: clone(state.invites),
           records: cloneMap(state.records),
+          secretVaults: cloneMap(state.secretVaults),
           subjects: cloneMap(state.subjects),
           questions: cloneMap(state.questions),
         };
@@ -476,6 +496,7 @@ export function createMemoryRepository() {
           state.sessions = snapshot.sessions;
           state.invites = snapshot.invites;
           state.records = snapshot.records;
+          state.secretVaults = snapshot.secretVaults;
           state.subjects = snapshot.subjects;
           state.questions = snapshot.questions;
           throw err;
