@@ -13,6 +13,9 @@
       <ResetDialog />
       <PracticeSettingsDialog />
       <UiSettingsDialog />
+      <AiSettingsDialog />
+      <AiNoticeDialog />
+      <AiAskDialog />
       <CloudConflictDialog />
     </template>
   </AppLayout>
@@ -35,6 +38,9 @@ import RecordDialog from '../components/RecordDialog.vue';
 import ResetDialog from '../components/ResetDialog.vue';
 import PracticeSettingsDialog from '../components/PracticeSettingsDialog.vue';
 import UiSettingsDialog from '../components/UiSettingsDialog.vue';
+import AiSettingsDialog from '../components/AiSettingsDialog.vue';
+import AiNoticeDialog from '../components/AiNoticeDialog.vue';
+import AiAskDialog from '../components/AiAskDialog.vue';
 import CloudConflictDialog from '../components/CloudConflictDialog.vue';
 import { createShortcutHandler } from '../composables/useShortcuts.js';
 import { ROUTE_PRESETS } from '../utils/constants.js';

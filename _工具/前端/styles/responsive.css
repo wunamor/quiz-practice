@@ -643,7 +643,7 @@
     min-height: 34px;
     padding: 4px 9px;
   }
-  /* R8-① 手机端题头一行分层级：左=题型·分值徽章，右=进度 + 星标；知识点标签换行独立成行，不挤压进度。 */
+  /* R8-① 手机端题头一行分层级：左=题型·分值徽章，右=进度 + 星标 + 问 AI；知识点标签换行独立成行，不挤压进度。 */
   .qhead-badges {
     order: 1;
   }
@@ -651,7 +651,15 @@
     order: 2;
     margin-left: auto;
   }
+  .qhead-ai-btn {
+    order: 3;
+    margin-left: 0;
+    min-height: 34px;
+    padding: 4px 9px;
+    font-size: 12px;
+  }
   .card-head .q-tags {
+    order: 4;
     flex-basis: 100%;
   }
   .qhead-star {

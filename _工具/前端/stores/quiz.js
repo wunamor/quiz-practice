@@ -31,6 +31,7 @@ import { useJumpStore, resetJumpForTest } from './jump.js';
 import { useTagsStore, resetTagsForTest } from './tags.js';
 import { useBankStore, resetBankForTest } from './bank.js';
 import { useViewStore } from './view.js';
+import { useAiStore, resetAiForTest } from './ai.js';
 import { getCollectionPolicy } from '../domain/collections.js';
 import { createAnswerPipeline } from '../domain/answerPipeline.js';
 import {
@@ -368,6 +369,7 @@ export const useQuizStore = defineStore('quiz', {
       catalog.init();
       const settings = useSettingsStore();
       settings.init(catalog.subjects);
+      useAiStore().initSecrets();
       setSettingsHooks({
         isCloudReady: () => cloud.available && !!cloud.me,
         applyToAll: () => {
@@ -1490,6 +1492,8 @@ export const useQuizStore = defineStore('quiz', {
     closeUiModal() { return this.ui.closeUiModal(); },
     openPracticeModal() { return this.ui.openPracticeModal(); },
     closePracticeModal() { return this.ui.closePracticeModal(); },
+    openAiSettingsModal() { return this.ui.openAiSettingsModal(); },
+    closeAiSettingsModal() { return this.ui.closeAiSettingsModal(); },
     uiAction(action) { this.ensureQuizHost(); return this.ui.uiAction(action); },
     // 顶栏摘要栏 / 抽屉内的「展开筛选」：窄屏时先打开设置抽屉。
     filterBarAction(action) { this.ensureQuizHost(); return this.ui.filterBarAction(action); },
@@ -1622,6 +1626,8 @@ export function resetQuizModuleForTest() {
   stopAutoSyncTimerForTest();
   // 复位全局配置 store 的模块级缓存/定时器。
   resetSettingsForTest();
+  // 复位 AI store 的模块级窗口句柄与本地密钥加载标记。
+  resetAiForTest();
   // 复位宿主桥，避免跨用例拿到上一个 store 实例的能力闭包。
   resetQuizHost();
 }

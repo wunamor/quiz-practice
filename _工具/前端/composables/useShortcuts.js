@@ -7,12 +7,13 @@ import { useUiStore } from '../stores/ui.js';
 import { useJumpStore } from '../stores/jump.js';
 import { useFiltersStore } from '../stores/filters.js';
 import { useCloudStore } from '../stores/cloud.js';
+import { useAiStore } from '../stores/ai.js';
 
 // 老版本这些按钮聚焦时不拦截快捷键，交给浏览器原生 click。
 const PASSTHROUGH_IDS = [
-  'shortcutBtn', 'recordBtn', 'pcSettingsBtn', 'pcUiEntry', 'pcCloudEntry', 'uiClose',
-  'panelToggle', 'panelClose', 'statsBtn', 'statsClose', 'pointSearchClear',
-  'filterToggle', 'panelFilterToggle', 'filterDone', 'jumpClose',
+  'shortcutBtn', 'recordBtn', 'pcSettingsBtn', 'pcUiEntry', 'pcCloudEntry', 'pcAiEntry', 'uiClose',
+  'panelToggle', 'panelClose', 'panelAiBtn', 'statsBtn', 'statsClose', 'pointSearchClear',
+  'filterToggle', 'panelFilterToggle', 'filterDone', 'jumpClose', 'aiSettingsClose', 'aiNoticeClose', 'aiAskClose',
 ];
 
 export function createShortcutHandler() {
@@ -47,6 +48,22 @@ export function createShortcutHandler() {
     }
     if (modal === 'stats') {
       if (e.key === 'Escape') { e.preventDefault(); ui.closeStatsModal(); }
+      return;
+    }
+    if (modal === 'practice') {
+      if (e.key === 'Escape') { e.preventDefault(); ui.closePracticeModal(); }
+      return;
+    }
+    if (modal === 'ai-settings') {
+      if (e.key === 'Escape') { e.preventDefault(); ui.closeAiSettingsModal(); }
+      return;
+    }
+    if (modal === 'ai-notice') {
+      if (e.key === 'Escape') { e.preventDefault(); useAiStore().cancelBrowserNotice(); }
+      return;
+    }
+    if (modal === 'ai-ask') {
+      if (e.key === 'Escape') { e.preventDefault(); useAiStore().closeAskDialog(); }
       return;
     }
     if (modal === 'jump') {
@@ -143,6 +160,10 @@ export function createShortcutHandler() {
     if (m === 'mem') {
       if (k === 'arrowright' || k === 'j') { e.preventDefault(); quiz.next(); }
       else if (k === 'arrowleft' || k === 'k') { e.preventDefault(); quiz.prev(); }
+      else if (k === 'q') {
+        const q = quiz.currentQuestion;
+        if (q) { e.preventDefault(); useAiStore().requestAskAi(q); }
+      }
       return;
     }
     if (filters.roundEnded) {
@@ -168,6 +189,7 @@ export function createShortcutHandler() {
     else if (k === 's') { e.preventDefault(); quiz.toggleWrongSet(q); }
     else if (k === 'c') { e.preventDefault(); quiz.markByKey(true); }
     else if (k === 'x') { e.preventDefault(); quiz.markByKey(false); }
+    else if (k === 'q') { e.preventDefault(); useAiStore().requestAskAi(q); }
     // Space 与 Enter 完全等价：选择题有选择就判定；填空题有草稿就按 Enter 同口径检查；
     // 其它未作答情况显示答案。显示答案也算“已处理”，翻走再回来会自动进入干净重做态。
     else if (k === 'enter' || k === ' ') {

@@ -12,6 +12,12 @@ export const NOTE_SAVE_DEBOUNCE = 600;
 export const LS_PREFIX = 'xxtquiz::';
 // 最近一次实际答题的科目 key：仅本机 localStorage 记录，不进 st / 备份 / 云同步。
 export const LAST_SUBJECT_KEY = LS_PREFIX + 'last-subject';
+// AI 平台 API Key 本地隐私存储键：仅存本机浏览器，严禁写入 st / 快照 / 备份导出 / 云同步请求体。
+export const AI_SECRETS_KEY = LS_PREFIX + 'ai-secrets';
+// AI 站内问答本地 LRU 对话缓存键：仅存本机浏览器，严禁写入 st / 快照 / 备份导出 / 云同步请求体。
+export const AI_CHAT_CACHE_KEY = LS_PREFIX + 'ai-chat-cache';
+// 浏览器跳转复用旧会话时的固定窗口名。
+export const AI_WINDOW_NAME = 'xxtquiz_ai_tab';
 // 跨科目共用的全局配置（刷题选项 / 自动备份 / 界面显示 / 提示开关），走独立云记录键同步。
 export const GLOBAL_SETTINGS_KEY = 'global-settings';
 export const GLOBAL_SETTINGS_LS_KEY = LS_PREFIX + GLOBAL_SETTINGS_KEY;

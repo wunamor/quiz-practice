@@ -154,8 +154,10 @@ function buildAnsView(q, visible, subjectKey, speechText) {
   return {
     visible: !!visible,
     answerInline: ansInline(q, subjectKey),
+    answerText: ansText(q, subjectKey),
     speechText: speechText || '',
     explain: q.explain ? parseRich(q.explain) : null,
+    explainText: q.explain ? String(q.explain) : '',
     explainSourceText: q.explainSource ? `（${q.explainSource}）` : '',
     sources: (q.sources || []).join(' , '),
     note: answerNoteText(q) || '',
@@ -203,7 +205,7 @@ function buildOptionsView(q, ctx, picked, showAns, done, mem, locked, hiddenAns)
         }
       } else if (!mem && picked.includes(o.canon)) cls += ' wrong';
     }
-    return { key: o.key, canon: o.canon, cls, text: parseInline(o.text), tag };
+    return { key: o.key, canon: o.canon, cls, text: parseInline(o.text), rawText: String(o.text == null ? '' : o.text), tag };
   });
 }
 
@@ -253,16 +255,44 @@ function buildVerdictView(q, v, ctx, mem) {
   return { cls: 'verdict' + (v.ok ? ' ok' : (v.ok === null ? '' : ' no')), main, detail };
 }
 
+// 纯函数：按指定草稿文本与判定模式生成匹配提示和逐词对照（供主视图与「重新检测」共用，不写任何评分状态）。
+export function buildDraftCheckView(q, draft, answerMode, opts) {
+  const options = opts || {};
+  const text = String(draft == null ? '' : draft);
+  if (!q || !isShort(q) || !text.trim() || !q.answer) {
+    return { matchHint: null, answerDiff: null };
+  }
+  const mode = answerMode === 'strict' ? 'strict' : 'lenient';
+  const modeName = answerModeName(mode);
+  const recheckSuffix = options.recheck ? ' · 重新检测，不计入评分' : '';
+  let matchHint = null;
+  if (!options.hideMatchHint) {
+    const matched = answerMatches(q, text, mode);
+    if (matched !== null) {
+      const extra = q.type === 'short' ? '，请自行判断' : '';
+      const tip = options.recheck
+        ? `${modeName}，重新检测，不计入评分${extra}`
+        : `${modeName}，仅供参考${extra}`;
+      matchHint = {
+        cls: 'hint match-hint',
+        text: `${matched ? '✔ 与参考答案匹配' : '✘ 与参考答案不匹配'}（${tip}）`,
+      };
+    }
+  }
+  let answerDiff = null;
+  if (q.type === 'short') {
+    const diff = buildAnswerDiff(text, q.answer, mode);
+    if (diff) {
+      answerDiff = Object.assign({}, diff, { modeName: modeName + recheckSuffix });
+    }
+  }
+  return { matchHint, answerDiff };
+}
+
 function buildMatchHint(q, st, ctx, mem, ansVisible, verdictShown) {
   const draft = ctx.draft == null ? (st.notes[q.id] || '') : ctx.draft;
   if (mem || !isShort(q) || !ansVisible || verdictShown || !String(draft).trim() || !q.answer) return null;
-  const matched = answerMatches(q, draft, ctx.answerMode);
-  if (matched === null) return null;
-  const extra = q.type === 'short' ? '，请自行判断' : '';
-  return {
-    cls: 'hint match-hint',
-    text: `${matched ? '✔ 与参考答案匹配' : '✘ 与参考答案不匹配'}（${answerModeName(ctx.answerMode)}，仅供参考${extra}）`,
-  };
+  return buildDraftCheckView(q, draft, ctx.answerMode).matchHint;
 }
 
 // 简答/翻译题在显示答案且有草稿时产出 Anki 风格逐词对照；填空题走自动判题，不重复显示。
@@ -270,9 +300,7 @@ function buildAnswerDiffView(q, st, ctx, mem, ansVisible) {
   if (mem || !q || q.type !== 'short' || !ansVisible || !q.answer) return null;
   const draft = ctx.draft == null ? (st.notes[q.id] || '') : ctx.draft;
   if (!String(draft).trim()) return null;
-  const diff = buildAnswerDiff(draft, q.answer, ctx.answerMode);
-  if (!diff) return null;
-  return Object.assign({}, diff, { modeName: answerModeName(ctx.answerMode) });
+  return buildDraftCheckView(q, draft, ctx.answerMode).answerDiff;
 }
 
 function buildMainButtons(q, mem, ansVisible, locked, canSubmit, verdictShown, inWrong) {
@@ -333,9 +361,11 @@ export function questionView(q, m, ctx) {
     inWrong,
     metaTags: buildMetaTags(q, st, inWrong, ctx.dropWrongOnCorrect),
     stemBlocks: parseRich(q.stem),
+    stemText: String(q.stem == null ? '' : q.stem),
     stemSpeech: speech.stemSpeech,
     options: buildOptionsView(q, ctx, picked, showAns, done, mem, locked, hiddenAns),
     note: buildNoteView(q, st, ctx, mem, locked),
+    canRecheck: !mem && isShort(q) && ansVisible && !!q.answer && !(q.type === 'blank' && locked),
     verdict: buildVerdictView(q, v, ctx, mem),
     matchHint: buildMatchHint(q, st, ctx, mem, ansVisible, verdictShown),
     answerDiff: buildAnswerDiffView(q, st, ctx, mem, ansVisible),
@@ -368,11 +398,13 @@ export function examQuestionView(q, ctx) {
     pos: ctx.pos,
     total: ctx.total,
     stemBlocks: parseRich(q.stem),
+    stemText: String(q.stem == null ? '' : q.stem),
     options: displayOptions(q, ctx.subjectKey).map(o => ({
       key: o.key,
       canon: o.canon,
       cls: 'opt' + (p.includes(o.canon) ? ' sel' : ''),
       text: parseInline(o.text),
+      rawText: String(o.text == null ? '' : o.text),
     })),
   };
 }
@@ -391,7 +423,9 @@ export function examResultView(ctx, rows) {
       pDisp: r.pDisp,
       ansDisp: r.ansDisp,
       stemBlocks: parseRich(r.stem),
+      stemText: String(r.stem == null ? '' : r.stem),
       optsBlocks: parseRich(r.optsDisp),
+      optsText: String(r.optsDisp == null ? '' : r.optsDisp),
     })),
   };
 }

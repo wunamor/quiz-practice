@@ -51,6 +51,7 @@
         <button type="button" role="menuitem" id="pcPracticeEntry" @click="openPracticeFromMenu">刷题设置</button>
         <button type="button" role="menuitem" id="pcUiEntry" data-u="open" @click="openUiFromMenu">界面显示</button>
         <button type="button" role="menuitem" id="pcRecordEntry" data-rec="modal" @click="openRecordFromMenu">备份与同步</button>
+        <button type="button" role="menuitem" id="pcAiEntry" @click="openAiFromMenu">AI 问答</button>
       </div>
     </div>
     <div class="panel-filter-bar">
@@ -82,6 +83,15 @@
         class="filter-toggle-btn"
         @click="quiz.openRecordModal()"
       >打开</button>
+    </div>
+    <div class="panel-practice-bar">
+      <span class="panel-filter-label">AI 问答</span>
+      <button
+        type="button"
+        id="panelAiBtn"
+        class="filter-toggle-btn"
+        @click="quiz.openAiSettingsModal()"
+      >打开设置</button>
     </div>
     <FilterPanel />
     <div id="stat" class="stat" data-ui="stat" style="margin-top:4px">{{ quiz.statText }}</div>
@@ -141,6 +151,10 @@ function openUiFromMenu() {
 function openRecordFromMenu() {
   quiz.closePcSettings();
   quiz.openRecordModal();
+}
+function openAiFromMenu() {
+  quiz.closePcSettings();
+  quiz.openAiSettingsModal();
 }
 
 // 刷题行为设置：答对移出错题集 / 填空判定模式 / 自动备份开关与间隔。

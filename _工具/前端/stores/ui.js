@@ -147,6 +147,24 @@ export const useUiStore = defineStore('ui', {
       return true;
     },
     closePracticeModal() { this.closeModal('practice'); },
+    openAiSettingsModal() {
+      if (!this.openModal('ai-settings')) return false;
+      this.focusEl('aiSettingsClose');
+      return true;
+    },
+    closeAiSettingsModal() { this.closeModal('ai-settings'); },
+    openAiNoticeModal() {
+      if (!this.openModal('ai-notice')) return false;
+      this.focusEl('aiNoticeConfirm');
+      return true;
+    },
+    closeAiNoticeModal() { this.closeModal('ai-notice'); },
+    openAiAskModal() {
+      if (!this.openModal('ai-ask')) return false;
+      this.focusEl('aiAskInput');
+      return true;
+    },
+    closeAiAskModal() { this.closeModal('ai-ask'); },
     uiAction(action) {
       if (action === 'open') return this.openUiModal();
       if (action === 'close') { this.closeUiModal(); return; }

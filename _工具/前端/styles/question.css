@@ -391,7 +391,22 @@ textarea {
   border-radius: 9px;
   padding: 10px;
   font: 13px/1.6 Consolas,"Courier New",monospace;
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  overflow-x: hidden;
+}
+/* 简答/填空作答框：自动折行无横向滚动，配合 autoResizeNote 在 min-height 与 max-height 间自适应增高。 */
+textarea[data-note] {
+  box-sizing: border-box;
+  min-height: 130px;
+  max-height: min(55vh, 520px);
+  padding: 10px 12px;
+  resize: vertical;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: break-word;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 /* 填空题判定后输入框只读：与选项判题锁同口径，文字仍可选中复制，故用 readonly 而非 disabled。 */
 textarea[readonly] {
@@ -492,6 +507,93 @@ kbd {
 .hint.match-hint {
   display: block;
 }
+/* 作答框顶部「编辑 / 预览」切换行与 Markdown 预览容器 */
+.note-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.note-editor-label {
+  font-size: 12px;
+  color: var(--mut);
+}
+.note-mode-tabs {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--bd);
+  border-radius: 7px;
+  background: #0e141b;
+  overflow: hidden;
+  flex: 0 0 auto;
+}
+.note-mode-btn {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--mut);
+  font-size: 12px;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+.note-mode-btn + .note-mode-btn {
+  border-left: 1px solid var(--bd);
+}
+.note-mode-btn:hover {
+  color: var(--fg);
+}
+.note-mode-btn.is-active {
+  background: #1a2c44;
+  color: #8fc0ff;
+  font-weight: 600;
+}
+.note-preview-box {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 130px;
+  max-height: 60vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: #111820;
+  color: var(--fg);
+  border: 1px solid var(--bd);
+  border-radius: 9px;
+  padding: 10px 12px;
+  line-height: 1.65;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+.note-preview-empty {
+  color: var(--mut);
+  font-style: italic;
+}
+/* 作答框下方的「重新检测」操作行：仅本地对照，不触发评分。 */
+.note-recheck-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+.note-recheck-hint {
+  font-size: 12px;
+  color: var(--mut);
+}
+.recheck-btn {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: 7px;
+  border: 1px solid var(--bd-strong);
+  background: #131b24;
+  color: var(--fg);
+  cursor: pointer;
+}
+.recheck-btn:hover {
+  border-color: var(--ac);
+  color: #8fc0ff;
+}
 /* 简答/翻译题 Anki 风格逐词对照块：仅辅助自评，不替代用户手动判定。 */
 .anki-diff {
   margin: 8px 0;
@@ -579,4 +681,30 @@ body.ui-compact .card[data-subject="english"] .ans-explain {
 }
 .card[data-subject="english"] .ans-explain .stat {
   font-size: 15px;
+}
+/* 题卡右上角「问 AI」紧凑按钮（桌面端带 Q 键帽提示） */
+.ai-ask-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid #2d4a73;
+  border-radius: 8px;
+  background: #142235;
+  color: #9ec5ff;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 9px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+  cursor: pointer;
+}
+.ai-ask-btn:hover {
+  border-color: var(--ac);
+  background: #1c314e;
+  color: #e6f1ff;
+}
+.qhead-ai-btn {
+  order: 4;
+  margin-left: auto;
 }

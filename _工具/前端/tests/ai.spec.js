@@ -1,0 +1,1131 @@
+/**
+ * AI 问答全量单元测试（网页/API 平台隔离重构 + 阶段 2 站内流式问答）：
+ * - WEB_AI_PRESETS / API_AI_PRESETS 双冻结预设表、旧字段迁移与平台配置完全隔离
+ * - 提示词双模板、乱序选项映射、无选项空块清理、答错追问
+ * - API Key 仅存本地 xxtquiz::ai-secrets，绝不进入 st / 快照 / 导出备份 / 云同步请求体
+ * - 按需表单（内置 API 隐藏 Base URL，仅选自定义模型/自定义平台时显示模型名输入框）+「测试连接」
+ * - utils/aiClient.js SSE 流式解析、AbortController 中断、401/429/CORS/网络错误处理与探活
+ * - AiAskDialog.vue（0 v-html 复用 RichText）、多轮追问、快捷追问、切题隔离、改用浏览器打开兜底
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mount } from '@vue/test-utils';
+import { createRouter, createMemoryHistory } from 'vue-router';
+import { nextTick } from 'vue';
+import QuizView from '../views/QuizView.vue';
+import {
+  API_AI_PRESETS,
+  CUSTOM_MODEL_VALUE,
+  WEB_AI_PRESETS,
+  getApiAiPreset,
+  getWebAiPreset,
+  resolveAiApiBaseUrl,
+  resolveAiModelFromProfile,
+  resolveAiWebUrl,
+  sanitizeHttpUrl,
+} from '../domain/aiPresets.js';
+import {
+  AI_PROMPT_PLACEHOLDERS,
+  DEFAULT_AI_COMPACT_PROMPT_TEMPLATE,
+  DEFAULT_AI_PROMPT_TEMPLATE,
+  buildQuestionPromptContext,
+  renderAiPrompt,
+} from '../utils/aiPrompt.js';
+import {
+  buildChatCompletionsUrl,
+  buildModelsUrl,
+  consumeSseBuffer,
+  fetchAvailableModels,
+  streamChatCompletion,
+  testAiConnection,
+} from '../utils/aiClient.js';
+import {
+  AI_CHAT_CACHE_KEY,
+  MAX_ITEMS,
+  clearAiChatCache,
+  deleteAiChatCache,
+  getAiChatCache,
+  makeAiChatCacheKey,
+  sanitizeCacheMessages,
+  setAiChatCache,
+} from '../utils/aiChatCache.js';
+import { AI_SECRETS_KEY, AI_WINDOW_NAME, GLOBAL_SETTINGS_LS_KEY } from '../utils/constants.js';
+import { QuizCore } from '../utils/storage/core.js';
+import { canonicalToDisplay, displayOptions, setOptionShuffle } from '../utils/quiz.js';
+import { useAiStore, maskApiKey, resetAiForTest } from '../stores/ai.js';
+import { useQuizStore } from '../stores/quiz.js';
+import { useSettingsStore } from '../stores/settings.js';
+import { useUiStore } from '../stores/ui.js';
+import { useCloudStore } from '../stores/cloud.js';
+import { setupApp, settle } from './helpers/harness.js';
+import { makeQuestion } from './helpers/fakeApi.js';
+
+let env = null;
+let wrapper = null;
+
+function createTestRouter() {
+  return createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', component: QuizView },
+      { path: '/:preset', component: QuizView },
+    ],
+  });
+}
+
+function makeSseResponse(chunks, contentType = 'text/event-stream; charset=utf-8') {
+  const enc = new TextEncoder();
+  const stream = new ReadableStream({
+    start(controller) {
+      chunks.forEach(c => controller.enqueue(enc.encode(c)));
+      controller.close();
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { 'Content-Type': contentType },
+  });
+}
+
+beforeEach(() => {
+  env = setupApp({
+    subject: { key: 'bigdata', name: '大数据分析', questionCount: 5, status: 'active', counts: { single: 3, multi: 0, judge: 1, short: 1 } },
+    questions: [
+      makeQuestion(1, {
+        type: 'single',
+        stem: '以下哪项属于非关系型数据库？',
+        options: [
+          { key: 'A', text: 'MySQL' },
+          { key: 'B', text: 'MongoDB' },
+          { key: 'C', text: 'Oracle' },
+          { key: 'D', text: 'SQL Server' },
+        ],
+        answerLetters: 'B',
+        answer: 'MongoDB',
+        explain: 'MongoDB 属于文档型 NoSQL 数据库。',
+      }),
+      makeQuestion(2, {
+        type: 'judge',
+        stem: 'MapReduce 只适合流式实时计算。',
+        options: [{ key: 'A', text: '正确' }, { key: 'B', text: '错误' }],
+        answerLetters: 'B',
+        answer: '错误',
+        explain: '',
+      }),
+      makeQuestion(3, {
+        type: 'blank',
+        stem: 'Python 中用于数据分析的常用库是 ____。',
+        options: [],
+        answerLetters: '',
+        answer: 'pandas',
+        explain: '',
+      }),
+    ],
+  });
+  resetAiForTest();
+});
+
+afterEach(() => {
+  if (wrapper) {
+    wrapper.unmount();
+    wrapper = null;
+  }
+  resetAiForTest();
+  if (env) env.restore();
+  vi.restoreAllMocks();
+});
+
+describe('domain/aiPresets 双预设表拆分与隔离', () => {
+  it('WEB_AI_PRESETS 与 API_AI_PRESETS 彻底分离且全部冻结', () => {
+    expect(Object.isFrozen(WEB_AI_PRESETS)).toBe(true);
+    expect(Object.isFrozen(API_AI_PRESETS)).toBe(true);
+    expect(WEB_AI_PRESETS.map(p => p.id)).toEqual(expect.arrayContaining([
+      'deepseek', 'doubao', 'kimi', 'qwen', 'chatgpt', 'claude', 'gemini', 'perplexity',
+    ]));
+    expect(WEB_AI_PRESETS.find(p => p.id === 'siliconflow')).toBeUndefined();
+    expect(WEB_AI_PRESETS.find(p => p.id === 'custom')).toBeUndefined();
+
+    expect(API_AI_PRESETS.map(p => p.id)).toEqual(expect.arrayContaining([
+      'deepseek', 'siliconflow', 'openrouter', 'qwen', 'kimi', 'zhipu', 'openai', 'gemini', 'custom',
+    ]));
+    expect(API_AI_PRESETS.find(p => p.id === 'doubao')).toBeUndefined();
+
+    expect(getWebAiPreset('chatgpt').supportsQueryPrefill).toBe(true);
+    expect(getWebAiPreset('claude').supportsQueryPrefill).toBe(true);
+    expect(getWebAiPreset('perplexity').supportsQueryPrefill).toBe(true);
+    expect(getWebAiPreset('deepseek').supportsQueryPrefill).toBe(false);
+    expect(getWebAiPreset('doubao').supportsQueryPrefill).toBe(false);
+
+    WEB_AI_PRESETS.forEach(p => expect(Object.isFrozen(p)).toBe(true));
+    API_AI_PRESETS.forEach(p => {
+      expect(Object.isFrozen(p)).toBe(true);
+      expect(Object.isFrozen(p.models)).toBe(true);
+    });
+  });
+
+  it('2026-12 最新官方模型预设正确，且内置 API 平台严格使用预设 Base URL；支持双阈值 ?q= 预填', () => {
+    expect(getApiAiPreset('gemini')).toMatchObject({
+      defaultModel: 'gemini-3.5-flash-lite',
+      apiBaseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      models: ['gemini-3.5-flash-lite', 'gemini-helium', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-3.8-flash', 'gemini-3.6-flash'],
+    });
+    expect(getApiAiPreset('deepseek')).toMatchObject({
+      defaultModel: 'deepseek-flash',
+      models: ['deepseek-flash', 'deepseek-v4-pro'],
+    });
+    expect(getApiAiPreset('kimi')).toMatchObject({
+      defaultModel: 'kimi-k3.2-flash',
+      models: ['kimi-k3.2-flash', 'kimi-k3.1-pro', 'kimi-k3.1-pro-highspeed', 'kimi-k3'],
+    });
+    expect(getApiAiPreset('openai')).toMatchObject({
+      defaultModel: 'gpt-6-luna',
+      models: ['gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-sol', 'gpt-6.3-astra'],
+    });
+    expect(getApiAiPreset('qwen')).toMatchObject({
+      defaultModel: 'qwen-flash',
+      models: ['qwen-flash', 'qwen3.7-flash', 'qwen-plus', 'qwen3.7-plus', 'qwen-max', 'qwen3.8-max'],
+    });
+    expect(getApiAiPreset('zhipu')).toMatchObject({
+      defaultModel: 'glm-5.3-flash',
+      models: ['glm-5.3-flash', 'glm-5.4', 'glm-5.3', 'glm-5-turbo'],
+    });
+
+    expect(sanitizeHttpUrl('javascript:alert(1)')).toBe('');
+    expect(resolveAiApiBaseUrl('deepseek', 'https://ignored.example.com/v1')).toBe('https://api.deepseek.com');
+    expect(resolveAiApiBaseUrl('custom', 'https://my-openai.example.com/v1/')).toBe('https://my-openai.example.com/v1');
+    expect(resolveAiModelFromProfile('deepseek', {})).toBe('deepseek-flash');
+    expect(resolveAiModelFromProfile('deepseek', { modelChoice: 'deepseek-v4-pro' })).toBe('deepseek-v4-pro');
+    expect(resolveAiModelFromProfile('deepseek', { modelChoice: CUSTOM_MODEL_VALUE, customModel: 'my-ds' })).toBe('my-ds');
+    expect(resolveAiModelFromProfile('custom', { customModel: 'local-llm' })).toBe('local-llm');
+
+    expect(resolveAiWebUrl('chatgpt', 'hello', { prefill: true })).toBe('https://chatgpt.com/?q=hello');
+    expect(resolveAiWebUrl('claude', 'hi', { prefill: true })).toBe('https://claude.ai/new?q=hi');
+    expect(resolveAiWebUrl('perplexity', 'hi', { prefill: true })).toBe('https://www.perplexity.ai/?q=hi');
+    expect(resolveAiWebUrl('chatgpt', 'a'.repeat(1800), { prefill: true })).toBe('https://chatgpt.com/');
+    expect(resolveAiWebUrl('chatgpt', '测'.repeat(1200), { prefill: true })).toBe('https://chatgpt.com/');
+    expect(getApiAiPreset('nonexistent').id).toBe('deepseek');
+  });
+});
+
+describe('utils/aiPrompt', () => {
+  it('renderAiPrompt 支持全部 8 个占位符、乱序映射、无选项空块清理与跨学科双默认模板', () => {
+    expect(AI_PROMPT_PLACEHOLDERS.map(p => p.token)).toEqual([
+      '{{subject}}', '{{type}}', '{{stem}}', '{{options}}',
+      '{{answer}}', '{{explain}}', '{{userAnswer}}', '{{wrongReasonHint}}',
+    ]);
+    const q = makeQuestion(101, {
+      type: 'single',
+      stem: '哪个协议是无连接的？',
+      options: [
+        { key: 'A', text: 'TCP' },
+        { key: 'B', text: 'UDP' },
+        { key: 'C', text: 'HTTP' },
+        { key: 'D', text: 'FTP' },
+      ],
+      answerLetters: 'B',
+      answer: 'UDP',
+      explain: 'UDP 不建立连接。',
+    });
+    setOptionShuffle(true);
+    const dispOpts = displayOptions(q, 'net');
+    const dispAnsKey = canonicalToDisplay(q, 'B', 'net');
+    const dispWrongKey = canonicalToDisplay(q, 'A', 'net');
+
+    const ctx = buildQuestionPromptContext(q, {
+      subjectName: '计算机网络',
+      subjectKey: 'net',
+      st: { picks: { 101: ['A'] }, done: { 101: 0 } },
+      verdict: { id: 101, ok: false, picked: 'A', ans: 'B' },
+    });
+    expect(ctx.options).toBe(dispOpts.map(o => `${o.key}. ${o.text}`).join('\n'));
+    expect(ctx.answer).toBe(`${dispAnsKey}. UDP`);
+    expect(ctx.wrongReasonHint).toContain(`我选择了「${dispWrongKey}. TCP」`);
+
+    const full = renderAiPrompt(DEFAULT_AI_PROMPT_TEMPLATE, ctx);
+    expect(full).toContain('多学科');
+    expect(full).toContain('讲透原理');
+    expect(full).toContain('针对性拆解');
+    expect(full).toContain('举一反三与速记');
+
+    const blankCtx = buildQuestionPromptContext(makeQuestion(3, { type: 'blank', stem: '常用库？', options: [], answer: 'pandas' }), {
+      subjectName: '大数据分析',
+      subjectKey: 'bigdata',
+      st: {},
+      verdict: null,
+    });
+    const blankFull = renderAiPrompt(DEFAULT_AI_PROMPT_TEMPLATE, blankCtx);
+    expect(blankFull).not.toContain('【选项】');
+    expect(blankFull).not.toContain('\n\n\n');
+    const blankCompact = renderAiPrompt(DEFAULT_AI_PROMPT_TEMPLATE, blankCtx, { compact: true });
+    expect(blankCompact).toContain('下一题（独立题目');
+    expect(blankCompact).not.toContain('【选项】');
+    expect(blankCompact).not.toContain('你是一名耐心');
+  });
+});
+
+describe('存储规范化、旧字段迁移与 API Key 严格隐私隔离', () => {
+  it('normalizeAiOpts 拆分平台 ID、隔离 apiProfiles、迁移旧字段与已废弃模型并丢弃所有隐私键', () => {
+    const migrated = QuizCore.normalizeOpts({
+      ai: {
+        mode: 'api',
+        platformId: 'chatgpt',
+        model: 'gpt-4o',
+        customBaseUrl: 'https://proxy.example.com/v1',
+        savedSessionUrls: { chatgpt: 'https://chatgpt.com/c/1', bad: 'javascript:bad' },
+        apiKey: 'sk-LEAK-1',
+        apiKeys: { openai: 'sk-LEAK-2' },
+        secret: 'hidden',
+      },
+    });
+    expect(migrated.ai.browserPlatformId).toBe('chatgpt');
+    expect(migrated.ai.apiPlatformId).toBe('openai');
+    expect(migrated.ai.apiProfiles).toEqual({
+      openai: {
+        modelChoice: 'gpt-6.1-terra',
+        customModel: '',
+        customBaseUrl: 'https://proxy.example.com/v1',
+      },
+    });
+    expect(migrated.ai.savedSessionUrls).toEqual({ chatgpt: 'https://chatgpt.com/c/1' });
+    expect(JSON.stringify(migrated)).not.toContain('LEAK');
+    expect(JSON.stringify(migrated)).not.toContain('hidden');
+
+    // 已下线旧模型 ID 自动安全迁移至 2026-12 新默认模型
+    const legacyModels = QuizCore.normalizeOpts({
+      ai: {
+        apiProfiles: {
+          gemini: { modelChoice: 'gemini-2.5-flash' },
+          deepseek: { modelChoice: 'deepseek-chat' },
+          kimi: { modelChoice: 'moonshot-v1-8k' },
+          openai: { modelChoice: 'gpt-5-mini' },
+          zhipu: { modelChoice: 'glm-4-flash' },
+        },
+      },
+    });
+    expect(legacyModels.ai.apiProfiles).toEqual({
+      gemini: { modelChoice: 'gemini-3.5-flash-lite', customModel: '', customBaseUrl: '' },
+      deepseek: { modelChoice: 'deepseek-flash', customModel: '', customBaseUrl: '' },
+      kimi: { modelChoice: 'kimi-k3.2-flash', customModel: '', customBaseUrl: '' },
+      openai: { modelChoice: 'gpt-6-luna', customModel: '', customBaseUrl: '' },
+      zhipu: { modelChoice: 'glm-5.3-flash', customModel: '', customBaseUrl: '' },
+    });
+  });
+
+  it('API Key 仅存 xxtquiz::ai-secrets，切换网页/API 平台互不覆盖且绝不进入云同步或导出', async () => {
+    const SECRET_DS = 'sk-DEEPSEEK-SECRET-1234567890';
+    const SECRET_OR = 'sk-OPENROUTER-SECRET-0987654321';
+    const capturedBodies = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      if (init && init.body) capturedBodies.push(String(init.body));
+      return origFetch(url, init);
+    };
+
+    const quiz = useQuizStore();
+    const ai = useAiStore();
+    const settings = useSettingsStore();
+    const cloud = useCloudStore();
+    await quiz.bootstrap();
+    await settle();
+
+    // 独立设置网页平台与 API 平台，确认互不覆盖
+    ai.setMode('browser');
+    ai.setBrowserPlatform('doubao');
+    ai.setMode('api');
+    ai.setApiPlatform('deepseek');
+    ai.setApiModelChoice('deepseek-v4-pro');
+    ai.setApiKey('deepseek', SECRET_DS);
+    ai.setApiPlatform('openrouter');
+    ai.setApiModelChoice(CUSTOM_MODEL_VALUE);
+    ai.setApiCustomModel('anthropic/claude-sonnet-4');
+    ai.setApiKey('openrouter', SECRET_OR);
+
+    expect(ai.browserPlatformId).toBe('doubao');
+    expect(ai.apiPlatformId).toBe('openrouter');
+    expect(ai.resolvedModel).toBe('anthropic/claude-sonnet-4');
+    expect(ai.currentApiKey).toBe(SECRET_OR);
+
+    ai.setApiPlatform('deepseek');
+    expect(ai.resolvedModel).toBe('deepseek-v4-pro');
+    expect(ai.currentApiKey).toBe(SECRET_DS);
+
+    // 落盘、导出与推送云端
+    quiz.save();
+    const exportedText = quiz.buildRecordText();
+    cloud.me = { id: 1, username: 'admin', role: 'admin' };
+    cloud.available = true;
+    settings.ensureMetaForUser(cloud.me);
+    await settings.syncNow({ auto: false });
+    await cloud.syncNow('manual').catch(() => {});
+
+    expect(localStorage.getItem(AI_SECRETS_KEY)).toContain(SECRET_DS);
+    expect(localStorage.getItem(AI_SECRETS_KEY)).toContain(SECRET_OR);
+    expect(exportedText).not.toContain(SECRET_DS);
+    expect(exportedText).not.toContain(SECRET_OR);
+    expect(JSON.stringify(quiz.st)).not.toContain(SECRET_DS);
+    expect(JSON.stringify(settings.data)).not.toContain(SECRET_OR);
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k === AI_SECRETS_KEY) continue;
+      const v = localStorage.getItem(k) || '';
+      expect(v).not.toContain(SECRET_DS);
+      expect(v).not.toContain(SECRET_OR);
+    }
+    capturedBodies.forEach(body => {
+      expect(body).not.toContain(SECRET_DS);
+      expect(body).not.toContain(SECRET_OR);
+    });
+    expect(maskApiKey(SECRET_DS)).toBe('sk-••••••••7890');
+  });
+});
+
+describe('utils/aiClient SSE 流式、中断、报错与测试连接', () => {
+  it('正确拼接 URL 并解析跨 chunk 的 SSE 流式数据', async () => {
+    expect(buildChatCompletionsUrl('https://api.deepseek.com/')).toBe('https://api.deepseek.com/chat/completions');
+    expect(buildChatCompletionsUrl('https://api.openai.com/v1/chat/completions')).toBe('https://api.openai.com/v1/chat/completions');
+
+    const seen = [];
+    const rem = consumeSseBuffer(': ping\ndata: {"a":1}\ndata: {"b"', d => seen.push(d));
+    expect(seen).toEqual(['{"a":1}']);
+    expect(rem).toBe('data: {"b"');
+
+    const deltas = [];
+    const res = await streamChatCompletion({
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'sk-test',
+      model: 'deepseek-chat',
+      messages: [{ role: 'user', content: 'hi' }],
+      onDelta: (d, full) => deltas.push({ d, full }),
+      fetchImpl: async () => makeSseResponse([
+        'data: {"choices":[{"delta":{"content":"你好"}}]}\n\n',
+        'data: {"choices":[{"delta":{"content":"世界"}}]}\n\n',
+        'data: [DONE]\n\n',
+      ]),
+    });
+    expect(res.text).toBe('你好世界');
+    expect(deltas).toEqual([
+      { d: '你好', full: '你好' },
+      { d: '世界', full: '你好世界' },
+    ]);
+  });
+
+  it('清晰映射 401/429/CORS/中断错误与测试连接', async () => {
+    await expect(streamChatCompletion({
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'bad',
+      model: 'deepseek-chat',
+      messages: [],
+      fetchImpl: async () => new Response('{"error":{"message":"invalid key"}}', { status: 401 }),
+    })).rejects.toMatchObject({ code: 'unauthorized', status: 401 });
+
+    await expect(streamChatCompletion({
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'k',
+      model: 'deepseek-chat',
+      messages: [],
+      fetchImpl: async () => new Response('', { status: 429 }),
+    })).rejects.toMatchObject({ code: 'rate_limit', status: 429 });
+
+    await expect(streamChatCompletion({
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      apiKey: 'k',
+      model: 'gemini-helium',
+      messages: [],
+      fetchImpl: async () => new Response('', { status: 503 }),
+    })).rejects.toMatchObject({
+      code: 'server_error',
+      status: 503,
+      message: expect.stringContaining('模型服务端高负载排队（503）'),
+    });
+
+    await expect(streamChatCompletion({
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'k',
+      model: 'deepseek-chat',
+      messages: [],
+      fetchImpl: async () => { throw new TypeError('Failed to fetch'); },
+    })).rejects.toMatchObject({ code: 'cors_or_network' });
+
+    const abortErr = Object.assign(new Error('aborted'), { name: 'AbortError' });
+    await expect(streamChatCompletion({
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'k',
+      model: 'deepseek-chat',
+      messages: [],
+      fetchImpl: async () => { throw abortErr; },
+    })).rejects.toMatchObject({ code: 'aborted' });
+
+    const okConn = await testAiConnection({
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'k',
+      model: 'deepseek-flash',
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(init.body);
+        expect(body.stream).toBe(true);
+        expect(body.max_tokens).toBe(256);
+        expect(body.reasoning_effort).toBeUndefined();
+        return makeSseResponse([
+          'data: {"model":"deepseek-flash","choices":[{"delta":{"content":"hi"}}]}\n\n',
+        ]);
+      },
+    });
+    expect(okConn.ok).toBe(true);
+    expect(okConn.model).toBe('deepseek-flash');
+
+    // Gemini 思考模型附带 reasoning_effort: 'low'，若 400 不支持则自动去参重试一次
+    const geminiBodies = [];
+    const gemConn = await testAiConnection({
+      platformId: 'gemini',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      apiKey: 'k',
+      model: 'gemini-helium',
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(init.body);
+        geminiBodies.push(body);
+        if (geminiBodies.length === 1) {
+          return new Response('{"error":{"message":"Unknown field: reasoning_effort"}}', { status: 400 });
+        }
+        return makeSseResponse([
+          'data: {"model":"gemini-helium","choices":[{"delta":{"content":"ok"}}]}\n\n',
+        ]);
+      },
+    });
+    expect(gemConn.ok).toBe(true);
+    expect(geminiBodies.length).toBe(2);
+    expect(geminiBodies[0].reasoning_effort).toBe('low');
+    expect(geminiBodies[1].reasoning_effort).toBeUndefined();
+
+    // 首包读取后立即中止剩余生成（不等待流关闭）
+    let abortedAfterFirst = false;
+    const enc = new TextEncoder();
+    const slowConn = await testAiConnection({
+      platformId: 'gemini',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      apiKey: 'k',
+      model: 'gemini-4-neon',
+      fetchImpl: async (_url, init) => {
+        init.signal.addEventListener('abort', () => { abortedAfterFirst = true; });
+        const stream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(enc.encode('data: {"model":"gemini-4-neon","choices":[{"delta":{"content":"1"}}]}\n\n'));
+            // 故意不 close，验证收到首包后主动 abort
+          },
+        });
+        return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+      },
+    });
+    expect(slowConn.ok).toBe(true);
+    expect(abortedAfterFirst).toBe(true);
+
+    // 超时提示包含具体秒数
+    await expect(testAiConnection({
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'k',
+      model: 'deepseek-flash',
+      timeoutMs: 1000,
+      fetchImpl: async (_url, init) => new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => {
+          reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+        });
+      }),
+    })).rejects.toMatchObject({ code: 'timeout', message: expect.stringContaining('1 秒未响应') });
+  });
+
+  it('fetchAvailableModels 解析 OpenAI 兼容 /models，去掉 Gemini models/ 前缀并过滤非对话模型', async () => {
+    expect(buildModelsUrl('https://generativelanguage.googleapis.com/v1beta/openai/')).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/openai/models',
+    );
+    expect(buildModelsUrl('https://api.deepseek.com/chat/completions')).toBe(
+      'https://api.deepseek.com/models',
+    );
+
+    const { models } = await fetchAvailableModels({
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      apiKey: 'sk-gem',
+      fetchImpl: async (url, init) => {
+        expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/openai/models');
+        expect(init.method).toBe('GET');
+        return new Response(JSON.stringify({
+          data: [
+            { id: 'models/gemini-helium' },
+            { id: 'models/gemini-4-neon' },
+            { id: 'models/gemini-helium' },
+            { id: 'models/text-embedding-004' },
+            { id: 'models/imagen-3.0-generate' },
+            { id: 'models/gemini-tts-preview' },
+            { id: 'models/veo-2.0' },
+          ],
+        }), { status: 200 });
+      },
+    });
+    expect(models).toEqual(['gemini-4-neon', 'gemini-helium']);
+
+    await expect(fetchAvailableModels({
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: '',
+    })).rejects.toMatchObject({ code: 'missing_key' });
+  });
+});
+
+describe('UI 集成：按需 API 表单、测试连接、AiAskDialog 流式多轮问答与浏览器兜底', () => {
+  it('内置平台隐藏 Base URL 与模型名输入框；选择自定义模型或自定义平台才显示；测试连接可自检', async () => {
+    localStorage.setItem(GLOBAL_SETTINGS_LS_KEY, JSON.stringify({
+      version: 1,
+      shortcutHelpDismissed: true,
+      shortcutHelpAt: 1,
+    }));
+    const router = createTestRouter();
+    await router.push('/');
+    await router.isReady();
+    wrapper = mount(QuizView, { global: { plugins: [router] }, attachTo: document.body });
+    await settle();
+
+    const ai = useAiStore();
+    const ui = useUiStore();
+    const origFetch = globalThis.fetch;
+
+    document.getElementById('pcAiEntry').click();
+    await nextTick();
+    expect(ui.modal).toBe('ai-settings');
+    expect(document.getElementById('aiSettingsModal').textContent).not.toContain('阶段 2 启用');
+
+    // 切到 API 模式（默认内置 DeepSeek）→ 隐藏 Base URL 与模型名输入框
+    document.getElementById('cfgAiModeApi').click();
+    document.getElementById('cfgAiModeApi').dispatchEvent(new Event('change'));
+    await nextTick();
+    expect(document.getElementById('cfgAiApiPlatform')).toBeTruthy();
+    expect(document.getElementById('cfgAiModelPreset')).toBeTruthy();
+    expect(document.getElementById('cfgAiModel')).toBeNull();
+    expect(document.getElementById('cfgAiBaseUrl')).toBeNull();
+
+    // 选择「自定义模型...」→ 显现模型名输入框（仍隐藏 Base URL）
+    const modelSel = document.getElementById('cfgAiModelPreset');
+    modelSel.value = CUSTOM_MODEL_VALUE;
+    modelSel.dispatchEvent(new Event('change'));
+    await nextTick();
+    expect(document.getElementById('cfgAiModel')).toBeTruthy();
+    expect(document.getElementById('cfgAiBaseUrl')).toBeNull();
+
+    // 切换到自定义平台 → Base URL 与模型名输入框都显示
+    const apiPlat = document.getElementById('cfgAiApiPlatform');
+    apiPlat.value = 'custom';
+    apiPlat.dispatchEvent(new Event('change'));
+    await nextTick();
+    expect(document.getElementById('cfgAiBaseUrl')).toBeTruthy();
+    expect(document.getElementById('cfgAiModel')).toBeTruthy();
+
+    // 切回 DeepSeek，保存 Key 并测试连接
+    apiPlat.value = 'deepseek';
+    apiPlat.dispatchEvent(new Event('change'));
+    await nextTick();
+    document.getElementById('aiKeyEditBtn').click();
+    await nextTick();
+    const keyInput = document.getElementById('cfgAiApiKey');
+    keyInput.value = 'sk-DEMO-LOCAL-KEY-5678';
+    keyInput.dispatchEvent(new Event('input'));
+    await nextTick();
+    document.getElementById('aiKeySaveBtn').click();
+    await nextTick();
+    expect(document.getElementById('aiApiKeyMasked').textContent).toBe('sk-••••••••5678');
+
+    globalThis.fetch = async () => new Response(JSON.stringify({ model: 'deepseek-flash' }), { status: 200 });
+    document.getElementById('aiTestConnBtn').click();
+    await settle();
+    expect(document.getElementById('aiTestConnResult').textContent).toContain('连接成功');
+
+    // 拉取可用模型合并进下拉列表，失败时保留内置预设并轻提示
+    globalThis.fetch = async () => new Response(JSON.stringify({
+      data: [{ id: 'deepseek-flash' }, { id: 'deepseek-v4-ultra' }, { id: 'text-embedding-3' }],
+    }), { status: 200 });
+    document.getElementById('aiFetchModelsBtn').click();
+    await settle();
+    const opts = Array.from(document.querySelectorAll('#cfgAiModelPreset option')).map(o => o.value);
+    expect(opts).toContain('deepseek-flash');
+    expect(opts).toContain('deepseek-v4-pro');
+    expect(opts).toContain('deepseek-v4-ultra');
+    expect(opts).not.toContain('text-embedding-3');
+
+    globalThis.fetch = async () => new Response('', { status: 401 });
+    document.getElementById('aiFetchModelsBtn').click();
+    await settle();
+    expect(ui.toast.cls).toBe('warn');
+    expect(Array.from(document.querySelectorAll('#cfgAiModelPreset option')).map(o => o.value)).toContain('deepseek-flash');
+    globalThis.fetch = origFetch;
+
+    // 恢复默认二次确认
+    const promptEl = document.getElementById('aiPromptTemplate');
+    promptEl.value = '自定义：{{stem}}';
+    promptEl.dispatchEvent(new Event('input'));
+    await nextTick();
+    document.getElementById('aiPromptReset').click();
+    await nextTick();
+    expect(document.getElementById('aiPromptResetConfirmBox')).toBeTruthy();
+    document.getElementById('aiPromptResetCancel').click();
+    await nextTick();
+    expect(promptEl.value).toBe('自定义：{{stem}}');
+    document.getElementById('aiPromptReset').click();
+    await nextTick();
+    document.getElementById('aiPromptResetConfirm').click();
+    await nextTick();
+    expect(promptEl.value).toBe(DEFAULT_AI_PROMPT_TEMPLATE);
+    document.getElementById('aiSettingsDone').click();
+    await nextTick();
+    expect(ui.modal).toBe('');
+
+    // 站内流式问答：首轮解答（Markdown 标题/加粗/代码经 MarkdownView 渲染）+ 单条复制 + 多轮追问 + 切题隔离
+    const quiz = useQuizStore();
+    globalThis.fetch = async () => makeSseResponse([
+      'data: {"choices":[{"delta":{"content":"### 解析\\n\\n**重点**：`SELECT 1`\\n```python\\nprint(1)\\n```"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ]);
+    await ai.requestAskAi(quiz.currentQuestion);
+    await settle();
+    expect(ui.modal).toBe('ai-ask');
+    expect(document.getElementById('aiAskModal').hidden).toBe(false);
+    expect(document.querySelector('#aiAskModal .md-view h3').textContent).toBe('解析');
+    expect(document.querySelector('#aiAskModal .md-view strong').textContent).toBe('重点');
+    expect(document.querySelector('#aiAskModal code.inline-code').textContent).toBe('SELECT 1');
+    expect(document.querySelector('#aiAskModal pre.code-block[data-lang="python"]')).toBeTruthy();
+
+    // 单条复制按钮复制 Markdown 原文并轻提示「已复制」
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    document.querySelector('#aiAskModal [data-a="ai-copy-msg"]').click();
+    await settle();
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('### 解析'));
+    expect(ui.toast.text).toBe('已复制');
+
+    // 多轮追问
+    globalThis.fetch = async () => makeSseResponse([
+      'data: {"choices":[{"delta":{"content":"速记口诀：文档型选 Mongo。"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ]);
+    const input = document.getElementById('aiAskInput');
+    input.value = '给个速记口诀';
+    input.dispatchEvent(new Event('input'));
+    await nextTick();
+    document.getElementById('aiAskSendBtn').click();
+    await settle();
+    expect(document.getElementById('aiAskModal').textContent).toContain('速记口诀：文档型选 Mongo。');
+    expect(ai.askMessages.length).toBe(4);
+
+    // 切题隔离：打开第 2 题不应混入第 1 题历史消息
+    ai.closeAskDialog();
+    await nextTick();
+    globalThis.fetch = async () => makeSseResponse([
+      'data: {"choices":[{"delta":{"content":"这是第二题的回答"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ]);
+    await ai.openAskDialog(quiz.poolList[1]);
+    await settle();
+    expect(ai.askMessages.length).toBe(2);
+    expect(document.getElementById('aiAskModal').textContent).toContain('这是第二题的回答');
+    expect(document.querySelector('#aiAskModal .ai-chat-body').textContent).not.toContain('文档型选 Mongo');
+
+    // Esc 关闭弹窗
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await nextTick();
+    expect(ui.modal).toBe('');
+
+    // 无 Key 时 API 模式友好提示并打开设置弹窗
+    ai.clearApiKey('deepseek');
+    const missing = await ai.requestAskAi(quiz.currentQuestion);
+    expect(missing).toEqual({ missingKey: true });
+    expect(ui.modal).toBe('ai-settings');
+    globalThis.fetch = origFetch;
+  });
+
+  it('浏览器模式保留窗口复用、savedSessionUrls 与 AI_WINDOW_NAME 行为', async () => {
+    const quiz = useQuizStore();
+    const ai = useAiStore();
+    await quiz.bootstrap();
+    await settle();
+
+    ai.setMode('browser');
+    ai.setBrowserPlatform('chatgpt');
+    const saved = 'https://chatgpt.com/c/old-session-123';
+    ai.setSavedSessionUrl('chatgpt', saved);
+    const savedWin = { closed: false, focus: vi.fn() };
+    const openSaved = vi.fn(() => savedWin);
+    const rSaved = ai.openInBrowser({ promptText: '新题', windowOpen: openSaved });
+    expect(rSaved).toMatchObject({ ok: true, reused: true, usedSavedUrl: true, prefilled: false, url: saved });
+    expect(openSaved).toHaveBeenCalledWith(saved, AI_WINDOW_NAME);
+
+    ai.clearSavedSessionUrl('chatgpt');
+    const freshTab = { closed: false, focus: vi.fn(), location: { href: 'about:blank' } };
+    const openFresh = vi.fn(() => freshTab);
+    const rFresh = ai.openInBrowser({ promptText: 'hello', windowOpen: openFresh });
+    expect(rFresh).toMatchObject({ ok: true, reused: false, usedSavedUrl: false, prefilled: true });
+    expect(freshTab.location.href).toBe('https://chatgpt.com/?q=hello');
+    expect(DEFAULT_AI_COMPACT_PROMPT_TEMPLATE).toContain('{{stem}}');
+  });
+});
+
+describe('utils/aiChatCache 本地 LRU 对话缓存与隐私/同步隔离', () => {
+  it('按 subjectId::questionId 隔离，过滤空占位与末尾未完成提问，刷新/读取均置新', () => {
+    expect(AI_CHAT_CACHE_KEY).toBe('xxtquiz::ai-chat-cache');
+    expect(MAX_ITEMS).toBe(30);
+
+    const kBig = makeAiChatCacheKey('bigdata', 1);
+    const kSql = makeAiChatCacheKey('mysql', 1);
+    expect(kBig).toBe('bigdata::1');
+    expect(kSql).toBe('mysql::1');
+
+    // 只有空占位或只有 user 提问时拒绝落盘
+    expect(setAiChatCache(kBig, [{ role: 'user', content: 'hi' }])).toBe(false);
+    expect(setAiChatCache(kBig, [
+      { role: 'user', content: 'hi' },
+      { role: 'assistant', content: '   ' },
+    ])).toBe(false);
+    expect(localStorage.getItem(AI_CHAT_CACHE_KEY)).toBeNull();
+
+    // 末尾未完成 user 提问会被剔除，仅保留已完成轮次
+    expect(sanitizeCacheMessages([
+      { role: 'user', content: 'q1' },
+      { role: 'assistant', content: 'a1' },
+      { role: 'user', content: 'q2-failed' },
+    ])).toHaveLength(2);
+
+    expect(setAiChatCache(kBig, [
+      { id: 'u1', role: 'user', content: '大数据第1题' },
+      { id: 'a1', role: 'assistant', content: '大数据解析' },
+    ], { provider: 'deepseek', model: 'deepseek-flash' })).toBe(true);
+
+    expect(setAiChatCache(kSql, [
+      { id: 'u2', role: 'user', content: 'MySQL第1题' },
+      { id: 'a2', role: 'assistant', content: 'MySQL解析' },
+    ], { provider: 'gemini', model: 'gemini-3.5-flash-lite' })).toBe(true);
+
+    const hitBig = getAiChatCache(kBig);
+    const hitSql = getAiChatCache(kSql);
+    expect(hitBig.provider).toBe('deepseek');
+    expect(hitBig.model).toBe('deepseek-flash');
+    expect(hitBig.messages[1].content).toBe('大数据解析');
+    expect(hitSql.messages[1].content).toBe('MySQL解析');
+    expect(hitSql.updatedAt).toBeGreaterThan(hitBig.updatedAt);
+
+    deleteAiChatCache(kBig);
+    expect(getAiChatCache(kBig)).toBeNull();
+    expect(getAiChatCache(kSql)).not.toBeNull();
+    clearAiChatCache();
+    expect(localStorage.getItem(AI_CHAT_CACHE_KEY)).toBeNull();
+  });
+
+  it('超出 30 题自动触发 LRU 淘汰，命中读取可刷新活跃度免遭淘汰', () => {
+    for (let i = 1; i <= 30; i++) {
+      setAiChatCache(makeAiChatCacheKey('bigdata', i), [
+        { role: 'user', content: `q${i}` },
+        { role: 'assistant', content: `a${i}` },
+      ]);
+    }
+    // 命中读取第 1 题，将其置为最新活跃
+    expect(getAiChatCache('bigdata::1')).not.toBeNull();
+    // 写入第 31 题：最久未使用的第 2 题应被淘汰，第 1 题保留
+    setAiChatCache('bigdata::31', [
+      { role: 'user', content: 'q31' },
+      { role: 'assistant', content: 'a31' },
+    ]);
+    const raw = JSON.parse(localStorage.getItem(AI_CHAT_CACHE_KEY));
+    expect(Object.keys(raw.items)).toHaveLength(30);
+    expect(raw.items['bigdata::1']).toBeTruthy();
+    expect(raw.items['bigdata::2']).toBeUndefined();
+    expect(raw.items['bigdata::31']).toBeTruthy();
+  });
+
+  it('localStorage 损坏 JSON 与 QuotaExceededError 自动淘汰降级，绝不抛错', () => {
+    localStorage.setItem(AI_CHAT_CACHE_KEY, '{not-valid-json');
+    expect(getAiChatCache('bigdata::1')).toBeNull();
+    expect(setAiChatCache('bigdata::1', [
+      { role: 'user', content: 'q1' },
+      { role: 'assistant', content: 'a1' },
+    ])).toBe(true);
+    setAiChatCache('bigdata::2', [
+      { role: 'user', content: 'q2' },
+      { role: 'assistant', content: 'a2' },
+    ]);
+
+    const origSetItem = Storage.prototype.setItem;
+    let attempts = 0;
+    Storage.prototype.setItem = function mockedSetItem(key, val) {
+      if (key === AI_CHAT_CACHE_KEY && attempts < 2) {
+        attempts += 1;
+        const err = new Error('quota exceeded');
+        err.name = 'QuotaExceededError';
+        throw err;
+      }
+      return origSetItem.call(this, key, val);
+    };
+    try {
+      // 写入 q3 触发前两次配额超限 → 自动淘汰 q1、q2 后写入成功
+      const ok = setAiChatCache('bigdata::3', [
+        { role: 'user', content: 'q3' },
+        { role: 'assistant', content: 'a3' },
+      ]);
+      expect(ok).toBe(true);
+      expect(attempts).toBe(2);
+    } finally {
+      Storage.prototype.setItem = origSetItem;
+    }
+    const raw = JSON.parse(localStorage.getItem(AI_CHAT_CACHE_KEY));
+    expect(Object.keys(raw.items)).toEqual(['bigdata::3']);
+
+    // 极端情况下即使清空也无法写入时返回 false 且不抛错
+    Storage.prototype.setItem = function alwaysQuota(key, val) {
+      if (key === AI_CHAT_CACHE_KEY) {
+        const err = new Error('always full');
+        err.name = 'QuotaExceededError';
+        throw err;
+      }
+      return origSetItem.call(this, key, val);
+    };
+    try {
+      expect(setAiChatCache('bigdata::4', [
+        { role: 'user', content: 'q4' },
+        { role: 'assistant', content: 'a4' },
+      ])).toBe(false);
+    } finally {
+      Storage.prototype.setItem = origSetItem;
+    }
+  });
+
+  it('store/UI 集成：刷新恢复免重发、「清空重问」清当前题缓存、绝不进入云同步/导出', async () => {
+    const CACHE_MARKER = 'UNIQUE_CACHE_MARKER_DO_NOT_SYNC_9988';
+    const capturedBodies = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      if (init && init.body) capturedBodies.push(String(init.body));
+      return origFetch(url, init);
+    };
+
+    localStorage.setItem(GLOBAL_SETTINGS_LS_KEY, JSON.stringify({
+      version: 1,
+      shortcutHelpDismissed: true,
+      shortcutHelpAt: 1,
+    }));
+    const router = createTestRouter();
+    await router.push('/');
+    await router.isReady();
+    wrapper = mount(QuizView, { global: { plugins: [router] }, attachTo: document.body });
+    await settle();
+
+    const quiz = useQuizStore();
+    const ai = useAiStore();
+    const settings = useSettingsStore();
+    const cloud = useCloudStore();
+    ai.setMode('api');
+    ai.setApiPlatform('deepseek');
+    ai.setApiKey('deepseek', 'sk-CACHE-TEST-1234567890');
+
+    // 1) 首轮请求成功后写入本地 LRU 缓存
+    const fetchSpy = vi.fn(async () => makeSseResponse([
+      `data: {"choices":[{"delta":{"content":"缓存验证 ${CACHE_MARKER}"}}]}\n\n`,
+      'data: [DONE]\n\n',
+    ]));
+    await ai.openAskDialog(quiz.poolList[0], { fetchImpl: fetchSpy });
+    await settle();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem(AI_CHAT_CACHE_KEY)).toContain(CACHE_MARKER);
+
+    // 2) 模拟错误请求：无正文时不得写入错误/空占位覆盖既有缓存
+    const failSpy = vi.fn(async () => new Response('', { status: 429 }));
+    await ai.sendAskMessage('失败追问', { fetchImpl: failSpy });
+    await settle();
+    const cachedAfterFail = getAiChatCache('bigdata::1');
+    expect(cachedAfterFail.messages).toHaveLength(2);
+    expect(cachedAfterFail.messages[1].content).toContain(CACHE_MARKER);
+
+    // 3) 模拟刷新页面（重置内存状态但保留 localStorage）再打开同一题：直接恢复且不重复请求
+    ai.askQuestion = null;
+    ai.askQuestionKey = '';
+    ai.askMessages = [];
+    resetAiForTest();
+    const reopenSpy = vi.fn(async () => makeSseResponse([
+      'data: {"choices":[{"delta":{"content":"不应被调用"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ]));
+    const reopenRes = await ai.openAskDialog(quiz.poolList[0], { fetchImpl: reopenSpy });
+    await settle();
+    expect(reopenRes).toEqual({ openedAsk: true, reusedChat: true });
+    expect(reopenSpy).not.toHaveBeenCalled();
+    expect(ai.askMessages[1].content).toContain(CACHE_MARKER);
+
+    // 4) 缓存隔离：向另一题写入缓存，点击「清空重问」只清空当前题缓存并重新发起请求
+    setAiChatCache('bigdata::2', [
+      { role: 'user', content: 'q2' },
+      { role: 'assistant', content: 'KEEP_Q2_CACHE' },
+    ]);
+    globalThis.fetch = async () => makeSseResponse([
+      'data: {"choices":[{"delta":{"content":"重新生成的第1题回答"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ]);
+    document.getElementById('aiAskClearBtn').click();
+    await settle();
+    const afterClear = JSON.parse(localStorage.getItem(AI_CHAT_CACHE_KEY));
+    expect(afterClear.items['bigdata::1'].messages[1].content).toBe('重新生成的第1题回答');
+    expect(afterClear.items['bigdata::1'].messages[1].content).not.toContain(CACHE_MARKER);
+    expect(afterClear.items['bigdata::2'].messages[1].content).toBe('KEEP_Q2_CACHE');
+
+    // 5) 绝不进入 st、settings、备份导出或云同步请求体
+    globalThis.fetch = async (url, init) => {
+      if (init && init.body) capturedBodies.push(String(init.body));
+      return origFetch(url, init);
+    };
+    setAiChatCache('bigdata::9', [
+      { role: 'user', content: 'sync-check' },
+      { role: 'assistant', content: CACHE_MARKER },
+    ]);
+    quiz.save();
+    const exportedText = quiz.buildRecordText();
+    cloud.me = { id: 1, username: 'admin', role: 'admin' };
+    cloud.available = true;
+    settings.ensureMetaForUser(cloud.me);
+    await settings.syncNow({ auto: false });
+    await cloud.syncNow('manual').catch(() => {});
+
+    expect(exportedText).not.toContain(CACHE_MARKER);
+    expect(JSON.stringify(quiz.st)).not.toContain(CACHE_MARKER);
+    expect(JSON.stringify(settings.data)).not.toContain(CACHE_MARKER);
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k === AI_CHAT_CACHE_KEY) continue;
+      expect(localStorage.getItem(k) || '').not.toContain(CACHE_MARKER);
+    }
+    capturedBodies.forEach(body => {
+      expect(body).not.toContain(CACHE_MARKER);
+      expect(body).not.toContain(AI_CHAT_CACHE_KEY);
+    });
+    globalThis.fetch = origFetch;
+  });
+
+  it('按条「重新生成」：截断后续分支、首轮发送完整真实上下文、流式态禁用、支持报错/残缺重试并同步更新缓存', async () => {
+    localStorage.setItem(GLOBAL_SETTINGS_LS_KEY, JSON.stringify({
+      version: 1,
+      shortcutHelpDismissed: true,
+      shortcutHelpAt: 1,
+    }));
+    const router = createTestRouter();
+    await router.push('/');
+    await router.isReady();
+    wrapper = mount(QuizView, { global: { plugins: [router] }, attachTo: document.body });
+    await settle();
+
+    const quiz = useQuizStore();
+    const ai = useAiStore();
+    ai.setMode('api');
+    ai.setApiPlatform('deepseek');
+    ai.setApiKey('deepseek', 'sk-REGEN-TEST-1234567890');
+
+    // 1) 首轮问答 + 第二轮追问
+    await ai.openAskDialog(quiz.poolList[0], {
+      fetchImpl: async () => makeSseResponse([
+        'data: {"choices":[{"delta":{"content":"首轮旧回答"}}]}\n\n',
+        'data: [DONE]\n\n',
+      ]),
+    });
+    await settle();
+    await ai.sendAskMessage('第二轮追问', {
+      fetchImpl: async () => makeSseResponse([
+        'data: {"choices":[{"delta":{"content":"第二轮旧回答"}}]}\n\n',
+        'data: [DONE]\n\n',
+      ]),
+    });
+    await settle();
+    expect(ai.askMessages).toHaveLength(4);
+
+    // 2) 验证「重新生成」按钮紧挨「复制」按钮渲染
+    const regenBtns = document.querySelectorAll('#aiAskModal [data-a="ai-regen-msg"]');
+    expect(regenBtns.length).toBe(2);
+    expect(regenBtns[0].nextElementSibling.getAttribute('data-a')).toBe('ai-copy-msg');
+
+    // 3) 模拟流式生成中：所有「重新生成」按钮必须禁用
+    ai.askStreaming = true;
+    await nextTick();
+    document.querySelectorAll('#aiAskModal [data-a="ai-regen-msg"]').forEach(btn => {
+      expect(btn.disabled).toBe(true);
+    });
+    const skipped = await ai.regenerateAssistantMessage(ai.askMessages[1].id);
+    expect(skipped).toEqual({ skipped: true });
+    ai.askStreaming = false;
+    await nextTick();
+
+    // 4) 中间/第一条 AI 回复原地重新生成（即使内存中首轮消息被篡改为 UI 摘要文案，也必须发完整题目上下文）
+    ai.askMessages[0].content = '已带入当前题目【1】的题干、选项、参考答案与作答上下文。';
+    let capturedPayload = null;
+    await ai.regenerateAssistantMessage(ai.askMessages[1].id, {
+      fetchImpl: async (_url, init) => {
+        capturedPayload = JSON.parse(init.body);
+        return makeSseResponse([
+          'data: {"choices":[{"delta":{"content":"首轮全新回答"}}]}\n\n',
+          'data: [DONE]\n\n',
+        ]);
+      },
+    });
+    await settle();
+    // 后续第二轮分支已被截断
+    expect(ai.askMessages).toHaveLength(2);
+    expect(ai.askMessages[1].content).toBe('首轮全新回答');
+    // 实际发给 API 的必须是完整题目上下文，而非 UI 摘要文案
+    expect(capturedPayload.messages).toHaveLength(1);
+    expect(capturedPayload.messages[0].content).toContain(quiz.poolList[0].stem);
+    expect(capturedPayload.messages[0].content).not.toContain('已带入当前题目');
+    // 本地 LRU 缓存已同步更新
+    expect(getAiChatCache('bigdata::1').messages).toHaveLength(2);
+    expect(getAiChatCache('bigdata::1').messages[1].content).toBe('首轮全新回答');
+
+    // 5) 追问时无正文报错（503）：报错区渲染「重新生成」按钮，点击可原地重试
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response('', { status: 503 });
+    await ai.sendAskMessage('容易混淆的概念有哪些？');
+    await settle();
+    expect(ai.askError).toContain('503');
+    const errRegenBtn = document.querySelector('#aiAskError [data-a="ai-regen-error"]');
+    expect(errRegenBtn).toBeTruthy();
+
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(init.body);
+      expect(body.messages).toHaveLength(3);
+      expect(body.messages[2].content).toBe('容易混淆的概念有哪些？');
+      return makeSseResponse([
+        'data: {"choices":[{"delta":{"content":"重试成功回答"}}]}\n\n',
+        'data: [DONE]\n\n',
+      ]);
+    };
+    errRegenBtn.click();
+    await settle();
+    expect(ai.askError).toBe('');
+    expect(ai.askMessages).toHaveLength(4);
+    expect(ai.askMessages[3].content).toBe('重试成功回答');
+    expect(getAiChatCache('bigdata::1').messages[3].content).toBe('重试成功回答');
+
+    // 6) 中止残缺回复也支持重新生成并覆盖缓存
+    let abortCtrlRef = null;
+    await ai.sendAskMessage('给我一个例子', {
+      fetchImpl: async (_url, init) => {
+        abortCtrlRef = init.signal;
+        const enc = new TextEncoder();
+        const stream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"生成到一半"}}]}\n\n'));
+            setTimeout(() => {
+              controller.error(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+            }, 0);
+          },
+        });
+        return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+      },
+    });
+    await settle();
+    expect(abortCtrlRef).toBeTruthy();
+    expect(ai.askMessages[5].content).toBe('生成到一半');
+    await ai.regenerateAssistantMessage(ai.askMessages[5].id, {
+      fetchImpl: async () => makeSseResponse([
+        'data: {"choices":[{"delta":{"content":"完整例子回答"}}]}\n\n',
+        'data: [DONE]\n\n',
+      ]),
+    });
+    await settle();
+    expect(ai.askMessages).toHaveLength(6);
+    expect(ai.askMessages[5].content).toBe('完整例子回答');
+    expect(getAiChatCache('bigdata::1').messages[5].content).toBe('完整例子回答');
+    globalThis.fetch = origFetch;
+  });
+});

@@ -37,7 +37,7 @@
             :data-tag-point="t.kind === 'point' ? t.key : null"
           >{{ t.name }}</span>
         </div>
-        <div class="stem rich-text"><RichText :blocks="v.stemBlocks" /></div>
+        <div class="stem rich-text"><MarkdownView :content="v.stemText" variant="compact" /></div>
         <div
           v-for="o in v.options"
           :key="o.key"
@@ -45,7 +45,7 @@
           :data-e-k="o.key"
           :data-e-id="v.id"
           @click="onPick(v.id, o.key)"
-        ><span class="k">{{ o.key }}</span><span class="opt-text rich-text"><RichText :inline="o.text" /></span></div>
+        ><span class="k">{{ o.key }}</span><span class="opt-text rich-text"><MarkdownView :content="o.rawText" variant="inline" /></span></div>
       </div>
       <div class="card-footer exam-actions" data-ui="actions">
         <button type="button" class="nav-btn ghost" data-e="prev" title="上一题（←）" @click="quiz.examMove(-1)">← 上一题</button>
@@ -73,11 +73,11 @@
         </div>
       </div>
       <div v-for="r in v.rows" :key="r.id" class="card">
-        <span class="tag">{{ r.typeLabel }}</span> {{ r.no }}. <RichText :blocks="r.stemBlocks" />
+        <span class="tag">{{ r.typeLabel }}</span> {{ r.no }}. <MarkdownView :content="r.stemText" variant="compact" />
         <div class="ans">
           <b>你的答案：{{ r.pDisp || '（未作答）' }}</b>　<b>正确：{{ r.ansDisp }}</b>
           <span v-if="r.ok" style="color:var(--ok)">✔</span><span v-else style="color:var(--no)">✘</span><br>
-          <RichText :blocks="r.optsBlocks" />
+          <MarkdownView :content="r.optsText" variant="compact" />
         </div>
       </div>
     </template>
@@ -87,7 +87,7 @@
 <script setup>
 // 全真模考题卡容器：依据 view.boxView 结构化视图模型模板渲染，事件直接绑定组件方法，不再走 store 委托。
 import { computed } from 'vue';
-import RichText from './RichText.vue';
+import MarkdownView from './MarkdownView.vue';
 import { useQuizStore } from '../stores/quiz.js';
 import { useViewStore } from '../stores/view.js';
 

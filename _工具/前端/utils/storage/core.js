@@ -35,6 +35,151 @@ const global = globalThis;
   }
 
   const REQUEUE_COLLECTION_KEYS = ['wrongRemain', 'remain', 'all', 'wrong', 'hot'];
+  const AI_PLATFORM_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+  const UNSAFE_OBJ_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+  /**
+   * 规范化各平台手动保存的复用会话链接（仅保留合法 http/https 地址，不含任何密钥）。
+   * @param {object} [raw] 平台 ID 到会话 URL 的原始映射。
+   * @returns {Record<string, string>} 清洗后的映射对象。
+   */
+  function normalizeSavedSessionUrls(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    Object.keys(raw).forEach(pid => {
+      if (UNSAFE_OBJ_KEYS.has(pid) || !AI_PLATFORM_ID_RE.test(pid)) return;
+      const v = typeof raw[pid] === 'string' ? raw[pid].trim() : '';
+      if (!v || !/^https?:\/\/[^\s]+$/i.test(v)) return;
+      out[pid] = v.slice(0, 500);
+    });
+    return out;
+  }
+
+  // 已下线/旧默认 API 模型 ID 安全迁移表（防止旧存档继续请求返回 404）。
+  const LEGACY_API_MODEL_MAP = {
+    gemini: {
+      'gemini-2.5-flash': 'gemini-3.5-flash-lite',
+      'gemini-2.5-pro': 'gemini-4-neon',
+    },
+    deepseek: {
+      'deepseek-chat': 'deepseek-flash',
+      'deepseek-reasoner': 'deepseek-v4-pro',
+    },
+    kimi: {
+      'moonshot-v1-8k': 'kimi-k3.2-flash',
+      'moonshot-v1-32k': 'kimi-k3.2-flash',
+      'kimi-k2-0711-preview': 'kimi-k3.2-flash',
+    },
+    openai: {
+      'gpt-4o-mini': 'gpt-6-luna',
+      'gpt-4o': 'gpt-6.1-terra',
+      'o4-mini': 'gpt-6-luna',
+      'o3': 'gpt-6.2-sol',
+      'o3-mini': 'gpt-6-luna',
+    },
+    zhipu: {
+      'glm-4-flash': 'glm-5.3-flash',
+      'glm-4-plus': 'glm-5.4',
+      'glm-z1-flash': 'glm-5.3-flash',
+    },
+  };
+
+  function migrateLegacyApiModel(pid, modelId) {
+    const table = LEGACY_API_MODEL_MAP[pid];
+    if (!table || !modelId) return modelId;
+    if (Object.prototype.hasOwnProperty.call(table, modelId)) return table[modelId];
+    // 兼容 OpenAI 已下线的 gpt-5* / o3* 系列前缀旧值
+    if (pid === 'openai' && /^(gpt-5|o3)/i.test(modelId)) return 'gpt-6-luna';
+    if (pid === 'kimi' && /^(moonshot-v1|kimi-k2)/i.test(modelId)) return 'kimi-k3.2-flash';
+    return modelId;
+  }
+
+  /**
+   * 规范化各 API 平台的独立非隐私配置（严格白名单，严禁写入 apiKey/secret/token）。
+   * 对已下线的旧模型 ID 自动安全迁移至 2026-12 最新官方默认模型。
+   * @param {object} [raw] 平台 ID 到 profile 的原始映射。
+   * @returns {Record<string, {modelChoice:string, customModel:string, customBaseUrl:string}>}
+   */
+  function normalizeApiProfiles(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    Object.keys(raw).forEach(pid => {
+      if (UNSAFE_OBJ_KEYS.has(pid) || !AI_PLATFORM_ID_RE.test(pid)) return;
+      const item = raw[pid];
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return;
+      let modelChoice = typeof item.modelChoice === 'string' ? item.modelChoice.trim().slice(0, 120) : '';
+      let customModel = typeof item.customModel === 'string' ? item.customModel.trim().slice(0, 120) : '';
+      const rawUrl = typeof item.customBaseUrl === 'string' ? item.customBaseUrl.trim() : '';
+      const customBaseUrl = rawUrl && /^https?:\/\/[^\s]+$/i.test(rawUrl) ? rawUrl.slice(0, 300) : '';
+      if (modelChoice && modelChoice !== '__custom__') {
+        modelChoice = migrateLegacyApiModel(pid, modelChoice);
+      }
+      if (customModel) {
+        const migrated = migrateLegacyApiModel(pid, customModel);
+        if (migrated !== customModel) {
+          modelChoice = migrated;
+          customModel = '';
+        }
+      }
+      if (!modelChoice && !customModel && !customBaseUrl) return;
+      out[pid] = { modelChoice, customModel, customBaseUrl };
+    });
+    return out;
+  }
+
+  /**
+   * 规范化可同步的 AI 问答非隐私配置（严格白名单）。
+   * - 彻底拆分 `browserPlatformId` 与 `apiPlatformId`（兼容迁移旧字段 `platformId`）；
+   * - 按平台隔离 `savedSessionUrls`（网页模式）与 `apiProfiles`（API 模式，兼容迁移旧扁平 `model` / `customBaseUrl`）；
+   * - 任何 apiKey / apiKeys / secret / token 等隐私字段都会被丢弃，绝不进入 st、快照、备份或云同步。
+   * @param {object} [raw] 原始 AI 配置对象。
+   * @returns {{mode:'browser'|'api', browserPlatformId:string, apiPlatformId:string, apiProfiles:Record<string, {modelChoice:string, customModel:string, customBaseUrl:string}>, promptTemplate:string, followUpPromptTemplate:string, alwaysNewSession:boolean, skipBrowserNotice:boolean, compactOnReuse:boolean, savedSessionUrls:Record<string, string>}}
+   */
+  function normalizeAiOpts(raw) {
+    const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+    const legacyPid = typeof src.platformId === 'string' && AI_PLATFORM_ID_RE.test(src.platformId)
+      ? src.platformId
+      : '';
+    const browserPlatformId = typeof src.browserPlatformId === 'string' && AI_PLATFORM_ID_RE.test(src.browserPlatformId)
+      ? src.browserPlatformId
+      : (legacyPid || 'deepseek');
+    const migratedApiPid = legacyPid === 'chatgpt' ? 'openai' : legacyPid;
+    const apiPlatformId = typeof src.apiPlatformId === 'string' && AI_PLATFORM_ID_RE.test(src.apiPlatformId)
+      ? src.apiPlatformId
+      : (migratedApiPid || 'deepseek');
+
+    const apiProfiles = normalizeApiProfiles(src.apiProfiles);
+    // 兼容旧扁平字段：仅在未提供新版 apiProfiles 时迁移至 apiPlatformId 名下（同时迁移已下线旧模型 ID）。
+    if (!Object.keys(apiProfiles).length) {
+      const legacyModel = typeof src.model === 'string' ? src.model.trim().slice(0, 120) : '';
+      const rawUrl = typeof src.customBaseUrl === 'string' ? src.customBaseUrl.trim() : '';
+      const legacyBaseUrl = rawUrl && /^https?:\/\/[^\s]+$/i.test(rawUrl) ? rawUrl.slice(0, 300) : '';
+      if (legacyModel || legacyBaseUrl) {
+        const migratedModel = legacyModel ? migrateLegacyApiModel(apiPlatformId, legacyModel) : '';
+        const modelMigrated = !!(legacyModel && migratedModel !== legacyModel);
+        apiProfiles[apiPlatformId] = {
+          modelChoice: modelMigrated ? migratedModel : (legacyModel ? '__custom__' : ''),
+          customModel: modelMigrated ? '' : legacyModel,
+          customBaseUrl: legacyBaseUrl,
+        };
+      }
+    }
+
+    const promptTemplate = typeof src.promptTemplate === 'string' ? src.promptTemplate.slice(0, 8000) : '';
+    const followUpPromptTemplate = typeof src.followUpPromptTemplate === 'string' ? src.followUpPromptTemplate.slice(0, 8000) : '';
+    return {
+      mode: src.mode === 'api' ? 'api' : 'browser',
+      browserPlatformId,
+      apiPlatformId,
+      apiProfiles,
+      promptTemplate,
+      followUpPromptTemplate,
+      alwaysNewSession: src.alwaysNewSession === true,
+      skipBrowserNotice: src.skipBrowserNotice === true,
+      compactOnReuse: typeof src.compactOnReuse === 'boolean' ? src.compactOnReuse : true,
+      savedSessionUrls: normalizeSavedSessionUrls(src.savedSessionUrls),
+    };
+  }
 
   // 刷题行为配置：「答对后自动移出错题集」「选项乱序」「英语自动读单词」开关默认开启，「自动读句子」默认关闭；填空判定模式默认宽松。
   // 错题间隔重练支持按集合多选（默认剩余错题 + 剩余题，空数组=关闭）、基数 B=6 题、答对倍增 n=2、最多重练 2 次（1–5）。
@@ -68,6 +213,7 @@ const global = globalThis;
       requeueBase: Number.isInteger(rqBase) && rqBase >= 1 && rqBase <= 50 ? rqBase : 6,
       requeueMultiplier: Number.isFinite(rqMult) && rqMult >= 1 && rqMult <= 5 ? Math.round(rqMult * 10) / 10 : 2,
       requeueMaxRetries: Number.isInteger(rqMax) && rqMax >= 1 && rqMax <= 5 ? rqMax : 2,
+      ai: normalizeAiOpts(src.ai),
       optsAt: Number.isFinite(+src.optsAt) ? Math.max(0, +src.optsAt) : 0,
     };
   }
@@ -464,7 +610,7 @@ const global = globalThis;
   }
 
   export const QuizCore = {
-    TYPE_DEFS, UI_MODULE_KEYS, objCopy, normalizeUi, normalizeOpts, normalizeSync, normalizeState,
+    TYPE_DEFS, UI_MODULE_KEYS, objCopy, normalizeUi, normalizeAiOpts, normalizeOpts, normalizeSync, normalizeState,
     normalizeSettings, hasSettingsData, mergeSettings, hasData,
     utf8ByteLength, stateSizeBytes, mergeStates, SNAP_MAX, SNAP_MIN, createSnapshotStore,
   };

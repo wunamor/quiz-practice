@@ -29,6 +29,18 @@ describe('normalizeState', () => {
       requeueBase: 6,
       requeueMultiplier: 2,
       requeueMaxRetries: 2,
+      ai: {
+        mode: 'browser',
+        browserPlatformId: 'deepseek',
+        apiPlatformId: 'deepseek',
+        apiProfiles: {},
+        promptTemplate: '',
+        followUpPromptTemplate: '',
+        alwaysNewSession: false,
+        skipBrowserNotice: false,
+        compactOnReuse: true,
+        savedSessionUrls: {},
+      },
       optsAt: 0,
     });
   });

@@ -19,6 +19,7 @@
         <dt><kbd>?</kbd></dt><dd>打开 / 关闭本快捷键大全</dd>
         <dt><kbd>Esc</kbd></dt><dd>关闭弹窗；收起展开的筛选面板；切换模式确认框里等于「取消」</dd>
         <dt><kbd>←</kbd> / <kbd>K</kbd>　<kbd>→</kbd> / <kbd>J</kbd></dt><dd>上一题 / 下一题</dd>
+        <dt><kbd>Q</kbd></dt><dd>向 AI 提问当前题目（刷题 / 背题模式）</dd>
       </dl>
       <h3 class="help-sec">刷题模式</h3>
       <dl class="kbd-grid">
@@ -32,7 +33,7 @@
       <h3 class="help-sec">背题模式</h3>
       <dl class="kbd-grid">
         <dt><kbd>←</kbd> / <kbd>K</kbd>　<kbd>→</kbd> / <kbd>J</kbd></dt><dd>上一题 / 下一题</dd>
-        <dt>其他键</dt><dd>选项字母、数字和判题键在背题模式不生效，避免误计分</dd>
+        <dt>其他键</dt><dd>选项字母、数字和判题键在背题模式不生效，避免误计分（<kbd>Q</kbd> 可问 AI）</dd>
       </dl>
       <template v-if="ENABLE_EXAM_MODE">
         <h3 class="help-sec">全真模考</h3>

@@ -792,6 +792,141 @@ describe('阶段 3B 模板化渲染契约', () => {
     expect(document.querySelector('#box .opt-text code.inline-code').textContent).toBe('ok');
   });
 
+  it('简答题参考答案、题干单换行与作答区编辑/预览切换', async () => {
+    env.restore();
+    const shortQ1 = makeQuestion(1, {
+      type: 'short',
+      options: [],
+      stem: '①背景说明\n②请结合 `RACI` 回答',
+      answer: '①**立即重新明确分工与责任矩阵（RACI） **\n②定期同步进度',
+      answerLetters: '',
+      explain: '包含 <stdio.h> 与 user_id 不误解析',
+    });
+    const shortQ2 = makeQuestion(2, {
+      type: 'short',
+      options: [],
+      stem: '第二题题干',
+      answer: '第二题答案',
+      answerLetters: '',
+    });
+    env = setupApp({ questions: [shortQ1, shortQ2] });
+    const r = await mountView('/practice');
+    wrapper = r.app;
+
+    // 题干保留单换行 <br> 与内联代码
+    const stem = document.querySelector('#box .stem.rich-text');
+    expect(stem.querySelectorAll('br').length).toBeGreaterThanOrEqual(1);
+    expect(stem.querySelector('code.inline-code').textContent).toBe('RACI');
+
+    // 显示答案后，参考答案正确渲染宽松加粗与换行，不出现裸 **
+    document.querySelector('#box [data-a="reveal"]').click();
+    await nextTick();
+    const ansEl = document.querySelector('#box .ans-answer');
+    expect(ansEl.querySelector('strong').textContent).toBe('立即重新明确分工与责任矩阵（RACI）');
+    expect(ansEl.textContent).not.toContain('**');
+    expect(ansEl.querySelectorAll('br').length).toBeGreaterThanOrEqual(1);
+    const explainEl = document.querySelector('#box .ans-explain');
+    expect(explainEl.textContent).toContain('<stdio.h>');
+    expect(explainEl.textContent).toContain('user_id');
+
+    // 空内容切到预览显示占位提示
+    const previewBtn = document.querySelector('#box [data-a="note-preview"]');
+    const editBtn = document.querySelector('#box [data-a="note-edit"]');
+    const ta = document.querySelector('#box textarea[data-note]');
+    expect(previewBtn).toBeTruthy();
+    expect(editBtn).toBeTruthy();
+    previewBtn.click();
+    await nextTick();
+    expect(document.querySelector('#box [data-ui="notePreview"]').textContent).toContain('暂无内容可预览');
+    expect(ta.style.display).toBe('none');
+
+    // 切回编辑输入 Markdown，再切到预览应渲染加粗与代码并保留草稿
+    editBtn.click();
+    await nextTick();
+    expect(ta.style.display).not.toBe('none');
+    ta.value = '**我的要点**：使用 `SELECT` 查询';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+    previewBtn.click();
+    await nextTick();
+    const previewBox = document.querySelector('#box [data-ui="notePreview"]');
+    expect(previewBox.querySelector('strong').textContent).toBe('我的要点');
+    expect(previewBox.querySelector('code.inline-code').textContent).toBe('SELECT');
+    expect(ta.value).toBe('**我的要点**：使用 `SELECT` 查询');
+
+    // 切题自动重置回编辑模式
+    document.querySelector('#box .card-footer [data-a="next"]').click();
+    await nextTick();
+    expect(document.querySelector('#box [data-ui="notePreview"]')).toBeNull();
+    expect(document.querySelector('#box textarea[data-note]').style.display).not.toBe('none');
+  });
+
+  it('简答题作答框自动增高、上限滚动、清空/切题重置与自动折行样式契约', async () => {
+    env.restore();
+    const shortQ1 = makeQuestion(1, { type: 'short', options: [], stem: '第一题', answer: '答案一', answerLetters: '' });
+    const shortQ2 = makeQuestion(2, { type: 'short', options: [], stem: '第二题', answer: '答案二', answerLetters: '' });
+    env = setupApp({ questions: [shortQ1, shortQ2] });
+    const origInnerHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+    try {
+      wrapper = (await mountView('/practice')).app;
+      const ta = document.querySelector('#box textarea[data-note]');
+      let mockScroll = 260;
+      Object.defineProperty(ta, 'scrollHeight', { configurable: true, get: () => mockScroll });
+
+      // 1) 中等长文本：增高到 scrollHeight（260px）且隐藏多余纵向滚动条
+      ta.value = '第一行\n'.repeat(10);
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      await nextTick();
+      expect(ta.style.height).toBe('260px');
+      expect(ta.style.overflowY).toBe('hidden');
+
+      // 2) 超出 min(55vh=440, 520) 上限：钳位在 440px 并开启垂直滚动
+      mockScroll = 900;
+      ta.value = '很长内容\n'.repeat(40);
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      await nextTick();
+      expect(ta.style.height).toBe('440px');
+      expect(ta.style.overflowY).toBe('auto');
+
+      // 3) 从预览切回编辑后保留草稿并按实时 scrollHeight 重算高度
+      document.querySelector('#box [data-a="note-preview"]').click();
+      await nextTick();
+      mockScroll = 210;
+      document.querySelector('#box [data-a="note-edit"]').click();
+      await nextTick();
+      await nextTick();
+      expect(ta.value).toBe('很长内容\n'.repeat(40));
+      expect(ta.style.height).toBe('210px');
+      expect(ta.style.overflowY).toBe('hidden');
+
+      // 4) 清空内容恢复默认高度（清除行内 height，交给 CSS min-height: 130px）
+      ta.value = '';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      await nextTick();
+      expect(ta.style.height).toBe('');
+
+      // 5) 再次撑高后切题（目标题无草稿）应恢复默认高度
+      mockScroll = 300;
+      ta.value = '切题前内容';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      await nextTick();
+      expect(ta.style.height).toBe('300px');
+      document.querySelector('#box .card-footer [data-a="next"]').click();
+      await nextTick();
+      await nextTick();
+      const ta2 = document.querySelector('#box textarea[data-note]');
+      expect(ta2.style.height).toBe('');
+
+      // 6) CSS 契约：自动折行、无横向滚动条、编辑与预览最小高度一致
+      const qCss = readFileSync(path.resolve(process.cwd(), 'styles', 'question.css'), 'utf8');
+      expect(qCss).toMatch(/textarea\[data-note\]\s*\{[^}]*min-height:\s*130px[^}]*max-height:\s*min\(55vh,\s*520px\)[^}]*white-space:\s*pre-wrap[^}]*overflow-wrap:\s*break-word[^}]*overflow-x:\s*hidden/s);
+      expect(qCss).toMatch(/\.note-preview-box\s*\{[^}]*min-height:\s*130px[^}]*max-height:\s*60vh[^}]*overflow-y:\s*auto/s);
+    } finally {
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: origInnerHeight });
+    }
+  });
+
   it('下一页加载失败时渲染 .card.pager-note 兄弟节点', async () => {
     const r = await mountView('/practice');
     wrapper = r.app;
@@ -1413,5 +1548,155 @@ describe('隐藏高频题与全真模考入口及安全回退', () => {
     expect(r.quiz.st.collection).toBe('remain');
     expect(r.quiz.st.mode).toBe('quiz');
     expect(r.quiz.st.exam).toBeNull();
+  });
+});
+
+describe('英语解答题听听力不重置草稿与非评分重新检测', () => {
+  it('显示答案后编辑草稿并播放/结束朗读不重置输入；点击重新检测刷新对照且不计入评分', async () => {
+    env.restore();
+    env = setupApp({
+      subject: { key: 'english', name: '英语', questionCount: 1, status: 'active', counts: { single: 0, multi: 0, judge: 0, short: 1 } },
+      questions: [
+        makeQuestion(1, {
+          type: 'short',
+          options: [],
+          answerLetters: '',
+          stem: '请将句子译为英文：我喜欢学习编程。',
+          answer: 'I love learning programming.',
+          explain: '参考译文示例。',
+        }),
+      ],
+    });
+    const r = await mountView('/practice');
+    wrapper = r.app;
+    const quiz = r.quiz;
+    await whenIdle();
+    await nextTick();
+
+    // 先填写旧句子并显示答案，快照里保存的是旧句子
+    const ta = document.querySelector('#box textarea[data-note]');
+    expect(ta).toBeTruthy();
+    ta.value = 'I like code.';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    quiz.reveal(quiz.currentQuestion);
+    await nextTick();
+
+    // 确认重新检测按钮已出现，且当前未计分
+    const recheckBtn = document.querySelector('#box [data-a="recheck-draft"]');
+    expect(recheckBtn).toBeTruthy();
+    expect(document.querySelector('#box [data-ui="matchHint"]').textContent).toContain('不匹配');
+
+    // 继续编辑为新句子，不触发 syncView()
+    ta.value = 'I love learning programming.';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+
+    // 模拟点击听听力并播放结束（activeSpeechId/speechState 变化会触发 QuestionPanel 重绘）
+    const speech = await import('../utils/speech.js');
+    speech.activeSpeechId.value = 'ans:1';
+    speech.speechState.value = 'playing';
+    await nextTick();
+    speech.activeSpeechId.value = '';
+    speech.speechState.value = 'idle';
+    await nextTick();
+
+    // 听完后输入框内容不得被重置为旧快照 'I like code.'
+    expect(document.querySelector('#box textarea[data-note]').value).toBe('I love learning programming.');
+
+    // 记录评分状态快照，点击「重新检测」应刷新对照且绝不修改评分
+    const beforeAttempts = JSON.stringify(quiz.st.attempts);
+    const beforeRight = JSON.stringify(quiz.st.right);
+    const beforeWrong = JSON.stringify(quiz.st.wrong);
+    const beforeDone = JSON.stringify(quiz.st.done);
+    const beforeVerdict = quiz.filters.verdict;
+    const beforeLocked = quiz.isJudgeLocked(quiz.currentQuestion);
+
+    recheckBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
+
+    const hintText = document.querySelector('#box [data-ui="matchHint"]').textContent;
+    expect(hintText).toContain('匹配');
+    expect(hintText).toContain('重新检测');
+    expect(hintText).toContain('不计入评分');
+    const diffText = document.querySelector('#box [data-ui="answerDiff"]').textContent;
+    expect(diffText).toContain('不计入评分');
+    expect(diffText).toContain('命中 4 / 4');
+    expect(diffText).toContain('I love learning programming');
+
+    // 评分相关状态 100% 未被修改
+    expect(JSON.stringify(quiz.st.attempts)).toBe(beforeAttempts);
+    expect(JSON.stringify(quiz.st.right)).toBe(beforeRight);
+    expect(JSON.stringify(quiz.st.wrong)).toBe(beforeWrong);
+    expect(JSON.stringify(quiz.st.done)).toBe(beforeDone);
+    expect(quiz.filters.verdict).toBe(beforeVerdict);
+    expect(quiz.isJudgeLocked(quiz.currentQuestion)).toBe(beforeLocked);
+  });
+});
+
+describe('题头右上角「问 AI」按钮与 Q 快捷键', () => {
+  it('题头右上角渲染「问 AI」按钮且底部操作栏不再包含，HelpDialog 展示 Q 键说明', async () => {
+    const r = await mountView('/practice');
+    wrapper = r.app;
+    const headBtn = document.querySelector('#box .card-head .qhead-ai-btn[data-a="ask-ai"]');
+    expect(headBtn).toBeTruthy();
+    expect(headBtn.querySelector('.kbd-hint').textContent).toBe('Q');
+    expect(document.querySelector('#box .card-footer [data-a="ask-ai"]')).toBeNull();
+    expect(document.getElementById('helpModal').textContent).toContain('向 AI 提问当前题目');
+  });
+
+  it('正常看题时按 Q 触发「问 AI」，输入草稿框/搜索框/结束页内不误触', async () => {
+    env.restore();
+    env = setupApp({
+      questions: [makeQuestion(1, { type: 'short', stem: '简答题', options: [], answerLetters: '', answer: '答案' })],
+    });
+    const r = await mountView('/practice');
+    wrapper = r.app;
+    const { quiz } = r;
+    const ui = quiz.ui;
+
+    // 若自动弹出了快捷键说明，先关闭
+    if (ui.modal === 'help') { ui.closeHelp(); await nextTick(); }
+    expect(ui.modal).toBe('');
+
+    // 草稿 textarea 内按 q 不触发
+    const ta = document.querySelector('#box textarea[data-note]');
+    expect(ta).toBeTruthy();
+    ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'q', bubbles: true }));
+    await nextTick();
+    expect(ui.modal).toBe('');
+
+    // Ctrl+Q 组合键不触发
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'q', ctrlKey: true, bubbles: true }));
+    await nextTick();
+    expect(ui.modal).toBe('');
+
+    // 刷题模式正常看题按 q 触发
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'q', bubbles: true }));
+    await nextTick();
+    expect(ui.modal).toBe('ai-notice');
+    ui.closeAiNoticeModal();
+    await nextTick();
+
+    // 结束页不触发
+    quiz.filters.roundEnded = true;
+    await nextTick();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'q', bubbles: true }));
+    await nextTick();
+    expect(ui.modal).toBe('');
+  });
+
+  it('HelpTip popover 支持 pre-line 换行且占位符说明逐行展示；AiAskDialog 与解析区复用 MarkdownView（零 v-html）', () => {
+    const css = readFileSync(path.resolve(process.cwd(), 'styles', 'element-overrides.css'), 'utf8');
+    expect(css).toMatch(/\.help-tip-popper\s+\.help-tip-content\s*\{[^}]*white-space:\s*pre-line/);
+    expect(css).toMatch(/\.help-tip-popper\s+\.help-tip-content\s*\{[^}]*line-height:\s*1\.6/);
+    const dialogSrc = readFileSync(path.resolve(process.cwd(), 'components', 'AiSettingsDialog.vue'), 'utf8');
+    expect(dialogSrc).toContain("join('\\n')");
+    expect(dialogSrc).toContain(':width="340"');
+    const askSrc = readFileSync(path.resolve(process.cwd(), 'components', 'AiAskDialog.vue'), 'utf8');
+    expect(askSrc).not.toContain('v-html');
+    expect(askSrc).toContain('MarkdownView');
+    const qSrc = readFileSync(path.resolve(process.cwd(), 'components', 'QuestionPanel.vue'), 'utf8');
+    expect(qSrc).not.toContain('v-html');
+    expect(qSrc).toContain('MarkdownView');
+    expect(qSrc).toContain('compact');
   });
 });

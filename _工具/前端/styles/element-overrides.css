@@ -55,7 +55,7 @@
   --el-popover-padding: 8px 10px;
   --el-popover-font-size: 12px;
   --el-popover-border-radius: 8px;
-  max-width: min(280px, calc(100vw - 24px));
+  max-width: min(360px, calc(100vw - 24px));
   background: var(--card, #171c22);
   border-color: var(--bd-strong, var(--bd, #242c36));
   color: var(--mut, #8b97a8);
@@ -65,7 +65,7 @@
   color: var(--mut, #8b97a8);
   font-size: 12px;
   line-height: 1.6;
-  white-space: normal;
+  white-space: pre-line;
   overflow-wrap: anywhere;
 }
 .help-tip-popper.el-popper .el-popper__arrow::before {
