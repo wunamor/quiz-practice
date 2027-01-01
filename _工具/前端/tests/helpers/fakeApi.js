@@ -97,6 +97,8 @@ export function createFakeApi(opts = {}) {
     invites: [],
     records: new Map(),
     rejectQuestions: opts.rejectQuestions || null,
+    rejectSubjects: opts.rejectSubjects || null,
+    subjects: Array.isArray(opts.subjects) ? opts.subjects : [],
     questionsDelay: 0,
   };
 
@@ -143,7 +145,15 @@ export function createFakeApi(opts = {}) {
     }
 
     if (path.endsWith('/health')) return jsonResponse({ ok: opts.healthOk !== false });
-    if (path.endsWith('/subjects')) return jsonResponse({ subjects: [] });
+    if (path.endsWith('/subjects')) {
+      if (state.rejectSubjects) {
+        return jsonResponse(
+          { error: state.rejectSubjects.code || 'boom', message: state.rejectSubjects.message || '科目接口炸了' },
+          state.rejectSubjects.status || 500
+        );
+      }
+      return jsonResponse({ subjects: state.subjects });
+    }
     if (/^\/api\/cloud\/subjects\/[^/]+\/tags$/.test(path) && method === 'GET') return jsonResponse(tags);
     if (/^\/api\/cloud\/subjects\/[^/]+\/question-index$/.test(path) && method === 'GET') {
       const list = filtered(query);

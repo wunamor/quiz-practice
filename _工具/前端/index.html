@@ -8,7 +8,7 @@
 </head>
 <body>
   <div id="app"></div>
-  <!-- 运行时配置由 build_quiz.py --static 生成，页面启动前同步加载。 -->
+  <!-- 运行时配置（apiBase 与 uiConfig），科目目录由应用启动时从 GET /api/cloud/subjects 动态拉取。 -->
   <script src="./config.js"></script>
   <script type="module" src="/main.js"></script>
 </body>

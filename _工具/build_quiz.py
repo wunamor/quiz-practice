@@ -1486,18 +1486,19 @@ def write_spa_static(legacy=False):
     print(f'\n统一单页应用已生成：{out_path}')
     print(f'运行时配置已生成：{os.path.join(quiz_dir, "config.js")}')
     print(f'根路径跳转页已生成：{redirect_path}')
-    print('注册表中的 active 科目：' + '、'.join(f"{s['name']}({s['key']})" for s in catalog))
+    print('注册表中的 active 科目（前端启动时将从 /api/cloud/subjects 动态拉取）：'
+          + '、'.join(f"{s['name']}({s['key']})" for s in catalog))
     return out_path
 
 
-def write_spa_config(quiz_dir, catalog):
-    """写 Vue 工程的运行时配置：页面在 main.js 之前同步加载它，链接与旧版保持兼容。"""
+def write_spa_config(quiz_dir, catalog=None):
+    """写 Vue 工程的运行时配置：只含 apiBase 与 uiConfig，科目目录由前端从 GET /api/cloud/subjects 动态拉取。"""
     cfg = {
-        'subjects': catalog,
         'apiBase': API_BASE_URL,
         'uiConfig': load_ui_config(),
     }
-    body = ('// 由 build_quiz.py --static 生成，请勿手改；改动请编辑 _工具\\ui_config.json 或科目注册表后重新构建。\n'
+    body = ('// 由 build_quiz.py --static 生成，请勿手改；改动请编辑 _工具\\ui_config.json 后重新构建。\n'
+            '// 科目目录已改为前端启动时从 GET /api/cloud/subjects 动态拉取（单一真源）。\n'
             'window.__QUIZ_CONFIG__ = ' + json.dumps(cfg, ensure_ascii=False, indent=2) + ';\n')
     path = os.path.join(quiz_dir, 'config.js')
     with open(path, 'w', encoding='utf-8') as f:

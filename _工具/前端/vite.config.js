@@ -28,7 +28,8 @@ export default defineConfig({
     emptyOutDir: true,
     cssCodeSplit: true,
     sourcemap: false,
-    // 拆分 Vue/Pinia/Router 与 Element Plus 为独立 chunk：保持 Element Plus 原生 tree-shaking，同时确保单 chunk <1 MiB 避开 Windows esbuild 临时文件删除报错。
+    // 只把 Vue/Pinia 核心拆成独立 chunk；Element Plus 交由 Rollup 按真实依赖图拆分，
+    // 禁止按组件名哈希分桶（会产生 vendor-element-0..3 四向循环依赖，引发运行时 TDZ 黑屏）。
     rollupOptions: {
       output: {
         manualChunks(id) {
@@ -36,13 +37,6 @@ export default defineConfig({
             return 'vendor-vue';
           }
           if (id.includes('node_modules/element-plus') || id.includes('node_modules/@element-plus')) {
-            // Element Plus 全量进单个 chunk 会超过 1 MiB，按组件名稳定分 4 桶拆小，避免再次触发 esbuild 临时文件删除报错。
-            const comp = id.replace(/\\/g, '/').match(/node_modules\/element-plus\/es\/components\/([^/]+)\//);
-            if (comp) {
-              let sum = 0;
-              for (let i = 0; i < comp[1].length; i++) sum = (sum * 31 + comp[1].charCodeAt(i)) >>> 0;
-              return 'vendor-element-' + (sum % 4);
-            }
             return 'vendor-element';
           }
           return undefined;

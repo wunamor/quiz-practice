@@ -89,8 +89,8 @@ async function checkPage(base) {
   ok(r.status === 200 && /javascript/.test(r.headers.get('content-type') || ''), 'config.js served as javascript');
   ok(cfg.includes('window.__QUIZ_CONFIG__') && /"apiBase":\s*"\/api\/cloud"/.test(cfg),
     'config.js apiBase rewritten to same-origin /api/cloud for local preview');
-  ok(['xi-econ', 'bigdata', 'english', 'xingshi-policy'].every(k => cfg.includes('"' + k + '"')),
-    'config.js carries every active subject from the registry (including xingshi-policy)');
+  ok(!/"subjects"\s*:/.test(cfg) && /"uiConfig"\s*:/.test(cfg),
+    'config.js omits static subjects list (loaded dynamically from /api/cloud/subjects)');
 
   r = await httpReq(base, jsAsset[0]);
   ok(r.status === 200 && /javascript/.test(r.headers.get('content-type') || '') && String(r.data).length > 20000,

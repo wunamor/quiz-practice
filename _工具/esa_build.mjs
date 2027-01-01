@@ -1,5 +1,6 @@
-// ESA Pages 构建入口：从部署仓库根目录执行，编译 _工具/前端，并只替换 quiz/index.html 与 quiz/assets。
-// 保留 quiz/config.js：该文件由本地 build_quiz.py --static 生成，包含科目注册表与线上 apiBase，不能随 Vite 输出被清空。
+// ESA Pages 构建入口：从部署仓库根目录执行，编译 _工具/前端，并安全更新 quiz/ 静态产物。
+// 运行时配置 quiz/config.js 直接由 _工具/ui_config.json 生成，只含 apiBase 与 uiConfig；
+// 科目目录由前端启动时从 GET /api/cloud/subjects 动态拉取（单一真源，不依赖本地构建或 questions.json）。
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -11,14 +12,30 @@ const repoRoot = path.resolve(scriptDir, '..');
 const frontendDir = path.join(repoRoot, '_工具', '前端');
 const tempQuizDir = path.join(repoRoot, '_esa-build', 'quiz');
 const targetQuizDir = path.join(repoRoot, 'quiz');
+const uiConfigPath = path.join(scriptDir, 'ui_config.json');
+const DEFAULT_API_BASE = 'https://api.774822.xyz/api/cloud';
 
-// 在当前部署仓库没有 quiz 目录时只允许首次复制；有旧目录时先校验 config.js，避免线上产物缺运行时配置。
-function ensureTarget() {
-  fs.mkdirSync(targetQuizDir, { recursive: true });
-  const config = path.join(targetQuizDir, 'config.js');
-  if (!fs.existsSync(config)) {
-    throw new Error('缺少 quiz/config.js，请先用本地 发布.ps1 / build_quiz.py --static 生成并推送配置');
+function loadUiConfig() {
+  if (!fs.existsSync(uiConfigPath)) return {};
+  try {
+    const raw = fs.readFileSync(uiConfigPath, 'utf8').replace(/^\uFEFF/, '');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (err) {
+    console.warn('[esa_build] 读取 ui_config.json 失败，回退空配置：' + (err && err.message ? err.message : err));
+    return {};
   }
+}
+
+function writeRuntimeConfig() {
+  const apiBase = String(process.env.QUIZ_API_BASE || DEFAULT_API_BASE).trim() || DEFAULT_API_BASE;
+  const cfg = {
+    apiBase,
+    uiConfig: loadUiConfig(),
+  };
+  const body = '// 由 _工具/esa_build.mjs 生成；科目目录启动时从 GET /api/cloud/subjects 动态拉取。\n'
+    + 'window.__QUIZ_CONFIG__ = ' + JSON.stringify(cfg, null, 2) + ';\n';
+  fs.writeFileSync(path.join(targetQuizDir, 'config.js'), body, 'utf8');
 }
 
 // 直接用当前 Node 执行项目本地 Vite 可执行文件，避免 npm.cmd 在 Windows 上的 shell 兼容问题。
@@ -36,8 +53,9 @@ function buildFrontend() {
   if (result.status !== 0) throw new Error('npm run build 失败，exit=' + result.status);
 }
 
-// 只替换 Vite 产物（index.html / assets / audio）；config.js 与仓库根 index.html 不参与本次覆盖。
+// 更新 Vite 产物（index.html / assets / audio / favicon.svg）并写入精简的 runtime config.js。
 function publishBuild() {
+  fs.mkdirSync(targetQuizDir, { recursive: true });
   const sourceIndex = path.join(tempQuizDir, 'index.html');
   const sourceAssets = path.join(tempQuizDir, 'assets');
   const sourceAudio = path.join(tempQuizDir, 'audio');
@@ -56,15 +74,15 @@ function publishBuild() {
   if (fs.existsSync(sourceFavicon)) {
     fs.copyFileSync(sourceFavicon, path.join(targetQuizDir, 'favicon.svg'));
   }
+  writeRuntimeConfig();
 }
 
 function main() {
   fs.rmSync(path.join(repoRoot, '_esa-build'), { recursive: true, force: true });
   buildFrontend();
-  ensureTarget();
   publishBuild();
   fs.rmSync(path.join(repoRoot, '_esa-build'), { recursive: true, force: true });
-  console.log('ESA 静态产物已更新：quiz/index.html 与 quiz/assets/');
+  console.log('ESA 静态产物已更新：quiz/index.html、quiz/assets/ 与 quiz/config.js');
 }
 
 main();

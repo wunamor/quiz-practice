@@ -11,6 +11,7 @@ import {
   rateText, refreshOptionOrder, setOptionShuffle, sortTypeGroups, wrongStat,
 } from '../utils/quiz.js';
 import { formatWrongBookText, downloadRecordText, downloadWrongBook } from '../utils/backup.js';
+import { bankErrorCardView, statusCardView } from '../utils/render.js';
 import {
   isNarrowViewport, readSubjectFromUrl, writeSubjectUrl, globalConfirm, readLastSubjectKey, writeLastSubjectKey,
 } from '../utils/runtime.js';
@@ -362,14 +363,9 @@ export const useQuizStore = defineStore('quiz', {
       useBankStore().markNeedReload();
     },
     // ---------- 初始化与科目 ----------
-    async bootstrap() {
-      this.ensureQuizHost();
-      const catalog = useCatalogStore();
-      const cloud = useCloudStore();
-      catalog.init();
+    async _finishBootstrap(catalog, cloud) {
       const settings = useSettingsStore();
       settings.init(catalog.subjects);
-      useAiStore().initSecrets();
       setSettingsHooks({
         isCloudReady: () => cloud.available && !!cloud.me,
         applyToAll: () => {
@@ -439,6 +435,54 @@ export const useQuizStore = defineStore('quiz', {
       this.switchSubject(key, { history: false, initial: true });
       this.initialized = true;
       await this.initCloud();
+    },
+    async bootstrap() {
+      this.ensureQuizHost();
+      const catalog = useCatalogStore();
+      const cloud = useCloudStore();
+      const view = useViewStore();
+      catalog.init();
+      useAiStore().initSecrets();
+      if (!catalog.subjects.length) {
+        view.boxView = statusCardView('正在加载科目列表…');
+        view.statText = '正在加载科目列表…';
+        await catalog.loadSubjects();
+        if (catalog.subjectsError) {
+          view.boxView = bankErrorCardView(catalog.subjectsError);
+          view.statText = '科目列表加载失败';
+          this.initialized = true;
+          return;
+        }
+        if (!catalog.subjects.length) {
+          view.boxView = statusCardView('当前没有已开放的题库科目');
+          view.statText = '暂无已开放科目';
+          this.initialized = true;
+          return;
+        }
+      }
+      await this._finishBootstrap(catalog, cloud);
+    },
+    async retrySubjects() {
+      this.ensureQuizHost();
+      const catalog = useCatalogStore();
+      const cloud = useCloudStore();
+      const view = useViewStore();
+      if (catalog.subjectsLoading) return false;
+      view.boxView = statusCardView('正在加载科目列表…');
+      view.statText = '正在加载科目列表…';
+      await catalog.loadSubjects({ force: true });
+      if (catalog.subjectsError) {
+        view.boxView = bankErrorCardView(catalog.subjectsError);
+        view.statText = '科目列表加载失败';
+        return false;
+      }
+      if (!catalog.subjects.length) {
+        view.boxView = statusCardView('当前没有已开放的题库科目');
+        view.statText = '暂无已开放科目';
+        return false;
+      }
+      await this._finishBootstrap(catalog, cloud);
+      return true;
     },
     initCloud() {
       const cloud = useCloudStore();
@@ -625,7 +669,13 @@ export const useQuizStore = defineStore('quiz', {
     loadMore() { this.ensureQuizHost(); return useBankStore().loadMore(); },
     maybePrefetch() { this.ensureQuizHost(); return useBankStore().maybePrefetch(); },
     ensureWindowAt(globalIdx, totalHint) { this.ensureQuizHost(); return useBankStore().ensureWindowAt(globalIdx, totalHint); },
-    retryBank() { this.ensureQuizHost(); return useBankStore().retryBank(); },
+    retryBank() {
+      this.ensureQuizHost();
+      if (!this.catalog.activeSubject && (this.catalog.subjectsError || !this.catalog.subjects.length)) {
+        return this.retrySubjects();
+      }
+      return useBankStore().retryBank();
+    },
     retryMore() { this.ensureQuizHost(); return useBankStore().retryMore(); },
     fetchQuestionsByIds(ids) { return useBankStore().fetchQuestionsByIds(ids); },
     findIndexEntry(rt, params, targetId, keepItems) { this.ensureQuizHost(); return useBankStore().findIndexEntry(rt, params, targetId, keepItems); },

@@ -37,19 +37,11 @@ jobs:
       - name: Generate missing English MP3 clips incrementally
         run: python -X utf8 _工具/generate_english_audio.py
 
-      - name: Mirror generated audio to quiz/audio/english
-        run: |
-          if [ -d "_工具/前端/public/audio/english" ]; then
-            rm -rf quiz/audio/english
-            mkdir -p quiz/audio
-            cp -r _工具/前端/public/audio/english quiz/audio/english
-          fi
-
       - name: Commit and push updated audio
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add _工具/前端/public/audio/english quiz/audio/english
+          git add _工具/前端/public/audio/english
           if git diff --cached --quiet; then
             echo "No audio changes to commit."
             exit 0
