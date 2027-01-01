@@ -1531,7 +1531,19 @@ try {
     let proxyMode = 'sse';
 
     const mockFetch = async (url, init = {}) => {
-      seenUpstream.push({url, method: init.method, headers: init.headers, body: init.body ? init.body.toString('utf8') : ''});
+      seenUpstream.push({
+        url,
+        method: init.method,
+        headers: init.headers,
+        redirect: init.redirect,
+        body: init.body ? init.body.toString('utf8') : '',
+      });
+      if (proxyMode === 'redirect') {
+        return new Response('', {
+          status: 302,
+          headers: {location: 'https://internal.example/secret-target', 'set-cookie': 'leak=1'},
+        });
+      }
       if (proxyMode === 'throw') throw new Error('boom with ' + SECRET_KEY + ' and ' + SECRET_PROMPT);
       if (proxyMode === 'hang') {
         return new Promise((resolve, reject) => {
@@ -1637,7 +1649,7 @@ try {
       ok(badMethod.status === 405 && wrongMethod.status === 405,
         'ai-proxy rejects disallowed methods with 405');
 
-      // SSE 流式透传与 Authorization 透传
+      // SSE 流式透传与严格请求头白名单（绝不透传 Cookie / qsession / Origin / Referer），且禁用重定向跟随
       proxyMode = 'sse';
       const {sseRes, sseText} = await quiet(async () => {
         const r = await fetch(proxyBase + '/api/ai-proxy/zhipu/chat/completions', {
@@ -1646,20 +1658,89 @@ try {
             Origin: 'https://allowed.example',
             Authorization: 'Bearer ' + SECRET_KEY,
             'Content-Type': 'application/json',
+            Accept: 'text/event-stream',
+            Cookie: 'qsession=super-secret-session-cookie',
+            Referer: 'https://allowed.example/quiz/',
           },
           body: JSON.stringify({model: 'glm-4.7-flash', stream: true, messages: [{role: 'user', content: SECRET_PROMPT}]}),
         });
         return {sseRes: r, sseText: await r.text()};
       });
       const lastUp = seenUpstream[seenUpstream.length - 1];
+      const upHeaderKeys = Object.keys((lastUp && lastUp.headers) || {}).map(k => k.toLowerCase());
       ok(sseRes.status === 200
         && sseRes.headers.get('x-accel-buffering') === 'no'
         && sseRes.headers.get('cache-control') === 'no-store'
         && sseRes.headers.get('access-control-allow-origin') === 'https://allowed.example'
         && sseText.includes('你好') && sseText.includes('[DONE]')
         && lastUp && lastUp.url === 'https://open.bigmodel.cn/api/paas/v4/chat/completions'
-        && lastUp.headers.Authorization === 'Bearer ' + SECRET_KEY,
-        'ai-proxy streams SSE response and forwards Authorization to zhipu upstream');
+        && lastUp.redirect === 'manual'
+        && lastUp.headers.Authorization === 'Bearer ' + SECRET_KEY
+        && lastUp.headers.Accept === 'text/event-stream'
+        && !upHeaderKeys.includes('cookie')
+        && !upHeaderKeys.includes('origin')
+        && !upHeaderKeys.includes('referer'),
+        'ai-proxy streams SSE, enforces redirect:manual, and forwards only whitelisted headers (no Cookie/Origin/Referer)');
+
+      // 上游 3xx 重定向：拒绝自动跟随并返回脱敏 502（不泄露 Location / Set-Cookie）
+      proxyMode = 'redirect';
+      const {redirRes, redirText} = await quiet(async () => {
+        const r = await fetch(proxyBase + '/api/ai-proxy/zhipu/chat/completions', {
+          method: 'POST',
+          headers: {Origin: 'https://allowed.example', Authorization: 'Bearer ' + SECRET_KEY, 'Content-Type': 'application/json'},
+          body: '{}',
+        });
+        return {redirRes: r, redirText: await r.text()};
+      });
+      ok(redirRes.status === 502
+        && !redirRes.headers.get('location')
+        && !redirRes.headers.get('set-cookie')
+        && !redirText.includes('internal.example'),
+        'ai-proxy rejects upstream 3xx redirect with sanitized 502 without leaking Location');
+
+      // 路径绕过补充：双斜杠与二次编码
+      const dblSlash = await quiet(() => new Promise((resolve, reject) => {
+        const rq = http.request({
+          host: '127.0.0.1', port: proxyPort, path: '/api/ai-proxy/zhipu//chat/completions', method: 'POST',
+          headers: {Origin: 'https://allowed.example'},
+        }, rs => { rs.resume(); rs.on('end', () => resolve({status: rs.statusCode})); });
+        rq.on('error', reject); rq.end('{}');
+      }));
+      const dblEnc = await quiet(() => new Promise((resolve, reject) => {
+        const rq = http.request({
+          host: '127.0.0.1', port: proxyPort, path: '/api/ai-proxy/zhipu/%252e%252e/secret', method: 'GET',
+          headers: {Origin: 'https://allowed.example'},
+        }, rs => { rs.resume(); rs.on('end', () => resolve({status: rs.statusCode})); });
+        rq.on('error', reject); rq.end();
+      }));
+      ok(dblSlash.status === 403 && dblEnc.status === 403,
+        'ai-proxy blocks double-slash and double-encoded paths with 403');
+
+      // 单 IP 限流防滥用（超限返回 429 与 Retry-After）
+      const rlApp = createApp({
+        service,
+        config,
+        aiProxy: {
+          rateLimitMax: 2,
+          rateLimitWindowMs: 60000,
+          fetchImpl: async () => new Response(JSON.stringify({data: []}), {
+            status: 200,
+            headers: {'content-type': 'application/json'},
+          }),
+        },
+      });
+      const rlServer = http.createServer((req, res) => { rlApp(req, res).catch(() => {}); });
+      await new Promise(resolve => rlServer.listen(0, '127.0.0.1', resolve));
+      const rlPort = rlServer.address().port;
+      try {
+        const r1 = await quiet(() => fetch(`http://127.0.0.1:${rlPort}/api/ai-proxy/zhipu/models`, {headers: {Origin: 'https://allowed.example'}}));
+        const r2 = await quiet(() => fetch(`http://127.0.0.1:${rlPort}/api/ai-proxy/zhipu/models`, {headers: {Origin: 'https://allowed.example'}}));
+        const r3 = await quiet(() => fetch(`http://127.0.0.1:${rlPort}/api/ai-proxy/zhipu/models`, {headers: {Origin: 'https://allowed.example'}}));
+        ok(r1.status === 200 && r2.status === 200 && r3.status === 429 && Number(r3.headers.get('retry-after')) >= 1,
+          'ai-proxy enforces per-IP rate limiting with 429 and Retry-After');
+      } finally {
+        await new Promise(resolve => rlServer.close(resolve));
+      }
 
       // GET /models 透传
       proxyMode = 'models';
@@ -1861,6 +1942,13 @@ try {
       const aliceCookie = await loginCookie('vault_alice', 'vault-alice-pass');
       const bobCookie = await loginCookie('vault_bob', 'vault-bob-pass');
       const usedBefore = await repository.getUsedBytes(vaultAlice.id);
+
+      // Cookie 鉴权写请求（PUT/DELETE）缺失 Origin 时强制拒绝防 CSRF
+      const noOriginPut = await vaultReq('PUT', {cookie: aliceCookie, origin: '', body: {vault: validVault}});
+      const noOriginDel = await vaultReq('DELETE', {cookie: aliceCookie, origin: ''});
+      ok(noOriginPut.status === 403 && noOriginPut.json && noOriginPut.json.error === 'bad_origin'
+        && noOriginDel.status === 403 && noOriginDel.json && noOriginDel.json.error === 'bad_origin',
+      'secret vault PUT/DELETE with cookie require Origin header (403 bad_origin)');
 
       // 不允许的方法返回 405
       const badMethod = await vaultReq('POST', {cookie: aliceCookie, body: {}});

@@ -4,6 +4,9 @@
 export const AI_PROXY_PREFIX = '/api/ai-proxy';
 export const AI_PROXY_MAX_BODY_BYTES = 2 * 1024 * 1024;
 export const AI_PROXY_TIMEOUT_MS = 180000;
+export const AI_PROXY_RATE_LIMIT_MAX = 60;
+export const AI_PROXY_RATE_LIMIT_WINDOW_MS = 60000;
+const AI_PROXY_RATE_LIMIT_MAX_BUCKETS = 10000;
 
 /**
  * 反代上游白名单映射表（仅收录实测浏览器 CORS 预检被阻挡的内置平台）：
@@ -101,9 +104,9 @@ export function parseAiProxyPath(rawUrl) {
   if (abs) pathname = abs[1] || '/';
   if (pathname !== AI_PROXY_PREFIX && !pathname.startsWith(AI_PROXY_PREFIX + '/')) return null;
 
-  // 在解码前拦截常见路径穿越与双斜杠/反斜杠。
+  // 在解码前拦截常见路径穿越、二次编码、双斜杠、反斜杠与控制字符。
   const restRaw = pathname.slice(AI_PROXY_PREFIX.length);
-  if (/\\|%5c|%2e%2e|%2f/i.test(restRaw)) {
+  if (/\\|%5c|%2e|%2f|%25|\/\/|[\u0000-\u001f\u007f]/i.test(restRaw)) {
     return { errorStatus: 403, errorCode: 'path_not_allowed', errorMessage: '非法请求路径' };
   }
   const cleanRest = restRaw.replace(/\/+$/, '');
@@ -149,6 +152,48 @@ async function readRawBody(req, maxBytes) {
   return { buf: Buffer.concat(chunks) };
 }
 
+function resolveClientIp(req, config) {
+  if (config && config.trustProxy === true) {
+    const fwd = getHeader(req, 'x-forwarded-for');
+    if (fwd) {
+      const first = String(fwd).split(',')[0].trim();
+      if (first) return first.slice(0, 64);
+    }
+  }
+  const remote = req && req.socket && req.socket.remoteAddress;
+  return remote ? String(remote).slice(0, 64) : 'unknown';
+}
+
+function createRateLimiter(maxRequests, windowMs) {
+  const buckets = new Map();
+  let lastPruneAt = 0;
+
+  return function check(key, nowMs) {
+    if (nowMs - lastPruneAt >= windowMs || buckets.size >= AI_PROXY_RATE_LIMIT_MAX_BUCKETS) {
+      for (const [k, entry] of buckets.entries()) {
+        if (entry.resetAt <= nowMs) buckets.delete(k);
+      }
+      lastPruneAt = nowMs;
+      if (buckets.size >= AI_PROXY_RATE_LIMIT_MAX_BUCKETS) {
+        const oldestKey = buckets.keys().next().value;
+        if (oldestKey !== undefined) buckets.delete(oldestKey);
+      }
+    }
+    let entry = buckets.get(key);
+    if (!entry || entry.resetAt <= nowMs) {
+      entry = { count: 1, resetAt: nowMs + windowMs };
+      buckets.set(key, entry);
+      return { allowed: true, retryAfterSec: 0 };
+    }
+    if (entry.count >= maxRequests) {
+      const retryAfterSec = Math.max(1, Math.ceil((entry.resetAt - nowMs) / 1000));
+      return { allowed: false, retryAfterSec };
+    }
+    entry.count += 1;
+    return { allowed: true, retryAfterSec: 0 };
+  };
+}
+
 /**
  * 创建零日志轻量 AI 反代处理函数。
  * @param {object} [opts]
@@ -157,6 +202,8 @@ async function readRawBody(req, maxBytes) {
  * @param {typeof fetch} [opts.fetchImpl] 可注入的 fetch（仅供单测使用）。
  * @param {number} [opts.maxBodyBytes] 请求体上限字节数（默认 2MB）。
  * @param {number} [opts.timeoutMs] 上游超时毫秒数（默认 180s）。
+ * @param {number} [opts.rateLimitMax] 单 IP 时间窗内最大请求数（默认 60）。
+ * @param {number} [opts.rateLimitWindowMs] 限流时间窗毫秒数（默认 60000）。
  */
 export function createAiProxyHandler(opts = {}) {
   const config = opts.config || {};
@@ -168,6 +215,13 @@ export function createAiProxyHandler(opts = {}) {
   const timeoutMs = Number.isInteger(opts.timeoutMs) && opts.timeoutMs > 0
     ? opts.timeoutMs
     : AI_PROXY_TIMEOUT_MS;
+  const rateLimitMax = Number.isInteger(opts.rateLimitMax) && opts.rateLimitMax > 0
+    ? opts.rateLimitMax
+    : AI_PROXY_RATE_LIMIT_MAX;
+  const rateLimitWindowMs = Number.isInteger(opts.rateLimitWindowMs) && opts.rateLimitWindowMs > 0
+    ? opts.rateLimitWindowMs
+    : AI_PROXY_RATE_LIMIT_WINDOW_MS;
+  const checkRateLimit = createRateLimiter(rateLimitMax, rateLimitWindowMs);
 
   return async function handleAiProxy(req, res) {
     const originCheck = resolveOriginHeaders(req, config);
@@ -232,6 +286,15 @@ export function createAiProxyHandler(opts = {}) {
       return;
     }
 
+    // 零日志单 IP 固定窗口限流：兼容免登录纯本地使用模式，同时防止开放代理滥用。
+    const rateRes = checkRateLimit(resolveClientIp(req, config), Date.now());
+    if (!rateRes.allowed) {
+      sendProxyJson(res, 429, { error: 'rate_limited', message: '反代请求过于频繁，请稍后再试' }, Object.assign({
+        'Retry-After': String(rateRes.retryAfterSec),
+      }, corsHeaders));
+      return;
+    }
+
     const base = String(providers[parsed.provider] || '').replace(/\/+$/, '');
     const targetUrl = base + parsed.subpath;
 
@@ -282,11 +345,20 @@ export function createAiProxyHandler(opts = {}) {
       const init = {
         method,
         headers: upstreamHeaders,
+        redirect: 'manual',
         signal: ctrl.signal,
       };
       if (method === 'POST' && bodyBuf && bodyBuf.length) init.body = bodyBuf;
 
       const upstream = await doFetch(targetUrl, init);
+      // 禁用自动跟随重定向，且对 3xx 统一返回脱敏 502（不泄露 Location / Cookie）。
+      if (upstream.status >= 300 && upstream.status < 400) {
+        if (upstream.body && typeof upstream.body.cancel === 'function') {
+          try { await upstream.body.cancel(); } catch (e) {}
+        }
+        sendProxyJson(res, 502, { error: 'upstream_redirect', message: '上游 AI 服务返回了异常重定向，已拒绝跟随' }, corsHeaders);
+        return;
+      }
       const outHeaders = Object.assign({
         'Content-Type': (upstream.headers && upstream.headers.get && upstream.headers.get('content-type')) || 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',

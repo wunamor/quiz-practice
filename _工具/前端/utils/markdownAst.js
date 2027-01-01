@@ -3,7 +3,7 @@
  * 支持常用只读语法：
  * - 块级：标题（#～####）、段落与软换行、围栏代码块、无序列表（- / * / •）、
  *   有序列表（1.）、引用块（>）、分割线（---）、基础表格；
- * - 行内：加粗（**...**）、行内代码（`...`）、安全链接（仅放行 http:// / https://）。
+ * - 行内：加粗（**...**）、行内代码（`...`）、安全链接（仅放行 http:/https:/mailto: 及站内相对路径）、安全图片（仅放行 http:/https: 及站内相对路径）。
  *
  * 防误解析守卫：
  * - 不解析单下划线 _xxx_ 斜体（保护 user_id 等代码标识符）；
@@ -11,8 +11,10 @@
  */
 import { tokenizeCode } from './rich.js';
 
-const SAFE_LINK_RE = /^https?:\/\/[^\s)]+$/i;
-const SAFE_IMG_RE = /^(?:https?:\/\/|\.?\/|[a-z0-9_-]+\/)[^\s)]+$/i;
+const CONTROL_OR_SPACE_RE = /[\u0000-\u001f\u007f\s\\]/;
+const EXPLICIT_SCHEME_RE = /^([a-z][a-z0-9+.-]*):/i;
+const SAFE_RELATIVE_PATH_RE = /^(?:\/(?!\/)|\.\.?\/|[a-z0-9_-]+\/)[^\s)]*$/i;
+const SAFE_HASH_LINK_RE = /^#[^\s)]+$/;
 const HR_RE = /^ {0,3}(?:-{3,}|\*{3,}|_{3,})[ \t]*$/;
 const HEADING_RE = /^ {0,3}(#{1,4})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/;
 const FENCE_OPEN_RE = /^ {0,3}```[ \t]*([a-zA-Z0-9_+-]*)[ \t]*$/;
@@ -34,25 +36,54 @@ function pushText(out, text) {
   else out.push({ type: 'text', text });
 }
 
+function sanitizeUrlByPolicy(rawUrl, options) {
+  const s = String(rawUrl == null ? '' : rawUrl).trim();
+  if (!s || CONTROL_OR_SPACE_RE.test(s) || s.startsWith('//')) return '';
+  const schemeMatch = EXPLICIT_SCHEME_RE.exec(s);
+  if (schemeMatch) {
+    const scheme = schemeMatch[1].toLowerCase();
+    if (!options.allowedSchemes.includes(scheme)) return '';
+    try {
+      const parsed = new URL(s);
+      const proto = parsed.protocol.toLowerCase();
+      if (proto !== `${scheme}:`) return '';
+      if (scheme === 'mailto') {
+        // mailto 必须包含非空收件人且不得含 // authority
+        if (s.slice(7).startsWith('//') || !parsed.pathname || !parsed.pathname.trim()) return '';
+        return s;
+      }
+      if (!/^https?:\/\//i.test(s)) return '';
+      return s;
+    } catch (e) {
+      return '';
+    }
+  }
+  if (options.allowHash && SAFE_HASH_LINK_RE.test(s)) return s;
+  return SAFE_RELATIVE_PATH_RE.test(s) ? s : '';
+}
+
 /**
- * 安全校验外部链接协议：仅放行 http:// 与 https://。
+ * 安全校验超链接地址：严格白名单仅放行 http:、https:、mailto: 及站内相对路径（拒绝 // 协议相对、javascript:/data:/vbscript: 等）。
  * @param {string} rawUrl 原始链接。
  * @returns {string} 合法 URL；不安全则返回空串。
  */
 export function sanitizeMarkdownUrl(rawUrl) {
-  const s = String(rawUrl == null ? '' : rawUrl).trim();
-  return SAFE_LINK_RE.test(s) ? s : '';
+  return sanitizeUrlByPolicy(rawUrl, {
+    allowedSchemes: ['http', 'https', 'mailto'],
+    allowHash: true,
+  });
 }
 
 /**
- * 安全校验图片地址：放行 http(s):// 与相对资源路径（拒绝 javascript:/data:/vbscript:）。
+ * 安全校验图片地址：严格白名单仅放行 http:、https: 及站内相对路径（拒绝 // 协议相对、mailto:/javascript:/data:/vbscript: 等）。
  * @param {string} rawUrl 原始图片 URL。
  * @returns {string} 合法地址；不安全则返回空串。
  */
 export function sanitizeMarkdownImageUrl(rawUrl) {
-  const s = String(rawUrl == null ? '' : rawUrl).trim();
-  if (!s || /^(?:javascript|data|vbscript):/i.test(s)) return '';
-  return SAFE_IMG_RE.test(s) ? s : '';
+  return sanitizeUrlByPolicy(rawUrl, {
+    allowedSchemes: ['http', 'https'],
+    allowHash: false,
+  });
 }
 
 /**

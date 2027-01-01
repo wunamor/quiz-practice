@@ -57,11 +57,20 @@ function readToken(req) {
   return m ? m[1].trim() : '';
 }
 
+function hasSessionCookie(req) {
+  const cookies = parseCookies(getHeader(req, 'cookie'));
+  return !!cookies[SESSION_COOKIE_NAME];
+}
+
 // 写请求的 Origin 校验：优先匹配 ALLOWED_ORIGINS 白名单与 Host；
 // 仅在显式开启 TRUST_PROXY=1 时才信任 X-Forwarded-Host（取最左端首跳），防止客户端伪造请求头绕过校验。
-function checkOrigin(req, config) {
+// opts.required=true 时，缺失 Origin 头也直接拒绝（用于 Cookie 鉴权的敏感写接口防 CSRF）。
+function checkOrigin(req, config, opts = {}) {
   const origin = getHeader(req, 'origin');
-  if (!origin) return;
+  if (!origin) {
+    if (opts && opts.required) throw forbidden('缺少请求来源（Origin）', 'bad_origin');
+    return;
+  }
   const normalized = String(origin).trim().replace(/\/+$/, '').toLowerCase();
   if (!normalized || normalized === 'null') throw forbidden('请求来源不被允许', 'bad_origin');
   if ((config.allowedOrigins || []).includes(normalized)) return;
@@ -174,15 +183,18 @@ export function createApp(opts = {}) {
 
   return async function app(req, res) {
     // 零日志轻量 AI 跨域反代：优先拦截 /api/ai-proxy/*，不经数据库初始化、JSON 解析或外层日志。
-    const rawUrlPath = String((req && req.url) || '').split('?')[0];
+    let rawUrlPath = String((req && req.url) || '').split('?')[0];
+    const absMatch = rawUrlPath.match(/^[a-z][a-z0-9+.-]*:\/\/[^/]+(\/.*)?$/i);
+    if (absMatch) rawUrlPath = absMatch[1] || '/';
     if (rawUrlPath === AI_PROXY_PREFIX || rawUrlPath.startsWith(AI_PROXY_PREFIX + '/')) {
       await aiProxy(req, res);
       return;
     }
+    let isSecretVaultPath = false;
     try {
       const method = String((req && req.method) || 'GET').toUpperCase();
       const rawCleanPath = rawUrlPath.length > 1 ? rawUrlPath.replace(/\/+$/, '') : rawUrlPath;
-      const isSecretVaultPath = rawCleanPath === SECRET_VAULT_PATH;
+      isSecretVaultPath = rawCleanPath === SECRET_VAULT_PATH;
       const pathname = normalizePath(req && req.url);
       const query = parseQuery(req && req.url);
       const corsHeaders = buildCorsHeaders(req, config);
@@ -217,7 +229,11 @@ export function createApp(opts = {}) {
         return;
       }
 
-      if (WRITE_METHODS.has(method)) checkOrigin(req, config);
+      if (WRITE_METHODS.has(method)) {
+        // 密文库 Cookie 鉴权写请求（PUT/DELETE）强制要求 Origin 头，严防无 Origin 场景 CSRF。
+        const requireOrigin = isSecretVaultPath && (method === 'PUT' || method === 'DELETE') && hasSessionCookie(req);
+        checkOrigin(req, config, { required: requireOrigin });
+      }
       const bodyLimit = isSecretVaultPath ? MAX_VAULT_BODY_BYTES : config.maxBodyBytes;
       const body = (method === 'POST' || method === 'PUT' || method === 'PATCH')
         ? await readJsonBody(req, bodyLimit) : {};
@@ -378,7 +394,13 @@ export function createApp(opts = {}) {
     } catch (err) {
       const {status, payload} = toErrorResponse(err);
       if (status >= 500) {
-        try { console.error('[quiz-cloud]', err && err.stack ? err.stack : err); } catch (e) {}
+        try {
+          if (isSecretVaultPath) {
+            console.error('[quiz-cloud] secret-vault error:', err && err.name ? err.name : 'Error', err && err.code ? err.code : '');
+          } else {
+            console.error('[quiz-cloud]', err && err.stack ? err.stack : err);
+          }
+        } catch (e) {}
       }
       try { sendJson(res, status, payload); } catch (sendErr) {
         try { console.error('[quiz-cloud] failed to send error response:', sendErr && sendErr.message ? sendErr.message : sendErr); } catch (logErr) {}

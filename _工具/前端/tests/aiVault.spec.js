@@ -130,6 +130,11 @@ describe('secretVaultCrypto 零知识加解密', () => {
       ciphertext: env1.ciphertext.slice(0, -4) + (env1.ciphertext.endsWith('AAAA') ? 'BBBB' : 'AAAA'),
     });
     await expect(decryptSecretsVault(tampered, 'CorrectPass123')).rejects.toThrow('同步口令错误或云端密文已损坏');
+
+    // 解密前拦截越界 PBKDF2 iterations（防弱口令派生或 DoS 计算挂死）
+    await expect(decryptSecretsVault(Object.assign({}, env1, { iterations: 1000 }), 'CorrectPass123')).rejects.toThrow('同步口令错误或云端密文已损坏');
+    await expect(decryptSecretsVault(Object.assign({}, env1, { iterations: 99999999 }), 'CorrectPass123')).rejects.toThrow('同步口令错误或云端密文已损坏');
+    await expect(decryptSecretsVault(Object.assign({}, env1, { iterations: '300000' }), 'CorrectPass123')).rejects.toThrow('同步口令错误或云端密文已损坏');
   });
 
   it('拦截不足 8 位的同步口令，并在缺少 crypto.subtle 时返回可读错误', async () => {

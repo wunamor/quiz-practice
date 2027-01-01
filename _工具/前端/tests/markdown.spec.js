@@ -95,14 +95,20 @@ describe('utils/markdownAst', () => {
     expect(merged).toContain('2 ** 3 ** 4');
   });
 
-  it('安全图片校验：放行 http(s) 与相对路径，拦截 javascript:/data:/vbscript:', () => {
+  it('安全图片校验：仅放行 http(s) 与站内相对路径，拦截 // 协议相对、mailto:/javascript:/data:/vbscript:/file:/blob:', () => {
     expect(sanitizeMarkdownImageUrl('https://example.com/a.png')).toBe('https://example.com/a.png');
     expect(sanitizeMarkdownImageUrl('./img/demo.png')).toBe('./img/demo.png');
     expect(sanitizeMarkdownImageUrl('/assets/pic.jpg')).toBe('/assets/pic.jpg');
     expect(sanitizeMarkdownImageUrl('assets/pic.webp')).toBe('assets/pic.webp');
+    expect(sanitizeMarkdownImageUrl('//evil.com/a.png')).toBe('');
+    expect(sanitizeMarkdownImageUrl('/\\evil.com/a.png')).toBe('');
+    expect(sanitizeMarkdownImageUrl('mailto:a@example.com')).toBe('');
     expect(sanitizeMarkdownImageUrl('javascript:alert(1)')).toBe('');
+    expect(sanitizeMarkdownImageUrl('java\tscript:alert(1)')).toBe('');
     expect(sanitizeMarkdownImageUrl('data:image/svg+xml,<svg/>')).toBe('');
     expect(sanitizeMarkdownImageUrl('vbscript:msgbox(1)')).toBe('');
+    expect(sanitizeMarkdownImageUrl('file:///etc/passwd')).toBe('');
+    expect(sanitizeMarkdownImageUrl('blob:https://example.com/id')).toBe('');
 
     const nodes = parseMarkdownInline('图：![示例](./img/a.png) 与 ![坏](javascript:alert(1))');
     expect(nodes.filter(n => n.type === 'image')).toEqual([
@@ -111,11 +117,23 @@ describe('utils/markdownAst', () => {
     expect(nodes.some(n => n.type === 'text' && n.text.includes('javascript:alert(1)'))).toBe(true);
   });
 
-  it('危险链接拦截：仅安全放行 http:// 与 https://', () => {
+  it('危险链接拦截：仅放行 http:/https:/mailto: 及站内相对路径，拦截 // 与危险协议', () => {
     expect(sanitizeMarkdownUrl('https://example.com/docs')).toBe('https://example.com/docs');
     expect(sanitizeMarkdownUrl('http://127.0.0.1:8765/quiz/')).toBe('http://127.0.0.1:8765/quiz/');
+    expect(sanitizeMarkdownUrl('mailto:user@example.com')).toBe('mailto:user@example.com');
+    expect(sanitizeMarkdownUrl('/quiz/')).toBe('/quiz/');
+    expect(sanitizeMarkdownUrl('./guide.md')).toBe('./guide.md');
+    expect(sanitizeMarkdownUrl('../index.html')).toBe('../index.html');
+    expect(sanitizeMarkdownUrl('#section-1')).toBe('#section-1');
+    expect(sanitizeMarkdownUrl('//evil.com/phish')).toBe('');
+    expect(sanitizeMarkdownUrl('/\\evil.com/phish')).toBe('');
+    expect(sanitizeMarkdownUrl('mailto://evil.com')).toBe('');
     expect(sanitizeMarkdownUrl('javascript:alert(1)')).toBe('');
+    expect(sanitizeMarkdownUrl('java\nscript:alert(1)')).toBe('');
     expect(sanitizeMarkdownUrl('data:text/html,<script>alert(1)</script>')).toBe('');
+    expect(sanitizeMarkdownUrl('vbscript:msgbox(1)')).toBe('');
+    expect(sanitizeMarkdownUrl('file:///etc/passwd')).toBe('');
+    expect(sanitizeMarkdownUrl('blob:https://example.com/uuid')).toBe('');
 
     const nodes = parseMarkdownInline('[安全](https://a.com) 和 [危险](javascript:alert(1))');
     expect(nodes.filter(n => n.type === 'link')).toEqual([

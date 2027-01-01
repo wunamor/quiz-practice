@@ -43,16 +43,23 @@ if (entryPath && entryPath === selfPath) {
   const server = http.createServer((req, res) => {
     app(req, res).catch(err => {
       try {
-        console.error(JSON.stringify({
+        const reqPath = req && String(req.url || '').split('?')[0];
+        const sensitive = reqPath === '/api/ai-secrets-vault'
+          || reqPath === '/api/ai-proxy'
+          || reqPath.startsWith('/api/ai-proxy/');
+        const entry = {
           level: 'error',
           service: 'quiz-cloud',
           time: new Date().toISOString(),
           method: req && req.method,
-          path: req && String(req.url || '').split('?')[0],
+          path: reqPath,
           error: err && err.name,
-          message: err && err.message,
-          stack: err && err.stack,
-        }));
+        };
+        if (!sensitive) {
+          entry.message = err && err.message;
+          entry.stack = err && err.stack;
+        }
+        console.error(JSON.stringify(entry));
       } catch (logErr) {}
       try {
         res.statusCode = 500;
