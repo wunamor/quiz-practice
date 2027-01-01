@@ -321,6 +321,18 @@ function createRequestHandler(getApp, controls, opts) {
       res.end();
       return;
     }
+    if (pathname === '/api/ai-proxy' || pathname.startsWith('/api/ai-proxy/')) {
+      // 零日志轻量 AI 跨域反代始终由本地后端处理器承载（不经过远程云同步代理）。
+      const app = getApp();
+      Promise.resolve(app(req, res)).catch(() => {
+        if (!res.headersSent) {
+          sendJson(res, 502, {error: 'upstream_error', message: 'AI 反代请求失败'});
+        } else {
+          res.end();
+        }
+      });
+      return;
+    }
     if (pathname === '/api/cloud' || pathname.startsWith('/api/cloud/')) {
       const subPath = pathname.slice('/api/cloud'.length) || '/';
       // 题库/标签/索引/模考始终读取本地最新磁盘数据；账号与学习记录默认透明代理到线上云同步服务。

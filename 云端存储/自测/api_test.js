@@ -1518,6 +1518,267 @@ try {
       && badKeyIdx.status === 400 && badKeyIdx.json.error === 'invalid_subject_key',
       'index returns the same subject errors as existing endpoints and serves active english');
   }
+
+  section('AI CORS proxy (zero-log allowlist)');
+  {
+    const SECRET_KEY = 'sk-AI-PROXY-SUPER-SECRET-999999';
+    const SECRET_PROMPT = '绝密提问内容_DO_NOT_LOG';
+    const seenUpstream = [];
+    const logged = [];
+    const origLog = console.log;
+    const origErr = console.error;
+    const origWarn = console.warn;
+    let proxyMode = 'sse';
+
+    const mockFetch = async (url, init = {}) => {
+      seenUpstream.push({url, method: init.method, headers: init.headers, body: init.body ? init.body.toString('utf8') : ''});
+      if (proxyMode === 'throw') throw new Error('boom with ' + SECRET_KEY + ' and ' + SECRET_PROMPT);
+      if (proxyMode === 'hang') {
+        return new Promise((resolve, reject) => {
+          if (init.signal) init.signal.addEventListener('abort', () => {
+            const e = new Error('aborted'); e.name = 'AbortError'; reject(e);
+          });
+        });
+      }
+      if (proxyMode === 'models') {
+        return new Response(JSON.stringify({data: [{id: 'glm-4.7-flash'}]}), {
+          status: 200,
+          headers: {'content-type': 'application/json'},
+        });
+      }
+      const enc = new TextEncoder();
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"你好"}}]}\n\n'));
+          setTimeout(() => {
+            controller.enqueue(enc.encode('data: [DONE]\n\n'));
+            controller.close();
+          }, 10);
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: {'content-type': 'text/event-stream; charset=utf-8'},
+      });
+    };
+
+    const proxyApp = createApp({
+      service,
+      config,
+      aiProxy: {fetchImpl: mockFetch, maxBodyBytes: 256, timeoutMs: 120},
+    });
+    const proxyServer = http.createServer((req, res) => { proxyApp(req, res).catch(() => {}); });
+    await new Promise(resolve => proxyServer.listen(0, '127.0.0.1', resolve));
+    const proxyPort = proxyServer.address().port;
+    const proxyBase = `http://127.0.0.1:${proxyPort}`;
+
+    const capture = (...args) => { logged.push(args.map(String).join(' ')); };
+    const quiet = async (fn) => {
+      console.log = capture;
+      console.error = capture;
+      console.warn = capture;
+      try { return await fn(); } finally {
+        console.log = origLog;
+        console.error = origErr;
+        console.warn = origWarn;
+      }
+    };
+    try {
+      // OPTIONS 预检放行与 Origin 拒绝
+      const optOk = await quiet(() => fetch(proxyBase + '/api/ai-proxy/zhipu/chat/completions', {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'https://allowed.example',
+          'Access-Control-Request-Method': 'POST',
+          'Access-Control-Request-Headers': 'authorization,content-type',
+        },
+      }));
+      ok(optOk.status === 204
+        && optOk.headers.get('access-control-allow-origin') === 'https://allowed.example'
+        && /authorization/i.test(optOk.headers.get('access-control-allow-headers') || '')
+        && /content-type/i.test(optOk.headers.get('access-control-allow-headers') || ''),
+        'ai-proxy OPTIONS preflight allows whitelisted Origin and auth/content-type headers');
+
+      const optBadOrigin = await quiet(() => fetch(proxyBase + '/api/ai-proxy/zhipu/chat/completions', {
+        method: 'OPTIONS',
+        headers: {Origin: 'https://evil.example'},
+      }));
+      ok(optBadOrigin.status === 403, 'ai-proxy OPTIONS rejects unlisted Origin with 403');
+
+      // 白名单拦截：未纳入反代的平台返回 403
+      const blockedProvider = await quiet(() => fetch(proxyBase + '/api/ai-proxy/deepseek/chat/completions', {
+        method: 'POST',
+        headers: {Origin: 'https://allowed.example', Authorization: 'Bearer ' + SECRET_KEY, 'Content-Type': 'application/json'},
+        body: '{}',
+      }));
+      ok(blockedProvider.status === 403, 'ai-proxy blocks non-allowlisted provider (deepseek) with 403');
+
+      // 非法子路径 / 目录穿越 / 编码绕过
+      const badSub = await quiet(() => fetch(proxyBase + '/api/ai-proxy/zhipu/embeddings', {
+        method: 'POST', headers: {Origin: 'https://allowed.example'}, body: '{}',
+      }));
+      const traversal = await quiet(() => new Promise((resolve, reject) => {
+        const rq = http.request({
+          host: '127.0.0.1', port: proxyPort, path: '/api/ai-proxy/zhipu/%2e%2e/secret', method: 'GET',
+          headers: {Origin: 'https://allowed.example'},
+        }, rs => { rs.resume(); rs.on('end', () => resolve({status: rs.statusCode})); });
+        rq.on('error', reject); rq.end();
+      }));
+      ok(badSub.status === 404 && traversal.status === 403,
+        'ai-proxy rejects disallowed subpath (404) and encoded traversal (403)');
+
+      // 非法方法
+      const badMethod = await quiet(() => fetch(proxyBase + '/api/ai-proxy/zhipu/chat/completions', {
+        method: 'DELETE', headers: {Origin: 'https://allowed.example'},
+      }));
+      const wrongMethod = await quiet(() => fetch(proxyBase + '/api/ai-proxy/zhipu/chat/completions', {
+        method: 'GET', headers: {Origin: 'https://allowed.example'},
+      }));
+      ok(badMethod.status === 405 && wrongMethod.status === 405,
+        'ai-proxy rejects disallowed methods with 405');
+
+      // SSE 流式透传与 Authorization 透传
+      proxyMode = 'sse';
+      const {sseRes, sseText} = await quiet(async () => {
+        const r = await fetch(proxyBase + '/api/ai-proxy/zhipu/chat/completions', {
+          method: 'POST',
+          headers: {
+            Origin: 'https://allowed.example',
+            Authorization: 'Bearer ' + SECRET_KEY,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({model: 'glm-4.7-flash', stream: true, messages: [{role: 'user', content: SECRET_PROMPT}]}),
+        });
+        return {sseRes: r, sseText: await r.text()};
+      });
+      const lastUp = seenUpstream[seenUpstream.length - 1];
+      ok(sseRes.status === 200
+        && sseRes.headers.get('x-accel-buffering') === 'no'
+        && sseRes.headers.get('cache-control') === 'no-store'
+        && sseRes.headers.get('access-control-allow-origin') === 'https://allowed.example'
+        && sseText.includes('你好') && sseText.includes('[DONE]')
+        && lastUp && lastUp.url === 'https://open.bigmodel.cn/api/paas/v4/chat/completions'
+        && lastUp.headers.Authorization === 'Bearer ' + SECRET_KEY,
+        'ai-proxy streams SSE response and forwards Authorization to zhipu upstream');
+
+      // GET /models 透传
+      proxyMode = 'models';
+      const {modelsRes, modelsJson} = await quiet(async () => {
+        const r = await fetch(proxyBase + '/api/ai-proxy/zhipu/models', {
+          method: 'GET',
+          headers: {Origin: 'https://allowed.example', Authorization: 'Bearer ' + SECRET_KEY},
+        });
+        return {modelsRes: r, modelsJson: await r.json()};
+      });
+      ok(modelsRes.status === 200 && modelsJson.data && modelsJson.data[0].id === 'glm-4.7-flash'
+        && seenUpstream[seenUpstream.length - 1].url === 'https://open.bigmodel.cn/api/paas/v4/models',
+        'ai-proxy forwards GET /models to allowlisted upstream');
+
+      // 超大请求体返回 413
+      const bigRes = await quiet(() => fetch(proxyBase + '/api/ai-proxy/zhipu/chat/completions', {
+        method: 'POST',
+        headers: {Origin: 'https://allowed.example', 'Content-Type': 'application/json'},
+        body: JSON.stringify({pad: 'x'.repeat(400)}),
+      }));
+      ok(bigRes.status === 413, 'ai-proxy rejects oversized body with 413');
+
+      // 上游异常分支：返回脱敏 502 且绝不打印/回传 Authorization 或提问内容
+      proxyMode = 'throw';
+      const {errRes, errText} = await quiet(async () => {
+        const r = await fetch(proxyBase + '/api/ai-proxy/zhipu/chat/completions', {
+          method: 'POST',
+          headers: {Origin: 'https://allowed.example', Authorization: 'Bearer ' + SECRET_KEY, 'Content-Type': 'application/json'},
+          body: JSON.stringify({prompt: SECRET_PROMPT}),
+        });
+        return {errRes: r, errText: await r.text()};
+      });
+      ok(errRes.status === 502 && !errText.includes(SECRET_KEY) && !errText.includes(SECRET_PROMPT),
+        'ai-proxy returns sanitized 502 without leaking Authorization or prompt');
+
+      // 客户端中途断开（模拟前端「测试连接」收到首包立即 abort）：不得触发 unhandledRejection 或拖垮进程
+      proxyMode = 'slow-sse';
+      let unhandledCount = 0;
+      const onUnhandled = () => { unhandledCount++; };
+      process.on('unhandledRejection', onUnhandled);
+      let abortedAfterFirstChunk = false;
+      try {
+        const abortProxyApp = createApp({
+          service,
+          config,
+          aiProxy: {
+            maxBodyBytes: 256,
+            timeoutMs: 5000,
+            fetchImpl: async (url, init = {}) => {
+              const enc = new TextEncoder();
+              const stream = new ReadableStream({
+                start(controller) {
+                  controller.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"首包"}}]}\n\n'));
+                  const t = setInterval(() => {
+                    try { controller.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"续包"}}]}\n\n')); } catch (e) { clearInterval(t); }
+                  }, 30);
+                  if (init.signal) {
+                    init.signal.addEventListener('abort', () => {
+                      clearInterval(t);
+                      try { controller.error(init.signal.reason || new Error('aborted')); } catch (e) {}
+                    }, {once: true});
+                  }
+                },
+              });
+              return new Response(stream, {status: 200, headers: {'content-type': 'text/event-stream'}});
+            },
+          },
+        });
+        const abortServer = http.createServer((req, res) => { abortProxyApp(req, res).catch(() => {}); });
+        await new Promise(resolve => abortServer.listen(0, '127.0.0.1', resolve));
+        const abortPort = abortServer.address().port;
+        try {
+          await quiet(() => new Promise((resolve) => {
+            const rq = http.request({
+              host: '127.0.0.1', port: abortPort, path: '/api/ai-proxy/zhipu/chat/completions', method: 'POST',
+              headers: {Origin: 'https://allowed.example', Authorization: 'Bearer ' + SECRET_KEY, 'Content-Type': 'application/json'},
+            }, rs => {
+              rs.once('data', () => {
+                abortedAfterFirstChunk = true;
+                rq.destroy();
+                setTimeout(resolve, 120);
+              });
+            });
+            rq.on('error', () => {});
+            rq.end('{}');
+          }));
+          const afterCheck = await quiet(() => fetch(`http://127.0.0.1:${abortPort}/api/cloud/health`));
+          ok(abortedAfterFirstChunk && unhandledCount === 0 && afterCheck.status === 200,
+            'ai-proxy handles mid-stream client disconnect cleanly without unhandledRejection');
+        } finally {
+          await new Promise(resolve => abortServer.close(resolve));
+        }
+      } finally {
+        process.off('unhandledRejection', onUnhandled);
+      }
+
+      // 上游超时分支：返回 504 且不泄露密钥
+      proxyMode = 'hang';
+      const {timeoutRes, timeoutText} = await quiet(async () => {
+        const r = await fetch(proxyBase + '/api/ai-proxy/zhipu/chat/completions', {
+          method: 'POST',
+          headers: {Origin: 'https://allowed.example', Authorization: 'Bearer ' + SECRET_KEY, 'Content-Type': 'application/json'},
+          body: '{}',
+        });
+        return {timeoutRes: r, timeoutText: await r.text()};
+      });
+      ok(timeoutRes.status === 504 && !timeoutText.includes(SECRET_KEY),
+        'ai-proxy aborts timed-out upstream and returns 504');
+    } finally {
+      console.log = origLog;
+      console.error = origErr;
+      console.warn = origWarn;
+      await new Promise(resolve => proxyServer.close(resolve));
+    }
+
+    const combinedLogs = logged.join('\n');
+    ok(logged.length === 0 && !combinedLogs.includes(SECRET_KEY) && !combinedLogs.includes(SECRET_PROMPT),
+      'ai-proxy produces zero console logs and never leaks secrets or prompts');
+  }
 } catch (err) {
   failed++;
   console.error('TEST CRASH:', err && err.stack ? err.stack : err);

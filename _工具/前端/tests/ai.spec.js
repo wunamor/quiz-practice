@@ -166,7 +166,26 @@ describe('domain/aiPresets 双预设表拆分与隔离', () => {
     expect(getApiAiPreset('gemini')).toMatchObject({
       defaultModel: 'gemini-3.5-flash-lite',
       apiBaseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-      models: ['gemini-3.5-flash-lite', 'gemini-helium', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-3.8-flash', 'gemini-3.6-flash'],
+      models: [
+        'gemini-3.5-flash-lite',
+        'gemma-4-26b-a4b-it',
+        'gemma-4-31b-it',
+        'gemini-helium',
+        'gemini-4-neon',
+        'gemini-4-carbon',
+        'gemini-3.8-flash',
+        'gemini-3.6-flash',
+      ],
+    });
+    expect(getApiAiPreset('siliconflow')).toMatchObject({
+      apiBaseUrl: 'https://api.siliconflow.cn/v1',
+      defaultModel: 'Qwen/Qwen3-8B',
+      models: [
+        'Qwen/Qwen3-8B',
+        'deepseek-ai/DeepSeek-V4-Flash',
+        'Qwen/Qwen3-32B',
+        'deepseek-ai/DeepSeek-R1',
+      ],
     });
     expect(getApiAiPreset('deepseek')).toMatchObject({
       defaultModel: 'deepseek-flash',
@@ -185,8 +204,15 @@ describe('domain/aiPresets 双预设表拆分与隔离', () => {
       models: ['qwen-flash', 'qwen3.7-flash', 'qwen-plus', 'qwen3.7-plus', 'qwen-max', 'qwen3.8-max'],
     });
     expect(getApiAiPreset('zhipu')).toMatchObject({
-      defaultModel: 'glm-5.3-flash',
-      models: ['glm-5.3-flash', 'glm-5.4', 'glm-5.3', 'glm-5-turbo'],
+      apiBaseUrl: '/api/ai-proxy/zhipu',
+      useProxy: true,
+      defaultModel: 'glm-4.7-flash',
+      models: ['glm-4.7-flash', 'glm-4-flash-250414'],
+    });
+    expect(resolveAiApiBaseUrl('zhipu', 'https://open.bigmodel.cn/api/paas/v4')).toBe('/api/ai-proxy/zhipu');
+    ['deepseek', 'siliconflow', 'qwen', 'kimi', 'openrouter', 'openai', 'gemini'].forEach(pid => {
+      expect(getApiAiPreset(pid).useProxy).not.toBe(true);
+      expect(resolveAiApiBaseUrl(pid, '')).toMatch(/^https:\/\//);
     });
 
     expect(sanitizeHttpUrl('javascript:alert(1)')).toBe('');
@@ -306,8 +332,37 @@ describe('存储规范化、旧字段迁移与 API Key 严格隐私隔离', () =
       deepseek: { modelChoice: 'deepseek-flash', customModel: '', customBaseUrl: '' },
       kimi: { modelChoice: 'kimi-k3.2-flash', customModel: '', customBaseUrl: '' },
       openai: { modelChoice: 'gpt-6-luna', customModel: '', customBaseUrl: '' },
-      zhipu: { modelChoice: 'glm-5.3-flash', customModel: '', customBaseUrl: '' },
+      zhipu: { modelChoice: 'glm-4.7-flash', customModel: '', customBaseUrl: '' },
     });
+
+    // 智谱旧直连地址（含或不含末尾斜杠）自动迁移为同源反代默认地址；其他自定义地址不受影响。
+    const zhipuMigrated = QuizCore.normalizeOpts({
+      ai: {
+        apiProfiles: {
+          zhipu: { customBaseUrl: 'https://open.bigmodel.cn/api/paas/v4/' },
+          custom: { customBaseUrl: 'https://my-gateway.example.com/v1' },
+        },
+      },
+    });
+    expect(zhipuMigrated.ai.apiProfiles.zhipu.customBaseUrl).toBe('/api/ai-proxy/zhipu');
+    expect(zhipuMigrated.ai.apiProfiles.custom.customBaseUrl).toBe('https://my-gateway.example.com/v1');
+
+    const zhipuLegacyFlat = QuizCore.normalizeOpts({
+      ai: {
+        apiPlatformId: 'zhipu',
+        customBaseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+      },
+    });
+    expect(zhipuLegacyFlat.ai.apiProfiles.zhipu.customBaseUrl).toBe('/api/ai-proxy/zhipu');
+
+    const zhipuCustomKeep = QuizCore.normalizeOpts({
+      ai: {
+        apiProfiles: {
+          zhipu: { customBaseUrl: 'https://custom-zhipu.example.com/v4' },
+        },
+      },
+    });
+    expect(zhipuCustomKeep.ai.apiProfiles.zhipu.customBaseUrl).toBe('https://custom-zhipu.example.com/v4');
   });
 
   it('API Key 仅存 xxtquiz::ai-secrets，切换网页/API 平台互不覆盖且绝不进入云同步或导出', async () => {
@@ -731,6 +786,23 @@ describe('UI 集成：按需 API 表单、测试连接、AiAskDialog 流式多�
     const missing = await ai.requestAskAi(quiz.currentQuestion);
     expect(missing).toEqual({ missingKey: true });
     expect(ui.modal).toBe('ai-settings');
+
+    // 分场景隐私说明：直连平台提示不经过本站服务器；反代平台（智谱）明确提示零日志中转
+    ai.setApiPlatform('deepseek');
+    await nextTick();
+    const directNotice = document.getElementById('aiPrivacyNotice').textContent;
+    expect(directNotice).toContain('直连官方接口');
+    expect(directNotice).toContain('不经过本站服务器');
+
+    ai.setApiPlatform('zhipu');
+    await nextTick();
+    expect(ai.isCurrentApiProxied).toBe(true);
+    expect(ai.resolvedApiBaseUrl).toBe('/api/ai-proxy/zhipu');
+    const proxyNotice = document.getElementById('aiPrivacyNotice').textContent;
+    expect(proxyNotice).toContain('CORS');
+    expect(proxyNotice).toContain('不记录日志');
+    expect(proxyNotice).toContain('不存储 API Key 及对话内容');
+    expect(proxyNotice).toContain('改用浏览器打开');
     globalThis.fetch = origFetch;
   });
 
@@ -1127,5 +1199,149 @@ describe('utils/aiChatCache 本地 LRU 对话缓存与隐私/同步隔离', () =
     expect(ai.askMessages[5].content).toBe('完整例子回答');
     expect(getAiChatCache('bigdata::1').messages[5].content).toBe('完整例子回答');
     globalThis.fetch = origFetch;
+  });
+
+  it('AiAskDialog 智能吸底：默认跟随流式输出、上滑暂停、新 chunk 不拉回、回底/按钮/发新消息恢复跟随', async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/', component: QuizView }],
+    });
+    await router.push('/');
+    await router.isReady();
+    wrapper = mount(QuizView, { global: { plugins: [router] }, attachTo: document.body });
+    await settle();
+
+    const ai = useAiStore();
+    const ui = useUiStore();
+    ai.setMode('api');
+    ai.setApiPlatform('deepseek');
+    ai.setApiKey('deepseek', 'sk-scroll-test');
+    ui.openAiAskModal();
+    ai.askQuestion = makeQuestion(99, { stem: '滚动测试题' });
+    ai.askQuestionKey = 'bigdata::99';
+    ai.askMessages = [
+      { id: 'u1', role: 'user', content: '第一问' },
+      { id: 'a1', role: 'assistant', content: '初始回答' },
+    ];
+    ai.askStreaming = true;
+    await nextTick();
+
+    const chatEl = document.querySelector('#aiAskModal .ai-chat-body');
+    expect(chatEl).toBeTruthy();
+
+    // 模拟可滚动容器尺寸（jsdom 默认 scrollHeight/clientHeight 为 0）
+    let mockScrollHeight = 1000;
+    const mockClientHeight = 300;
+    Object.defineProperty(chatEl, 'scrollHeight', { configurable: true, get: () => mockScrollHeight });
+    Object.defineProperty(chatEl, 'clientHeight', { configurable: true, get: () => mockClientHeight });
+    let scrollToCalls = [];
+    chatEl.scrollTo = ({ top, behavior }) => {
+      scrollToCalls.push({ top, behavior });
+      chatEl.scrollTop = top;
+    };
+
+    // 1) 流式新 chunk 撑高 scrollHeight：默认自动吸底，不误判为用户上滑
+    mockScrollHeight = 1200;
+    ai.askMessages = [
+      ai.askMessages[0],
+      Object.assign({}, ai.askMessages[1], { content: '初始回答 + 流式增量 1' }),
+    ];
+    await settle();
+    expect(chatEl.scrollTop).toBe(1200);
+    expect(document.getElementById('aiScrollBottomBtn')).toBeNull();
+
+    // 2) 用户主动向上滚轮滚动：停止跟随并显示「↓ 回到底部」按钮
+    chatEl.scrollTop = 200;
+    chatEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+    chatEl.dispatchEvent(new Event('scroll'));
+    await nextTick();
+    expect(document.getElementById('aiScrollBottomBtn')).toBeTruthy();
+    expect(document.getElementById('aiScrollBottomBtn').textContent).toContain('回到底部');
+
+    // 3) 离开底部时新流式 chunk 到达：保持在用户阅读位置，不被拉回底部
+    mockScrollHeight = 1500;
+    ai.askMessages = [
+      ai.askMessages[0],
+      Object.assign({}, ai.askMessages[1], { content: '初始回答 + 流式增量 1 + 增量 2' }),
+    ];
+    await settle();
+    expect(chatEl.scrollTop).toBe(200);
+
+    // 4) 用户滚回底部附近（<= 32px）：自动恢复跟随并隐藏按钮
+    chatEl.scrollTop = 1500 - mockClientHeight - 20;
+    chatEl.dispatchEvent(new Event('scroll'));
+    await nextTick();
+    expect(document.getElementById('aiScrollBottomBtn')).toBeNull();
+
+    mockScrollHeight = 1700;
+    ai.askMessages = [
+      ai.askMessages[0],
+      Object.assign({}, ai.askMessages[1], { content: '初始回答 + 增量 3' }),
+    ];
+    await settle();
+    expect(chatEl.scrollTop).toBe(1700);
+
+    // 5) 仅靠 scrollTop 减小且距底 >40px 同样断开跟随；点击「↓ 回到底部」平滑滚回并恢复跟随
+    chatEl.scrollTop = 100;
+    chatEl.dispatchEvent(new Event('scroll'));
+    await nextTick();
+    const jumpBtn = document.getElementById('aiScrollBottomBtn');
+    expect(jumpBtn).toBeTruthy();
+    scrollToCalls = [];
+    jumpBtn.click();
+    await settle();
+    expect(scrollToCalls.some(c => c.top === 1700 && c.behavior === 'smooth')).toBe(true);
+    expect(chatEl.scrollTop).toBe(1700);
+    expect(document.getElementById('aiScrollBottomBtn')).toBeNull();
+
+    // 6) 上滑后主动发送新追问：重新吸底并恢复自动跟随
+    chatEl.scrollTop = 150;
+    chatEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -80, bubbles: true }));
+    await nextTick();
+    expect(document.getElementById('aiScrollBottomBtn')).toBeTruthy();
+
+    ai.askStreaming = false;
+    await nextTick();
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async () => makeSseResponse([
+      'data: {"choices":[{"delta":{"content":"新追问回复"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ]);
+    mockScrollHeight = 1900;
+    const input = document.getElementById('aiAskInput');
+    input.value = '继续追问';
+    input.dispatchEvent(new Event('input'));
+    await nextTick();
+    document.getElementById('aiAskSendBtn').click();
+    await settle();
+    expect(chatEl.scrollTop).toBe(1900);
+    expect(document.getElementById('aiScrollBottomBtn')).toBeNull();
+    globalThis.fetch = origFetch;
+  });
+
+  it('刷新后若已保存的 modelChoice 不在当前预设列表（如拉取的模型或旧预设），下拉框仍保留并正常回显', async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/', component: QuizView }],
+    });
+    await router.push('/');
+    await router.isReady();
+    wrapper = mount(QuizView, { global: { plugins: [router] }, attachTo: document.body });
+    await settle();
+
+    const ai = useAiStore();
+    const ui = useUiStore();
+    ai.setMode('api');
+    ai.setApiPlatform('siliconflow');
+    ai.setApiModelChoice('Pro/deepseek-ai/DeepSeek-V3');
+    // 模拟刷新后内存中 fetchedModelsByPlatform 为空
+    ai.fetchedModelsByPlatform = {};
+    ui.openAiSettingsModal();
+    await nextTick();
+
+    const select = document.getElementById('cfgAiModelPreset');
+    const values = Array.from(select.querySelectorAll('option')).map(o => o.value);
+    expect(values).toContain('Pro/deepseek-ai/DeepSeek-V3');
+    expect(select.value).toBe('Pro/deepseek-ai/DeepSeek-V3');
   });
 });

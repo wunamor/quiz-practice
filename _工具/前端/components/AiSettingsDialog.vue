@@ -266,8 +266,11 @@
                 role="status"
               >{{ connResult.message }}</div>
 
-              <div class="ai-key-warning" role="alert">
-                <strong>隐私与安全提示：</strong>API Key <strong>仅保存在本机浏览器</strong>（独立键 <code>xxtquiz::ai-secrets</code>，按平台隔离），绝不会上传云端，也不会进入记录备份导出。请勿在公共电脑填写，并建议在平台后台为该 Key 配置消费额度上限。
+              <div v-if="ai.isCurrentApiProxied" id="aiPrivacyNotice" class="ai-key-warning" role="alert">
+                <strong>隐私与安全提示（经本站反代）：</strong>该平台官方接口不支持浏览器跨域（CORS），请求将通过本站轻量反代转发至官方接口；服务端<strong>不记录日志、不存储 API Key 及对话内容</strong>。API Key 仅保存在本机浏览器（独立键 <code>xxtquiz::ai-secrets</code>，按平台隔离），绝不会上传云端或进入记录备份导出。如介意密钥经本站中转，可改用支持浏览器直连的平台或点击「改用浏览器打开」。
+              </div>
+              <div v-else id="aiPrivacyNotice" class="ai-key-warning" role="alert">
+                <strong>隐私与安全提示（浏览器直连）：</strong>API Key <strong>仅保存在本机浏览器</strong>（独立键 <code>xxtquiz::ai-secrets</code>，按平台隔离），请求由浏览器<strong>直连官方接口，不经过本站服务器</strong>，也不会上传云端或进入记录备份导出。请勿在公共电脑填写，并建议在平台后台为该 Key 配置消费额度上限。
               </div>
             </div>
           </div>

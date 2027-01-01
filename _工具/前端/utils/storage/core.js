@@ -78,11 +78,27 @@ const global = globalThis;
       'o3-mini': 'gpt-6-luna',
     },
     zhipu: {
-      'glm-4-flash': 'glm-5.3-flash',
+      'glm-4-flash': 'glm-4.7-flash',
       'glm-4-plus': 'glm-5.4',
-      'glm-z1-flash': 'glm-5.3-flash',
+      'glm-z1-flash': 'glm-4.7-flash',
     },
   };
+
+  // 智谱 GLM 旧直连地址（浏览器实测 CORS 被阻挡），自动迁移为本站同源零日志反代路径。
+  const LEGACY_ZHIPU_BASE_URL_RE = /^https:\/\/open\.bigmodel\.cn\/api\/paas\/v4\/?$/i;
+  const ZHIPU_PROXY_BASE_URL = '/api/ai-proxy/zhipu';
+  const AI_PROXY_BASE_PATH_RE = /^\/api\/ai-proxy\/[a-z0-9-]+$/i;
+
+  function isValidStoredBaseUrl(rawUrl) {
+    return !!rawUrl && (/^https?:\/\/[^\s]+$/i.test(rawUrl) || AI_PROXY_BASE_PATH_RE.test(rawUrl));
+  }
+
+  function migrateLegacyApiBaseUrl(pid, baseUrl) {
+    if (pid === 'zhipu' && baseUrl && LEGACY_ZHIPU_BASE_URL_RE.test(baseUrl)) {
+      return ZHIPU_PROXY_BASE_URL;
+    }
+    return baseUrl;
+  }
 
   function migrateLegacyApiModel(pid, modelId) {
     const table = LEGACY_API_MODEL_MAP[pid];
@@ -110,7 +126,8 @@ const global = globalThis;
       let modelChoice = typeof item.modelChoice === 'string' ? item.modelChoice.trim().slice(0, 120) : '';
       let customModel = typeof item.customModel === 'string' ? item.customModel.trim().slice(0, 120) : '';
       const rawUrl = typeof item.customBaseUrl === 'string' ? item.customBaseUrl.trim() : '';
-      const customBaseUrl = rawUrl && /^https?:\/\/[^\s]+$/i.test(rawUrl) ? rawUrl.slice(0, 300) : '';
+      const validUrl = isValidStoredBaseUrl(rawUrl) ? rawUrl.slice(0, 300) : '';
+      const customBaseUrl = migrateLegacyApiBaseUrl(pid, validUrl);
       if (modelChoice && modelChoice !== '__custom__') {
         modelChoice = migrateLegacyApiModel(pid, modelChoice);
       }
@@ -153,7 +170,8 @@ const global = globalThis;
     if (!Object.keys(apiProfiles).length) {
       const legacyModel = typeof src.model === 'string' ? src.model.trim().slice(0, 120) : '';
       const rawUrl = typeof src.customBaseUrl === 'string' ? src.customBaseUrl.trim() : '';
-      const legacyBaseUrl = rawUrl && /^https?:\/\/[^\s]+$/i.test(rawUrl) ? rawUrl.slice(0, 300) : '';
+      const validBaseUrl = isValidStoredBaseUrl(rawUrl) ? rawUrl.slice(0, 300) : '';
+      const legacyBaseUrl = migrateLegacyApiBaseUrl(apiPlatformId, validBaseUrl);
       if (legacyModel || legacyBaseUrl) {
         const migratedModel = legacyModel ? migrateLegacyApiModel(apiPlatformId, legacyModel) : '';
         const modelMigrated = !!(legacyModel && migratedModel !== legacyModel);

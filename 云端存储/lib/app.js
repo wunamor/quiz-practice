@@ -3,6 +3,7 @@
 import { AppError, badRequest, forbidden, notFound, toErrorResponse, unauthorized } from './errors.js';
 import { buildClearCookie, buildSessionCookie, parseCookies, SESSION_COOKIE_NAME } from './auth.js';
 import { loadConfig } from './service.js';
+import { AI_PROXY_PREFIX, createAiProxyHandler } from './aiProxy.js';
 
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -167,8 +168,15 @@ function sendJson(res, status, payload, headers) {
 export function createApp(opts = {}) {
   const config = Object.assign(loadConfig({}), opts.config || {});
   const serviceSource = opts.service;
+  const aiProxy = createAiProxyHandler(Object.assign({ config }, opts.aiProxy || {}));
 
   return async function app(req, res) {
+    // 零日志轻量 AI 跨域反代：优先拦截 /api/ai-proxy/*，不经数据库初始化、JSON 解析或外层日志。
+    const rawUrlPath = String((req && req.url) || '').split('?')[0];
+    if (rawUrlPath === AI_PROXY_PREFIX || rawUrlPath.startsWith(AI_PROXY_PREFIX + '/')) {
+      await aiProxy(req, res);
+      return;
+    }
     try {
       const method = String((req && req.method) || 'GET').toUpperCase();
       const pathname = normalizePath(req && req.url);

@@ -8,10 +8,12 @@
  */
 import { defineStore } from 'pinia';
 import {
+  CUSTOM_MODEL_VALUE,
   DEFAULT_API_PLATFORM_ID,
   DEFAULT_WEB_PLATFORM_ID,
   getApiAiPreset,
   getWebAiPreset,
+  isAiProxyPreset,
   isValidApiPlatformId,
   isValidWebPlatformId,
   resolveAiApiBaseUrl,
@@ -176,13 +178,15 @@ export const useAiStore = defineStore('ai', {
     resolvedModel() {
       return resolveAiModelFromProfile(this.currentApiPreset, this.currentApiProfile);
     },
-    /** 当前 API 平台下拉候选模型列表（内置预设 + 本会话拉取结果，去重保序）。 */
+    /** 当前 API 平台下拉候选模型列表（内置预设 + 已选中的非预设/旧模型 + 本会话拉取结果，去重保序）。 */
     availableModelsForCurrentApi(s) {
       const presetModels = this.currentApiPreset.models || [];
       const fetched = (s.fetchedModelsByPlatform && s.fetchedModelsByPlatform[this.config.apiPlatformId]) || [];
+      const savedChoice = String(this.currentApiProfile.modelChoice || '').trim();
+      const extra = (savedChoice && savedChoice !== CUSTOM_MODEL_VALUE) ? [savedChoice] : [];
       const out = [];
       const seen = new Set();
-      presetModels.concat(fetched).forEach(m => {
+      presetModels.concat(extra, fetched).forEach(m => {
         const id = String(m || '').trim();
         if (!id || seen.has(id)) return;
         seen.add(id);
@@ -193,6 +197,10 @@ export const useAiStore = defineStore('ai', {
     /** 当前 API 平台最终生效的接口 Base URL（仅 custom 使用 customBaseUrl）。 */
     resolvedApiBaseUrl() {
       return resolveAiApiBaseUrl(this.currentApiPreset, this.currentApiProfile.customBaseUrl);
+    },
+    /** 当前 API 平台是否经本站零日志轻量反代转发。 */
+    isCurrentApiProxied() {
+      return isAiProxyPreset(this.currentApiPreset);
     },
 
     /** 当前 API 平台已保存的本机 API Key。 */

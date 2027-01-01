@@ -96,7 +96,8 @@ export const WEB_AI_PRESETS = Object.freeze([
  * @property {string} id 平台唯一标识。
  * @property {string} name 平台显示名称。
  * @property {'cn'|'intl'|'custom'} region 区域分组（国内 / 国际 / 自定义）。
- * @property {string} apiBaseUrl OpenAI 兼容接口基础地址（不含 /chat/completions）。
+ * @property {string} apiBaseUrl OpenAI 兼容接口基础地址（不含 /chat/completions；反代平台使用同源 `/api/ai-proxy/<id>`）。
+ * @property {boolean} [useProxy] 是否经本站零日志轻量反代转发（仅对实测浏览器 CORS 被阻挡的内置平台启用）。
  * @property {string} defaultModel 默认模型 ID。
  * @property {readonly string[]} models 常用模型候选列表。
  */
@@ -117,11 +118,12 @@ export const API_AI_PRESETS = Object.freeze([
     name: '硅基流动',
     region: 'cn',
     apiBaseUrl: 'https://api.siliconflow.cn/v1',
-    defaultModel: 'deepseek-ai/DeepSeek-V3',
+    defaultModel: 'Qwen/Qwen3-8B',
     models: Object.freeze([
-      'deepseek-ai/DeepSeek-V3',
+      'Qwen/Qwen3-8B',
+      'deepseek-ai/DeepSeek-V4-Flash',
+      'Qwen/Qwen3-32B',
       'deepseek-ai/DeepSeek-R1',
-      'Qwen/Qwen2.5-72B-Instruct',
     ]),
   }),
   Object.freeze({
@@ -156,9 +158,10 @@ export const API_AI_PRESETS = Object.freeze([
     id: 'zhipu',
     name: '智谱 GLM',
     region: 'cn',
-    apiBaseUrl: 'https://open.bigmodel.cn/api/paas/v4',
-    defaultModel: 'glm-5.3-flash',
-    models: Object.freeze(['glm-5.3-flash', 'glm-5.4', 'glm-5.3', 'glm-5-turbo']),
+    apiBaseUrl: '/api/ai-proxy/zhipu',
+    useProxy: true,
+    defaultModel: 'glm-4.7-flash',
+    models: Object.freeze(['glm-4.7-flash', 'glm-4-flash-250414']),
   }),
 
   // ---- 国际 API 平台 ----
@@ -190,6 +193,8 @@ export const API_AI_PRESETS = Object.freeze([
     defaultModel: 'gemini-3.5-flash-lite',
     models: Object.freeze([
       'gemini-3.5-flash-lite',
+      'gemma-4-26b-a4b-it',
+      'gemma-4-31b-it',
       'gemini-helium',
       'gemini-4-neon',
       'gemini-4-carbon',
@@ -273,9 +278,19 @@ export function sanitizeHttpUrl(raw) {
   return s;
 }
 
+/** 判断给定 API 平台（或预设对象）是否经本站零日志轻量反代转发。 */
+export function isAiProxyPreset(presetOrId) {
+  const preset = typeof presetOrId === 'string' ? getApiAiPreset(presetOrId) : presetOrId;
+  return !!(preset && preset.useProxy === true);
+}
+
+/** 校验合法的同源 AI 反代路径（仅允许 `/api/ai-proxy/<provider>`，防止任意相对路径或穿越）。 */
+const AI_PROXY_BASE_PATH_RE = /^\/api\/ai-proxy\/[a-z0-9-]+$/i;
+
 /**
  * 解析当前 API 平台的接口基础地址（去除末尾斜杠）。
  * 仅自定义平台（id === 'custom'）使用用户填写的 customBaseUrl，内置平台严格使用预设地址。
+ * 反代平台返回同源 `/api/ai-proxy/<provider>`，直连平台返回经过 http/https 校验的官方地址。
  * @param {ApiAiPlatformPreset|string} presetOrId API 预设对象或 ID。
  * @param {string} [customBaseUrl] 自定义接口地址。
  * @returns {string} 规范化后的 API 基础地址；无有效地址返回空串。
@@ -285,7 +300,9 @@ export function resolveAiApiBaseUrl(presetOrId, customBaseUrl) {
   if (preset.id === 'custom') {
     return sanitizeHttpUrl(customBaseUrl).replace(/\/+$/, '');
   }
-  return sanitizeHttpUrl(preset.apiBaseUrl).replace(/\/+$/, '');
+  const raw = String(preset.apiBaseUrl || '').trim().replace(/\/+$/, '');
+  if (preset.useProxy && AI_PROXY_BASE_PATH_RE.test(raw)) return raw;
+  return sanitizeHttpUrl(raw).replace(/\/+$/, '');
 }
 
 /** URL ?q= 自动预填安全阈值：原始提示词字符数上限与编码后 URL 总长上限（兼容常见 8KB 请求行限制）。 */

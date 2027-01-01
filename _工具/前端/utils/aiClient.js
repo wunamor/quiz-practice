@@ -19,14 +19,20 @@ export class AiClientError extends Error {
   }
 }
 
+const AI_PROXY_BASE_PATH_RE = /^\/api\/ai-proxy\/[a-z0-9-]+$/i;
+
+function isValidApiBaseUrl(clean) {
+  return !!clean && (/^https?:\/\/[^\s]+$/i.test(clean) || AI_PROXY_BASE_PATH_RE.test(clean));
+}
+
 /**
  * 根据平台 Base URL 构造完整的 `/chat/completions` 请求地址。
- * @param {string} baseUrl 接口基础地址（如 `https://api.deepseek.com` 或 `https://.../v1`）。
+ * @param {string} baseUrl 接口基础地址（如 `https://api.deepseek.com` 或同源 `/api/ai-proxy/zhipu`）。
  * @returns {string} 完整的 chat/completions URL。
  */
 export function buildChatCompletionsUrl(baseUrl) {
   const clean = String(baseUrl == null ? '' : baseUrl).trim().replace(/\/+$/, '');
-  if (!clean || !/^https?:\/\/[^\s]+$/i.test(clean)) {
+  if (!isValidApiBaseUrl(clean)) {
     throw new AiClientError('invalid_url', 'API Base URL 格式无效，请填写以 http:// 或 https:// 开头的合法地址。');
   }
   if (/\/chat\/completions$/i.test(clean)) return clean;
@@ -442,7 +448,7 @@ const NON_CHAT_MODEL_RE = /(embed|embedding|tts|whisper|audio|realtime|transcrib
  */
 export function buildModelsUrl(baseUrl) {
   const clean = String(baseUrl == null ? '' : baseUrl).trim().replace(/\/+$/, '');
-  if (!clean || !/^https?:\/\/[^\s]+$/i.test(clean)) {
+  if (!isValidApiBaseUrl(clean)) {
     throw new AiClientError('invalid_url', 'API Base URL 格式无效，请填写以 http:// 或 https:// 开头的合法地址。');
   }
   if (/\/chat\/completions$/i.test(clean)) return clean.replace(/\/chat\/completions$/i, '/models');
