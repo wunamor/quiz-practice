@@ -1880,10 +1880,10 @@ describe('utils/aiChatCache 本地 LRU 对话缓存与隐私/同步隔离', () =
     await nextTick();
     const qPane = document.getElementById('aiAskQuestionPane');
     expect(qPane.querySelector('.ai-q-preview-stem code.inline-code').textContent).toBe('SELECT');
-    expect(qPane.querySelector('.ai-q-preview-meta .ai-q-preview-line strong + .md-view strong').textContent).toBe('核心答案');
+    expect(qPane.querySelector('.ai-q-preview-meta .ans-answer .md-view strong').textContent).toBe('核心答案');
     expect(qPane.querySelector('.ai-q-preview-meta code.inline-code').textContent).toBe('MongoDB');
     expect(qPane.querySelector('.ai-q-preview-meta').textContent).not.toContain('**核心答案**');
-    expect(qPane.querySelector('.ai-q-preview-explain .md-view strong').textContent).toBe('关键原理');
-    expect(qPane.querySelector('.ai-q-preview-explain').textContent).not.toContain('**关键原理**');
+    expect(qPane.querySelector('.ai-q-preview-meta .ans-explain .md-view strong').textContent).toBe('关键原理');
+    expect(qPane.querySelector('.ai-q-preview-meta .ans-explain').textContent).not.toContain('**关键原理**');
   });
 });

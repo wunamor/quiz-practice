@@ -109,6 +109,7 @@ export const useViewStore = defineStore('view', {
         answerHiddenId: filters.answerHiddenId,
         dropWrongOnCorrect: progress.dropWrongOnCorrect,
         answerMode: progress.answerMode,
+        shortAnswerCheckMode: progress.shortAnswerCheckMode,
         pos: host && typeof host.getPosNum === 'function' ? host.getPosNum() : 1,
         total: host && typeof host.getTotalCount === 'function' ? host.getTotalCount() : 0,
       }, extra || {});

@@ -12,6 +12,7 @@
       <RecordDialog />
       <ResetDialog />
       <PracticeSettingsDialog />
+      <ShortAnswerCheckModal />
       <UiSettingsDialog />
       <AiSettingsDialog />
       <AiNoticeDialog />
@@ -37,6 +38,7 @@ import JumpDialog from '../components/JumpDialog.vue';
 import RecordDialog from '../components/RecordDialog.vue';
 import ResetDialog from '../components/ResetDialog.vue';
 import PracticeSettingsDialog from '../components/PracticeSettingsDialog.vue';
+import ShortAnswerCheckModal from '../components/ShortAnswerCheckModal.vue';
 import UiSettingsDialog from '../components/UiSettingsDialog.vue';
 import AiSettingsDialog from '../components/AiSettingsDialog.vue';
 import AiNoticeDialog from '../components/AiNoticeDialog.vue';

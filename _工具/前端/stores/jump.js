@@ -10,7 +10,7 @@ import { nextTick } from 'vue';
 import { defineStore } from 'pinia';
 import { getApiAdapter, getQuestionIndexPage } from '../apis/index.js';
 import { INDEX_LIMIT, JUMP_PAGE_SIZE, TYPE_DEFS } from '../utils/constants.js';
-import { friendlyBankError, normalizeIndexItem, typeGroup } from '../utils/quiz.js';
+import { friendlyBankError, normalizeIndexItem, selectedChaptersOf, typeGroup } from '../utils/quiz.js';
 import { useCatalogStore } from './catalog.js';
 import { useProgressStore } from './progress.js';
 import { useFiltersStore } from './filters.js';
@@ -143,7 +143,7 @@ export const useJumpStore = defineStore('jump', {
       const filters = this.filters;
       const note = jumpNoteText({
         error: j.error, hasIndex, loading: j.loading, total: j.total, entries, page, pages,
-        kw: (filters.kw || '').trim(), chapter: st.chapter, types: j.types,
+        kw: (filters.kw || '').trim(), chapter: selectedChaptersOf(st).join('、'), types: j.types,
       });
       return {
         modeIsExam: false,

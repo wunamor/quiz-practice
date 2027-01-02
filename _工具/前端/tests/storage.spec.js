@@ -21,6 +21,8 @@ describe('normalizeState', () => {
     expect(s.opts).toEqual({
       dropWrongOnCorrect: true,
       answerMode: 'lenient',
+      shortAnswerCheckMode: 'loose',
+      shortAnswerCheckModeAt: 0,
       shuffleOptions: true,
       autoSpeakWord: true,
       autoSpeakSentence: false,
@@ -295,5 +297,80 @@ describe('全局共用配置规范化与合并', () => {
       QuizCore.normalizeSettings({ shortcutHelpDismissed: false, shortcutHelpAt: 0 }),
       QuizCore.normalizeSettings({ shortcutHelpDismissed: true, shortcutHelpAt: 0 }),
     ).shortcutHelpDismissed).toBe(true);
+  });
+
+  it('shortAnswerCheckMode 按科目独立保存、兼容迁移旧配置且绝不进入 global-settings', () => {
+    // 旧配置平滑兼容：无 shortAnswerCheckMode 时按 answerMode 迁移，'lenient' -> 'loose'
+    expect(QuizCore.normalizeState({ opts: { answerMode: 'strict' } }).opts.shortAnswerCheckMode).toBe('strict');
+    expect(QuizCore.normalizeState({ opts: { answerMode: 'lenient' } }).opts.shortAnswerCheckMode).toBe('loose');
+    expect(QuizCore.normalizeState({ opts: { shortAnswerCheckMode: 'lenient' } }).opts.shortAnswerCheckMode).toBe('loose');
+    expect(QuizCore.normalizeState({ opts: { shortAnswerCheckMode: 'off' } }).opts.shortAnswerCheckMode).toBe('off');
+
+    // 显式修改 shortAnswerCheckModeAt 计入该科目 hasData
+    const onlyMode = QuizCore.normalizeState({ opts: { shortAnswerCheckMode: 'off', shortAnswerCheckModeAt: 100 } });
+    expect(QuizCore.hasData(onlyMode)).toBe(true);
+    expect(QuizCore.hasData(QuizCore.normalizeState({ opts: { shortAnswerCheckMode: 'loose', shortAnswerCheckModeAt: 0 } }))).toBe(false);
+
+    // global-settings 规范化与合并均严格剔除 shortAnswerCheckMode / shortAnswerCheckModeAt
+    const s1 = QuizCore.normalizeSettings({
+      opts: { shuffleOptions: false, shortAnswerCheckMode: 'off', shortAnswerCheckModeAt: 999, optsAt: 100 },
+    });
+    const s2 = QuizCore.normalizeSettings({
+      opts: { shuffleOptions: true, shortAnswerCheckMode: 'strict', shortAnswerCheckModeAt: 1000, optsAt: 200 },
+    });
+    expect(Object.prototype.hasOwnProperty.call(s1.opts, 'shortAnswerCheckMode')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(s1.opts, 'shortAnswerCheckModeAt')).toBe(false);
+    const ms = QuizCore.mergeSettings(s1, s2);
+    expect(Object.prototype.hasOwnProperty.call(ms.opts, 'shortAnswerCheckMode')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(ms.opts, 'shortAnswerCheckModeAt')).toBe(false);
+
+    // 单科记录合并：shortAnswerCheckMode 按 shortAnswerCheckModeAt 独立取较新值，不被全局 optsAt 覆盖
+    const localSub = QuizCore.normalizeState({
+      opts: { shuffleOptions: true, optsAt: 100, shortAnswerCheckMode: 'off', shortAnswerCheckModeAt: 500 },
+    });
+    const cloudSub = QuizCore.normalizeState({
+      opts: { shuffleOptions: false, optsAt: 999, shortAnswerCheckMode: 'strict', shortAnswerCheckModeAt: 200 },
+    });
+    const mergedSub = QuizCore.mergeStates(localSub, cloudSub);
+    expect(mergedSub.opts.shuffleOptions).toBe(false);
+    expect(mergedSub.opts.shortAnswerCheckMode).toBe('off');
+    expect(mergedSub.opts.shortAnswerCheckModeAt).toBe(500);
+
+    // global-settings.shortAnswerCheckBySubject 持久化、脏值过滤与时间戳合并
+    const gsA = QuizCore.normalizeSettings({
+      shortAnswerCheckBySubject: { english: 'strict', 'medical-basics': 'off', '__proto__': 'off', bad: 'invalid' },
+      shortAnswerCheckBySubjectAt: 300,
+    });
+    const gsB = QuizCore.normalizeSettings({
+      shortAnswerCheckBySubject: { english: 'loose', mysql: 'off' },
+      shortAnswerCheckBySubjectAt: 500,
+    });
+    expect(gsA.shortAnswerCheckBySubject).toEqual({ english: 'strict', 'medical-basics': 'off' });
+    expect(QuizCore.hasSettingsData(gsA)).toBe(true);
+    const gsMerged = QuizCore.mergeSettings(gsA, gsB);
+    expect(gsMerged.shortAnswerCheckBySubject).toEqual({ english: 'loose', 'medical-basics': 'off', mysql: 'off' });
+    expect(gsMerged.shortAnswerCheckBySubjectAt).toBe(500);
+
+    // chapters 多选与旧单值 chapter 平滑兼容
+    expect(QuizCore.normalizeState({ chapter: 'c02' }).chapters).toEqual(['c02']);
+    expect(QuizCore.normalizeState({ chapter: 'c02' }).chapter).toBe('c02');
+    const multiCh = QuizCore.normalizeState({ chapters: ['c01', 'c02', 'c01', 'bad key!'] });
+    expect(multiCh.chapters).toEqual(['c01', 'c02']);
+    expect(multiCh.chapter).toBe('');
+
+    // 默认回退策略：未配置英语科目（key=english 或名称含「英语」）默认 strict，其余科目默认 off；显式配置最高优先
+    expect(QuizCore.defaultShortAnswerCheckModeForSubject('english', '英语')).toBe('strict');
+    expect(QuizCore.defaultShortAnswerCheckModeForSubject('cet4', '大学英语')).toBe('strict');
+    expect(QuizCore.defaultShortAnswerCheckModeForSubject('medical-basics', '医学基础')).toBe('off');
+    expect(QuizCore.defaultShortAnswerCheckModeForSubject('future-new', '未来新增科目')).toBe('off');
+
+    expect(QuizCore.resolveShortAnswerCheckMode('english', '英语', {}, null)).toBe('strict');
+    expect(QuizCore.resolveShortAnswerCheckMode('cet4', '大学英语', {}, null)).toBe('strict');
+    expect(QuizCore.resolveShortAnswerCheckMode('medical-basics', '医学基础', {}, null)).toBe('off');
+    expect(QuizCore.resolveShortAnswerCheckMode('future-new', '未来新增科目', {}, null)).toBe('off');
+    // 显式保存的配置始终覆盖默认值
+    expect(QuizCore.resolveShortAnswerCheckMode('english', '英语', { english: 'off' }, null)).toBe('off');
+    expect(QuizCore.resolveShortAnswerCheckMode('medical-basics', '医学基础', { 'medical-basics': 'loose' }, null)).toBe('loose');
+    expect(QuizCore.resolveShortAnswerCheckMode('mysql', 'MySQL数据库', { mysql: 'strict' }, { shortAnswerCheckMode: 'off', shortAnswerCheckModeAt: 10 })).toBe('strict');
   });
 });

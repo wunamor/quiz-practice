@@ -189,6 +189,7 @@ export const useQuizStore = defineStore('quiz', {
     focusTick() { return useViewStore().focusTick; },
     focusId() { return useViewStore().focusId; },
     answerMode() { return useProgressStore().answerMode; },
+    shortAnswerCheckMode() { return useProgressStore().shortAnswerCheckMode; },
     judgeSig(s) {
       const key = s.activeKey || '';
       const m = s.st.mode;
@@ -596,6 +597,40 @@ export const useQuizStore = defineStore('quiz', {
       useSettingsStore().patchOpts({ answerMode: mode === 'strict' ? 'strict' : 'lenient' });
       this.syncView();
     },
+    // 按科目独立设置简答/填空自动对照模式（'off' | 'loose' | 'strict'）：
+    // 写入 global-settings.shortAnswerCheckBySubject[activeKey] 集中同步，同时同步本科目旧字段保持兼容。
+    setShortAnswerCheckMode(mode) {
+      this.setSubjectShortAnswerCheckMode(this.activeKey, mode);
+    },
+    setSubjectShortAnswerCheckMode(subjectKey, mode) {
+      const normalized = mode === 'off' ? 'off' : (mode === 'strict' ? 'strict' : 'loose');
+      const key = typeof subjectKey === 'string' && subjectKey.trim() ? subjectKey.trim() : this.activeKey;
+      if (key) {
+        useSettingsStore().setShortAnswerCheckForSubject(key, normalized);
+      }
+      if (!key || key === this.activeKey) {
+        if (!this.st.opts || typeof this.st.opts !== 'object') {
+          this.st.opts = QuizCore.normalizeOpts({});
+        }
+        this.st.opts.shortAnswerCheckMode = normalized;
+        this.st.opts.shortAnswerCheckModeAt = Date.now();
+        this.save();
+        this.syncView();
+      }
+    },
+    setAllSubjectsShortAnswerCheckMode(subjectKeys, mode) {
+      const normalized = mode === 'off' ? 'off' : (mode === 'strict' ? 'strict' : 'loose');
+      useSettingsStore().setShortAnswerCheckForAllSubjects(subjectKeys, normalized);
+      if (Array.isArray(subjectKeys) && subjectKeys.includes(this.activeKey)) {
+        if (!this.st.opts || typeof this.st.opts !== 'object') {
+          this.st.opts = QuizCore.normalizeOpts({});
+        }
+        this.st.opts.shortAnswerCheckMode = normalized;
+        this.st.opts.shortAnswerCheckModeAt = Date.now();
+        this.save();
+        this.syncView();
+      }
+    },
     setAutoSpeakWord(checked) {
       useSettingsStore().patchOpts({ autoSpeakWord: !!checked });
       this.syncView();
@@ -815,7 +850,10 @@ export const useQuizStore = defineStore('quiz', {
       if (!q) return;
       const input = String(text == null ? '' : text);
       if (!input.trim()) { this.reveal(q); return; }
-      const mode = this.answerMode;
+      const checkMode = this.shortAnswerCheckMode;
+      // 当前科目关闭自动对照时，填空仅干净展示参考答案与解析，交由用户自评「我答对了 / 我答错了」。
+      if (checkMode === 'off') { this.reveal(q); return; }
+      const mode = checkMode === 'strict' ? 'strict' : 'lenient';
       const matched = answerMatches(q, input, mode);
       if (matched === null) {
         answerPipeline.run(buildActionCtx(this, 'judgeBlank', q, {

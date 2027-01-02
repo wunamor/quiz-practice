@@ -224,6 +224,31 @@ describe('题卡视图模型', () => {
     });
   });
 
+  it('shortAnswerCheckMode=off 隐藏匹配提示、逐词对照与重新检测按钮，填空主按钮回退显示答案；loose/strict 正常生效', () => {
+    const blank = defaultQuestions()[3];
+    const shortQ = { id: 5, type: 'short', stem: '简答题', options: [], answer: 'The quick brown fox.', explain: '解析' };
+    const offStateShort = Object.assign(st(), { revealed: { 5: 1 }, notes: { 5: 'The brown fox.' } });
+    const vmOffShort = questionView(shortQ, 'quiz', ctx({ st: offStateShort, draft: 'The brown fox.', shortAnswerCheckMode: 'off' }));
+    expect(vmOffShort.matchHint).toBeNull();
+    expect(vmOffShort.answerDiff).toBeNull();
+    expect(vmOffShort.canRecheck).toBe(false);
+    expect(vmOffShort.ans.visible).toBe(true);
+
+    const vmOffBlankHidden = questionView(blank, 'quiz', ctx({ st: st(), shortAnswerCheckMode: 'off' }));
+    expect(vmOffBlankHidden.mainButtons.some(b => b.action === 'reveal')).toBe(true);
+    expect(vmOffBlankHidden.mainButtons.some(b => b.action === 'check-blank')).toBe(false);
+
+    const vmLoose = questionView(shortQ, 'quiz', ctx({ st: offStateShort, draft: 'the quick brown fox', shortAnswerCheckMode: 'loose' }));
+    expect(vmLoose.matchHint.text).toContain('宽松模式');
+    expect(vmLoose.answerDiff.modeName).toBe('宽松模式');
+    expect(vmLoose.canRecheck).toBe(true);
+
+    const vmStrict = questionView(shortQ, 'quiz', ctx({ st: offStateShort, draft: 'the quick brown fox', shortAnswerCheckMode: 'strict' }));
+    expect(vmStrict.matchHint.text).toContain('严格模式');
+    expect(vmStrict.answerDiff.modeName).toBe('严格模式');
+    expect(vmStrict.canRecheck).toBe(true);
+  });
+
   it('临时隐藏答案时不显示答案块与判定', () => {
     const vm = questionView(q, 'quiz', ctx({ st: Object.assign(st(), { revealed: { 1: 1 } }), answerHiddenId: 1 }));
     expect(vm.ans.visible).toBe(false);

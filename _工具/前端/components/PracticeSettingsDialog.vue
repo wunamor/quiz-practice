@@ -63,6 +63,43 @@
 
         <section class="practice-section">
           <div class="practice-section-title-row">
+            <span class="practice-section-title">简答题自动对照（仅当前科目生效）</span>
+            <HelpTip
+              label="简答题自动对照说明"
+              content="按科目独立保存，可在「管理全部科目」中集中批量配置。关闭后显示答案仅呈现参考答案与解析，隐藏匹配判定、逐词对照与重新检测按钮，由你自评"
+            />
+            <button
+              type="button"
+              id="openShortCheckManagerBtn"
+              class="link-btn short-check-manage-btn"
+              @click="openShortCheckManager"
+            >管理全部科目</button>
+          </div>
+          <div class="practice-group practice-group-short-check">
+            <div class="practice-item">
+              <div class="practice-item-head practice-item-head-mode">
+                <span class="filter-select-title">自动比对与逐词对照</span>
+                <div class="filter-select-row">
+                  <label class="filter-select">
+                    <select
+                      id="cfgShortAnswerCheckMode"
+                      aria-label="简答题自动对照（仅当前科目生效）"
+                      :value="progress.shortAnswerCheckMode"
+                      @change="quiz.setShortAnswerCheckMode($event.target.value)"
+                    >
+                      <option value="off">关闭（仅展示答案与解析）</option>
+                      <option value="loose">宽松（忽略大小写/标点/空白）</option>
+                      <option value="strict">严格（保留大小写/标点对照）</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="practice-section">
+          <div class="practice-section-title-row">
             <span class="practice-section-title">英语自动发音</span>
             <HelpTip
               label="英语自动发音说明"
@@ -98,17 +135,16 @@
             />
           </div>
           <div class="practice-group practice-group-requeue">
-            <div id="requeueScopeChecks" class="requeue-scope-checks" role="group" aria-label="生效范围（可多选）">
-              <label v-for="c in scopeOptions" :key="c.key" class="chk requeue-scope-chk">
-                <input
-                  type="checkbox"
-                  :value="c.key"
-                  :checked="progress.requeueCollections.includes(c.key)"
-                  @change="quiz.toggleRequeueCollection(c.key, $event.target.checked)"
-                >
-                <span>{{ c.label }}</span>
-              </label>
-            </div>
+            <MultiSelectDropdown
+              control-id="requeueScopeChecks"
+              aria-label="生效范围（可多选）"
+              :model-value="progress.requeueCollections"
+              :options="scopeDropdownOptions"
+              placeholder="已关闭（未勾选生效集合）"
+              :max-visible-tags="2"
+              searchable="auto"
+              @update:model-value="quiz.setRequeueCollections($event)"
+            />
             <div class="requeue-num-group">
               <label class="filter-select requeue-num-label" for="cfgRequeueBase">
                 <span>重练基数 B</span>
@@ -175,6 +211,7 @@
 // 纯刷题设置弹窗：刷题偏好、错题间隔重练与重新刷题；备份与同步已独立至 RecordDialog。
 import { computed } from 'vue';
 import HelpTip from './HelpTip.vue';
+import MultiSelectDropdown from './MultiSelectDropdown.vue';
 import { ENABLE_EXAM_MODE, ENABLE_HOT_COLLECTION } from '../utils/constants.js';
 import { useQuizStore } from '../stores/quiz.js';
 import { useUiStore } from '../stores/ui.js';
@@ -194,6 +231,7 @@ const allScopeOptions = [
 const scopeOptions = ENABLE_HOT_COLLECTION
   ? allScopeOptions
   : allScopeOptions.filter(item => item.key !== 'hot');
+const scopeDropdownOptions = scopeOptions.map(item => ({ value: item.key, label: item.label }));
 
 const quiz = useQuizStore();
 const ui = useUiStore();
@@ -230,5 +268,9 @@ function onRequeueMaxChange(e) {
 function openResetFromPractice() {
   quiz.closePracticeModal();
   quiz.resetAction('open');
+}
+function openShortCheckManager() {
+  quiz.closePracticeModal();
+  ui.openShortCheckModal();
 }
 </script>

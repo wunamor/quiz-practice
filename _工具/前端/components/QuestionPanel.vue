@@ -158,22 +158,19 @@
         <div v-if="shownMatchHint" :class="shownMatchHint.cls" data-ui="matchHint">{{ shownMatchHint.text }}</div>
         <AnswerDiffView v-if="shownAnswerDiff" :diff="shownAnswerDiff" />
         <div v-if="v.lockedBar" class="bar"><span class="stat">本题已判定，翻题后可重做</span></div>
-        <div class="ans" :style="{ display: v.ans.visible ? 'block' : 'none' }">
-          <div class="ans-answer" :class="{ 'has-speak': !!v.ans.speechText }"><span class="speak-row-text"><b>答案：</b><MarkdownView :content="v.ans.answerText" variant="compact" /></span><button
-              v-if="v.ans.speechText"
-              type="button"
-              class="speak-btn"
-              :class="{ 'is-playing': isSpeaking('ans:' + v.id) }"
-              :aria-pressed="isSpeaking('ans:' + v.id) ? 'true' : 'false'"
-              :title="isSpeaking('ans:' + v.id) ? '停止朗读' : '朗读英文答案（美音）'"
-              :aria-label="isSpeaking('ans:' + v.id) ? '停止朗读' : '朗读英文答案'"
-              data-a="speak-ans"
-              @click.stop="onSpeak('ans:' + v.id, v.ans.speechText)"
-            ><svg v-if="isSpeaking('ans:' + v.id)" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect fill="currentColor" x="6" y="6" width="12" height="12" rx="2"/></svg><svg v-else viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M3 9v6h4l5 4V5L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4.03v8.05A4.5 4.5 0 0 0 16.5 12zM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06a9 9 0 0 0 0-17.54z"/></svg></button></div>
-          <div v-if="v.ans.explain" class="ans-explain" data-ui="explain"><span class="stat">解析{{ v.ans.explainSourceText }}：</span><MarkdownView :content="v.ans.explainText" variant="compact" /></div>
-          <div class="ans-source" data-ui="source"><span class="stat">来源：{{ v.ans.sources }}</span></div>
-          <div v-if="v.ans.note" class="ans-note" data-ui="answerNote"><span class="stat">{{ v.ans.note }}</span></div>
-        </div>
+        <AnswerAnalysisView
+          :visible="v.ans.visible"
+          :answer-text="v.ans.answerText"
+          :explain-text="v.ans.explain ? v.ans.explainText : ''"
+          :explain-source-text="v.ans.explainSourceText"
+          :sources="v.ans.sources"
+          :note="v.ans.note"
+          :check-mode="progress.shortAnswerCheckMode"
+          :speech-text="v.ans.speechText"
+          :speech-id="'ans:' + v.id"
+          :is-speaking="isSpeaking('ans:' + v.id)"
+          @speak="onSpeak"
+        />
         <div class="card-footer" data-ui="actions">
           <button type="button" class="nav-btn ghost" data-a="prev" title="上一题（←）" @click="quiz.prev()"><span>上一题</span><span class="kbd-hint">←</span></button>
           <div v-if="v.mainButtons.length" class="action-main">
@@ -209,9 +206,11 @@
 // 草稿输入框不直接绑定 stale 的 :value 快照，改为仅在挂载、切题或 syncView() 产出新 v.note 时写入 DOM，
 // 避免打字触发重绘丢光标，也避免播放/停止朗读等无关重绘把正在编写的内容重置为旧快照。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import AnswerAnalysisView from './AnswerAnalysisView.vue';
 import AnswerDiffView from './AnswerDiffView.vue';
 import MarkdownView from './MarkdownView.vue';
 import { useQuizStore } from '../stores/quiz.js';
+import { useProgressStore } from '../stores/progress.js';
 import { useUiStore } from '../stores/ui.js';
 import { useViewStore } from '../stores/view.js';
 import { useAiStore } from '../stores/ai.js';
@@ -219,6 +218,7 @@ import { buildDraftCheckView } from '../utils/render.js';
 import { activeSpeechId, prefetchEnglishManifest, speechState, stopSpeech, toggleSpeak } from '../utils/speech.js';
 
 const quiz = useQuizStore();
+const progress = useProgressStore();
 const ui = useUiStore();
 const view = useViewStore();
 const ai = useAiStore();
@@ -232,6 +232,7 @@ const notePreviewText = ref('');
 const recheckPreview = ref(null);
 
 const activeRecheck = computed(() => {
+  if (progress.shortAnswerCheckMode === 'off') return null;
   const r = recheckPreview.value;
   if (!r || !v.value || v.value.kind !== 'question' || !v.value.ans || !v.value.ans.visible) return null;
   return r.id === v.value.id ? r : null;
@@ -333,6 +334,7 @@ watch(
   { flush: 'post' }
 );
 watch(() => quiz.effectiveUi && quiz.effectiveUi.compact, scheduleAutoResizeNote);
+watch(() => progress.shortAnswerCheckMode, () => { recheckPreview.value = null; });
 watch(() => view.focusTick, focusDraftIfNeeded);
 watch(() => v.value.id, () => {
   recheckPreview.value = null;
@@ -426,7 +428,8 @@ function setNotePreview(next) {
 // 重新检测当前输入的答案：只做纯本地比对刷新 matchHint / answerDiff，不计分、不锁题、不改错题集。
 function onRecheckDraft() {
   const q = quiz.currentQuestion;
-  if (!q || !v.value || !v.value.canRecheck) return;
+  const checkMode = progress.shortAnswerCheckMode;
+  if (!q || !v.value || !v.value.canRecheck || checkMode === 'off') return;
   const el = noteInput.value;
   if (el) quiz.syncNoteInput(el);
   const text = el ? el.value : (quiz.st.notes[q.id] || '');
@@ -435,7 +438,8 @@ function onRecheckDraft() {
     ui.showToast('请先在作答框中输入内容后再重新检测', 'warn');
     return;
   }
-  const res = buildDraftCheckView(q, text, quiz.answerMode, { recheck: true });
+  const mode = checkMode === 'strict' ? 'strict' : 'lenient';
+  const res = buildDraftCheckView(q, text, mode, { recheck: true });
   recheckPreview.value = { id: q.id, matchHint: res.matchHint, answerDiff: res.answerDiff };
 }
 

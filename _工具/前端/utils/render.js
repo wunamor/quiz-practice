@@ -4,7 +4,7 @@ import { COLL_NAME, MODE_NAME, SORT_NAME, TYPE_DEFS, TYPE_SCORE } from './consta
 import { parseInline, parseRich } from './rich.js';
 import {
   answerMatches, answerModeName, answerNoteText, canonicalToDisplay, displayOptions, inAns,
-  isShort, noAnswerText, questionBadgeText, rateText, sortTypeGroups,
+  isShort, noAnswerText, questionBadgeText, rateText, selectedChaptersOf, sortTypeGroups,
 } from './quiz.js';
 import { buildEnglishSpeechTexts } from './speech.js';
 import { buildAnswerDiff } from './diff.js';
@@ -17,9 +17,13 @@ export function contextView(st, mode, extra, eff) {
     ? types.map(v => (TYPE_DEFS.find(x => x[0] === v) || [v, v])[1]).join('、')
     : '全部题型';
   const tagParts = [];
-  if (st.chapter) {
-    const ch = eff && eff.chapters.find(c => c.key === st.chapter);
-    tagParts.push('章节：' + (ch ? (ch.name || ch.key) : st.chapter));
+  const chapters = selectedChaptersOf(st);
+  if (chapters.length) {
+    const names = chapters.map(key => {
+      const ch = eff && eff.chapters.find(c => c.key === key);
+      return ch ? (ch.name || ch.key) : key;
+    });
+    tagParts.push('章节：' + names.join('、'));
   }
   if (st.points && st.points.length) tagParts.push('知识点 ' + st.points.length + ' 个');
   const showWrongSort = getCollectionPolicy(st.collection).useWrongSort && st.order !== 'rand';
@@ -255,11 +259,19 @@ function buildVerdictView(q, v, ctx, mem) {
   return { cls: 'verdict' + (v.ok ? ' ok' : (v.ok === null ? '' : ' no')), main, detail };
 }
 
+// 统一解析单科简答/填空自动对照模式：优先读 shortAnswerCheckMode（'off' | 'loose' | 'strict'），缺省兼容 answerMode。
+function resolveEffectiveCheckMode(shortAnswerCheckMode, answerMode) {
+  if (shortAnswerCheckMode === 'off') return 'off';
+  if (shortAnswerCheckMode === 'strict') return 'strict';
+  if (shortAnswerCheckMode === 'loose' || shortAnswerCheckMode === 'lenient') return 'lenient';
+  return answerMode === 'strict' ? 'strict' : 'lenient';
+}
+
 // 纯函数：按指定草稿文本与判定模式生成匹配提示和逐词对照（供主视图与「重新检测」共用，不写任何评分状态）。
 export function buildDraftCheckView(q, draft, answerMode, opts) {
   const options = opts || {};
   const text = String(draft == null ? '' : draft);
-  if (!q || !isShort(q) || !text.trim() || !q.answer) {
+  if (answerMode === 'off' || !q || !isShort(q) || !text.trim() || !q.answer) {
     return { matchHint: null, answerDiff: null };
   }
   const mode = answerMode === 'strict' ? 'strict' : 'lenient';
@@ -290,24 +302,28 @@ export function buildDraftCheckView(q, draft, answerMode, opts) {
 }
 
 function buildMatchHint(q, st, ctx, mem, ansVisible, verdictShown) {
+  const checkMode = resolveEffectiveCheckMode(ctx.shortAnswerCheckMode, ctx.answerMode);
+  if (checkMode === 'off') return null;
   const draft = ctx.draft == null ? (st.notes[q.id] || '') : ctx.draft;
   if (mem || !isShort(q) || !ansVisible || verdictShown || !String(draft).trim() || !q.answer) return null;
-  return buildDraftCheckView(q, draft, ctx.answerMode).matchHint;
+  return buildDraftCheckView(q, draft, checkMode).matchHint;
 }
 
 // 简答/翻译题在显示答案且有草稿时产出 Anki 风格逐词对照；填空题走自动判题，不重复显示。
 function buildAnswerDiffView(q, st, ctx, mem, ansVisible) {
+  const checkMode = resolveEffectiveCheckMode(ctx.shortAnswerCheckMode, ctx.answerMode);
+  if (checkMode === 'off') return null;
   if (mem || !q || q.type !== 'short' || !ansVisible || !q.answer) return null;
   const draft = ctx.draft == null ? (st.notes[q.id] || '') : ctx.draft;
   if (!String(draft).trim()) return null;
-  return buildDraftCheckView(q, draft, ctx.answerMode).answerDiff;
+  return buildDraftCheckView(q, draft, checkMode).answerDiff;
 }
 
-function buildMainButtons(q, mem, ansVisible, locked, canSubmit, verdictShown, inWrong) {
+function buildMainButtons(q, mem, ansVisible, locked, canSubmit, verdictShown, inWrong, checkMode) {
   if (mem) return [];
   const btns = [];
   if (!ansVisible) {
-    if (q.type === 'blank' && !locked) {
+    if (q.type === 'blank' && !locked && checkMode !== 'off') {
       btns.push({ action: 'check-blank', cls: 'primary', title: '检查填空答案（Enter）', label: '检查答案', kbd: 'Enter', pressed: null });
     } else {
       btns.push({ action: 'reveal', cls: canSubmit ? 'ghost' : 'primary', title: '显示答案（Ctrl+Enter）', label: '显示答案', kbd: 'Ctrl+Enter', pressed: null });
@@ -346,6 +362,7 @@ export function questionView(q, m, ctx) {
   const canSubmit = q.type === 'multi' && picked.length > 0 && !verdictShown && !locked;
   const nextPrimary = mem || verdictShown || ansVisible;
   const speech = buildEnglishSpeechTexts(q, ctx.subjectKey, ansVisible);
+  const checkMode = resolveEffectiveCheckMode(ctx.shortAnswerCheckMode, ctx.answerMode);
   return {
     kind: 'question',
     id: q.id,
@@ -365,13 +382,13 @@ export function questionView(q, m, ctx) {
     stemSpeech: speech.stemSpeech,
     options: buildOptionsView(q, ctx, picked, showAns, done, mem, locked, hiddenAns),
     note: buildNoteView(q, st, ctx, mem, locked),
-    canRecheck: !mem && isShort(q) && ansVisible && !!q.answer && !(q.type === 'blank' && locked),
+    canRecheck: checkMode !== 'off' && !mem && isShort(q) && ansVisible && !!q.answer && !(q.type === 'blank' && locked),
     verdict: buildVerdictView(q, v, ctx, mem),
     matchHint: buildMatchHint(q, st, ctx, mem, ansVisible, verdictShown),
     answerDiff: buildAnswerDiffView(q, st, ctx, mem, ansVisible),
     lockedBar: locked,
     ans: buildAnsView(q, ansVisible, ctx.subjectKey, speech.answerSpeech),
-    mainButtons: buildMainButtons(q, mem, ansVisible, locked, canSubmit, verdictShown, inWrong),
+    mainButtons: buildMainButtons(q, mem, ansVisible, locked, canSubmit, verdictShown, inWrong, checkMode),
     nextCls: 'nav-btn' + (nextPrimary ? ' primary' : ''),
     moreError: null,
   };

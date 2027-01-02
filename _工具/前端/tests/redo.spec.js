@@ -57,6 +57,7 @@ describe('已处理题翻回重做', () => {
   });
 
   it('填空题判定后翻走再回来会清空旧输入和参考答案', async () => {
+    quiz.setShortAnswerCheckMode('loose');
     const q = quiz.poolList.find(x => x.type === 'blank');
     const first = quiz.poolList.find(x => x.id !== q.id);
     await goTo(q);

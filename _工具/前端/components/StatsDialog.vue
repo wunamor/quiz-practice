@@ -24,7 +24,7 @@
               v-for="s in tags.chapterStats"
               :key="s.key"
               class="chapter-stat"
-              :class="{ active: tags.st.chapter === s.key }"
+              :class="{ active: tags.selectedChapters.includes(s.key) }"
               :data-chapter="s.key"
               :data-total="s.total"
               :data-practiced="s.practiced"

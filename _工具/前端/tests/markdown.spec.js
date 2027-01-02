@@ -7,7 +7,7 @@
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import MarkdownView from '../components/MarkdownView.vue';
 import MathFormula from '../components/MathFormula.vue';
@@ -344,14 +344,14 @@ describe('MarkdownView.vue 渲染与安全静态断言', () => {
       '价格 $10 to $20，代码 `$PATH`',
     ].join('\n');
     const wrap = mount(MarkdownView, { props: { content: md, variant: 'chat' } });
-    // 等待动态 import('katex') 完成
-    await flushPromises();
-    await new Promise(r => setTimeout(r, 30));
+    // 等待动态 import('katex') 完成（避免高并发跑单测时固定 30ms 偶发超时）
+    await vi.waitFor(() => {
+      expect(wrap.findAll('.md-math-block .katex-display').length).toBe(2);
+    }, { timeout: 3000 });
     await flushPromises();
 
     const formulas = wrap.findAllComponents(MathFormula);
     expect(formulas.length).toBe(7);
-    expect(wrap.findAll('.md-math-block .katex-display').length).toBe(2);
     // 4 个合法行内公式渲染为 .katex，1 个非法语法公式由 throwOnError: false 渲染为 .katex-error 不崩溃
     expect(wrap.findAll('.md-math-inline .katex').length).toBe(4);
     expect(wrap.findAll('.md-math-inline .katex-error').length).toBe(1);
@@ -381,6 +381,9 @@ describe('MarkdownView.vue 渲染与安全静态断言', () => {
       ['components', 'MathFormula.vue'],
       ['components', 'MarkdownInlineNodes.vue'],
       ['components', 'MarkdownView.vue'],
+      ['components', 'AnswerAnalysisView.vue'],
+      ['components', 'MultiSelectDropdown.vue'],
+      ['components', 'ShortAnswerCheckModal.vue'],
       ['components', 'AnswerDiffView.vue'],
       ['components', 'AiAskDialog.vue'],
       ['components', 'QuestionPanel.vue'],

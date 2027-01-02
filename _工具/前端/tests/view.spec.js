@@ -282,6 +282,7 @@ describe('题卡交互委托', () => {
     const r = await mountView('/practice');
     wrapper = r.app;
     const quiz = r.quiz;
+    quiz.setShortAnswerCheckMode('loose');
     // 默认题库 id=4 为填空、id=5 为简答，切到全部题 pool 后可严格验证翻到下一题
     quiz.st.idx = 3;
     quiz.syncView();
@@ -383,6 +384,7 @@ describe('快捷键', () => {
     const r = await mountView('/practice');
     wrapper = r.app;
     const quiz = r.quiz;
+    quiz.setShortAnswerCheckMode('loose');
     quiz.setKeyword('填空');
     await whenIdle();
     const ta = document.querySelector('#box textarea[data-note]');
@@ -704,8 +706,16 @@ describe('设置区排版结构契约', () => {
     practiceEntry.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await nextTick();
     expect(document.getElementById('practiceModal').hidden).toBe(false);
-    expect(document.querySelectorAll('#requeueScopeChecks input[type="checkbox"]').length).toBe(4);
-    expect(document.querySelector('#requeueScopeChecks input[value="hot"]')).toBeNull();
+    const scopeTrigger = document.getElementById('requeueScopeChecks');
+    expect(scopeTrigger).toBeTruthy();
+    expect(scopeTrigger.tagName).toBe('BUTTON');
+    scopeTrigger.click();
+    await nextTick();
+    const scopePanel = scopeTrigger.closest('.msd').querySelector('.msd-panel');
+    expect(scopePanel.querySelectorAll('input[type="checkbox"]').length).toBe(4);
+    expect(scopePanel.querySelector('input[value="hot"]')).toBeNull();
+    scopeTrigger.click();
+    await nextTick();
     expect(document.getElementById('cfgRequeueMaxRetries')).toBeTruthy();
   });
 
@@ -1409,12 +1419,25 @@ describe('英语自动发音开关与答对有限等待跳题', () => {
     await nextTick();
     const wordChk = document.getElementById('cfgAutoSpeakWord');
     const sentChk = document.getElementById('cfgAutoSpeakSentence');
-    const remainChk = document.querySelector('#requeueScopeChecks input[value="remain"]');
-    const wrChk = document.querySelector('#requeueScopeChecks input[value="wrongRemain"]');
+    const scopeTrigger = document.getElementById('requeueScopeChecks');
     expect(wordChk.checked).toBe(true);
     expect(sentChk.checked).toBe(false);
+    expect(scopeTrigger.textContent).toContain('剩余错题');
+    expect(scopeTrigger.textContent).toContain('剩余题');
+    scopeTrigger.click();
+    await nextTick();
+    const scopePanel = scopeTrigger.closest('.msd').querySelector('.msd-panel');
+    const remainChk = scopePanel.querySelector('input[value="remain"]');
+    const wrChk = scopePanel.querySelector('input[value="wrongRemain"]');
     expect(wrChk.checked).toBe(true);
     expect(remainChk.checked).toBe(true);
+    // 取消勾选「剩余题」验证状态同步
+    remainChk.checked = false;
+    remainChk.dispatchEvent(new Event('change', { bubbles: true }));
+    await nextTick();
+    expect(useSettingsStore().data.opts.requeueCollections).toEqual(['wrongRemain']);
+    scopeTrigger.click();
+    await nextTick();
 
     wordChk.checked = false;
     wordChk.dispatchEvent(new Event('change', { bubbles: true }));
@@ -1506,7 +1529,12 @@ describe('隐藏高频题与全真模考入口及安全回退', () => {
     expect(modeValues).not.toContain('exam');
     expect(modeLabels).not.toContain('全真模考');
 
-    expect(document.querySelector('#requeueScopeChecks input[value="hot"]')).toBeNull();
+    const scopeTrigger = document.getElementById('requeueScopeChecks');
+    scopeTrigger.click();
+    await nextTick();
+    expect(scopeTrigger.closest('.msd').querySelector('input[value="hot"]')).toBeNull();
+    scopeTrigger.click();
+    await nextTick();
     expect(document.getElementById('examSubmitTop')).toBeNull();
     expect(document.getElementById('helpModal').textContent).not.toContain('全真模考');
   });
@@ -1642,9 +1670,10 @@ describe('英语解答题听听力不重置草稿与非评分重新检测', () =
     expect(hintText).toContain('重新检测');
     expect(hintText).toContain('不计入评分');
     const diffText = document.querySelector('#box [data-ui="answerDiff"]').textContent;
+    expect(diffText).toContain('严格模式');
     expect(diffText).toContain('不计入评分');
-    expect(diffText).toContain('命中 4 / 4');
-    expect(diffText).toContain('I love learning programming');
+    expect(diffText).toContain('命中 5 / 5');
+    expect(diffText).toContain('I love learning programming.');
 
     // 评分相关状态 100% 未被修改
     expect(JSON.stringify(quiz.st.attempts)).toBe(beforeAttempts);
@@ -1722,5 +1751,220 @@ describe('题头右上角「问 AI」按钮与 Q 快捷键', () => {
     expect(qSrc).not.toContain('v-html');
     expect(qSrc).toContain('MarkdownView');
     expect(qSrc).toContain('compact');
+  });
+
+  it('简答/填空自动对照三档开关按科目独立隔离，并同步联动题卡与 AI 弹窗右侧面板', async () => {
+    env.restore();
+    env = setupApp({
+      subjects: [
+        { key: 'english', name: '英语', questionCount: 1, status: 'active', counts: { single: 0, multi: 0, judge: 0, short: 1 } },
+        { key: 'medical-basics', name: '医学基础', questionCount: 1, status: 'active', counts: { single: 0, multi: 0, judge: 0, short: 1 } },
+      ],
+      questions: [
+        makeQuestion(1, {
+          type: 'short',
+          options: [],
+          answerLetters: '',
+          answer: 'Good communication helps.',
+          answerSource: '人工校对',
+          stem: 'Translate into English.',
+          explain: '**答题建议**：注意主谓一致与用词。',
+          explainSource: 'AI整理',
+        }),
+      ],
+    });
+    const r = await mountView('/practice?subject=english');
+    wrapper = r.app;
+    await whenIdle();
+    await nextTick();
+    const quiz = r.quiz;
+    const progress = useProgressStore();
+    const ui = useUiStore();
+
+    // 0) 初始未显式配置时：英语默认 strict，医学基础默认 off；设置下拉与管理弹窗表格保持完全一致
+    expect(progress.shortAnswerCheckMode).toBe('strict');
+    expect(document.getElementById('cfgShortAnswerCheckMode').value).toBe('strict');
+    document.getElementById('openShortCheckManagerBtn').click();
+    await nextTick();
+    expect(document.querySelector('#shortCheckModal button[data-subject-key="english"][data-mode="strict"]').getAttribute('aria-checked')).toBe('true');
+    expect(document.querySelector('#shortCheckModal button[data-subject-key="medical-basics"][data-mode="off"]').getAttribute('aria-checked')).toBe('true');
+    ui.closeShortCheckModal();
+    await nextTick();
+
+    // 简答题标题栏已移除冗余三档快捷开关，仅保留 [编辑 | 预览]
+    expect(document.querySelector('#box .note-check-tabs')).toBeNull();
+    expect(Array.from(document.querySelectorAll('#box .note-mode-tabs .note-mode-btn')).map(b => b.textContent.trim())).toEqual(['编辑', '预览']);
+
+    // 1) 在科目 english 通过刷题设置弹窗切到 strict
+    const modeSelect = document.getElementById('cfgShortAnswerCheckMode');
+    expect(modeSelect).toBeTruthy();
+    modeSelect.value = 'strict';
+    modeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    await nextTick();
+    expect(progress.shortAnswerCheckMode).toBe('strict');
+    expect(modeSelect.value).toBe('strict');
+
+    // 输入草稿并显示答案，验证严格模式出现匹配提示、逐词对照、重新检测按钮以及 (AI整理) + 答题建议 + 人工校对提示
+    const taEn = document.querySelector('#box textarea[data-note]');
+    taEn.value = 'good communication helps';
+    taEn.dispatchEvent(new Event('input', { bubbles: true }));
+    quiz.reveal(quiz.currentQuestion);
+    await nextTick();
+    expect(document.querySelector('#box [data-ui="matchHint"]').textContent).toContain('严格模式');
+    expect(document.querySelector('#box .anki-diff')).toBeTruthy();
+    expect(document.querySelector('#box [data-ui="recheckBar"]')).toBeTruthy();
+    const mainAnsText = document.querySelector('#box .answer-analysis').textContent;
+    expect(mainAnsText).toContain('解析（AI整理）：');
+    expect(mainAnsText).toContain('答题建议');
+    expect(mainAnsText).toContain('该答案由人工核对补充');
+
+    // global-settings 已通过 shortAnswerCheckBySubject 按科目集中保存，但绝不含旧单科 opts.shortAnswerCheckMode
+    const globalObj = JSON.parse(localStorage.getItem(GLOBAL_SETTINGS_LS_KEY) || '{}');
+    expect(globalObj.shortAnswerCheckBySubject.english).toBe('strict');
+    expect(Object.prototype.hasOwnProperty.call(globalObj.opts || {}, 'shortAnswerCheckMode')).toBe(false);
+
+    // 2) 切换到 medical-basics（新科目默认背题模式，切到刷题模式后测试作答区），通过设置弹窗切到 off
+    await quiz.switchSubject('medical-basics');
+    await whenIdle();
+    quiz.applyModeSwitch('quiz');
+    await nextTick();
+    expect(progress.shortAnswerCheckMode).not.toBe('strict');
+    modeSelect.value = 'off';
+    modeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    await nextTick();
+    expect(progress.shortAnswerCheckMode).toBe('off');
+
+    const taMed = document.querySelector('#box textarea[data-note]');
+    taMed.value = 'good communication';
+    taMed.dispatchEvent(new Event('input', { bubbles: true }));
+    quiz.reveal(quiz.currentQuestion);
+    await nextTick();
+    expect(document.querySelector('#box [data-ui="matchHint"]')).toBeNull();
+    expect(document.querySelector('#box .anki-diff')).toBeNull();
+    expect(document.querySelector('#box [data-ui="recheckBar"]')).toBeNull();
+
+    // 3) 修改全局设置（如选项乱序）不得覆盖当前科目的 off 配置
+    quiz.setShuffleOptions(false);
+    await nextTick();
+    expect(progress.shortAnswerCheckMode).toBe('off');
+    const globalAfter = JSON.parse(localStorage.getItem(GLOBAL_SETTINGS_LS_KEY) || '{}');
+    expect(globalAfter.shortAnswerCheckBySubject['medical-basics']).toBe('off');
+    expect(globalAfter.shortAnswerCheckBySubject.english).toBe('strict');
+    expect(Object.prototype.hasOwnProperty.call(globalAfter.opts || {}, 'shortAnswerCheckMode')).toBe(false);
+
+    // 4) AI 弹窗右侧面板复用 AnswerAnalysisView：off 时隐藏 Diff 但完整显示 (AI整理)、答题建议、来源提示；loose/strict 时显示 Diff
+    const { useAiStore } = await import('../stores/ai.js');
+    const ai = useAiStore();
+    ai.askQuestion = quiz.currentQuestion;
+    ui.openAiAskModal();
+    await nextTick();
+    expect(document.querySelector('#aiAskQuestionPane [data-ui="aiAnswerDiff"]')).toBeNull();
+    const aiPaneText = document.querySelector('#aiAskQuestionPane .answer-analysis').textContent;
+    expect(aiPaneText).toContain('参考答案：');
+    expect(aiPaneText).toContain('我的作答：');
+    expect(aiPaneText).toContain('解析（AI整理）：');
+    expect(aiPaneText).toContain('答题建议');
+    expect(aiPaneText).toContain('该答案由人工核对补充');
+
+    // 切到 loose -> AI 弹窗立即出现宽松模式逐词对照
+    quiz.setShortAnswerCheckMode('loose');
+    await nextTick();
+    expect(document.querySelector('#aiAskQuestionPane [data-ui="aiAnswerDiff"]')).toBeTruthy();
+    expect(document.querySelector('#aiAskQuestionPane [data-ui="aiAnswerDiff"]').textContent).toContain('宽松模式');
+
+    // 切回 off，再切回 english 验证科目互不干扰
+    quiz.setShortAnswerCheckMode('off');
+    await nextTick();
+    expect(document.querySelector('#aiAskQuestionPane [data-ui="aiAnswerDiff"]')).toBeNull();
+    ui.closeAiAskModal();
+
+    await quiz.switchSubject('english');
+    await whenIdle();
+    await nextTick();
+    expect(progress.shortAnswerCheckMode).toBe('strict');
+    expect(document.getElementById('cfgShortAnswerCheckMode').value).toBe('strict');
+
+    // 5) 在 english 打开「管理全部科目」弹窗，修改 medical-basics 为 loose 并验证切过去立即生效、双向同步及批量操作
+    document.getElementById('openShortCheckManagerBtn').click();
+    await nextTick();
+    const modal = document.getElementById('shortCheckModal');
+    expect(modal.hidden).toBe(false);
+    expect(modal.querySelector('[data-subject-row="english"] .short-check-current')).toBeTruthy();
+    modal.querySelector('button[data-subject-key="medical-basics"][data-mode="loose"]').click();
+    await nextTick();
+
+    // 顶部搜索过滤后只显示匹配科目
+    const searchEl = document.getElementById('shortCheckSearch');
+    searchEl.value = '医学';
+    searchEl.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+    expect(modal.querySelectorAll('tbody tr[data-subject-row]')).toHaveLength(1);
+    searchEl.value = '';
+    searchEl.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+
+    // 在弹窗内修改当前科目 english 立即同步到 #cfgShortAnswerCheckMode
+    modal.querySelector('button[data-subject-key="english"][data-mode="off"]').click();
+    await nextTick();
+    expect(progress.shortAnswerCheckMode).toBe('off');
+    expect(document.getElementById('cfgShortAnswerCheckMode').value).toBe('off');
+
+    // 批量设为 strict 后 english / medical-basics 均为 strict
+    modal.querySelector('button[data-batch="strict"]').click();
+    await nextTick();
+    expect(progress.shortAnswerCheckMode).toBe('strict');
+
+    // 单独将 medical-basics 改回 off 后切到 medical-basics 验证立即生效
+    modal.querySelector('button[data-subject-key="medical-basics"][data-mode="off"]').click();
+    await nextTick();
+    ui.closeShortCheckModal();
+    await quiz.switchSubject('medical-basics');
+    await whenIdle();
+    await nextTick();
+    expect(progress.shortAnswerCheckMode).toBe('off');
+    expect(document.getElementById('cfgShortAnswerCheckMode').value).toBe('off');
+  });
+
+  it('筛选栏章节多选（MultiSelectDropdown）支持空选=全部、单章与多章组合过滤', async () => {
+    const r = await mountView('/practice');
+    wrapper = r.app;
+    await whenIdle();
+    await nextTick();
+    const { useTagsStore } = await import('../stores/tags.js');
+    const tags = useTagsStore();
+    const trigger = document.getElementById('chapter');
+    expect(trigger).toBeTruthy();
+    expect(trigger.tagName).toBe('BUTTON');
+    expect(trigger.textContent).toContain('全部章节');
+
+    // 单选 c01
+    tags.setChapters(['c01']);
+    await whenIdle();
+    await nextTick();
+    expect(r.quiz.st.chapters).toEqual(['c01']);
+    expect(r.quiz.st.chapter).toBe('c01');
+    expect(r.quiz.bank.queryParams.chapter).toBe('c01');
+
+    // 多选 c01 + c02（后端无多 chapter 参数，应自动映射为对应章节 points 并集且不传 chapter）
+    tags.setChapters(['c01', 'c02']);
+    await whenIdle();
+    await nextTick();
+    expect(r.quiz.st.chapters).toEqual(['c01', 'c02']);
+    expect(r.quiz.st.chapter).toBe('');
+    expect(r.quiz.bank.queryParams.chapter).toBeUndefined();
+    expect(r.quiz.bank.queryParams.points).toContain('p01');
+    expect(r.quiz.bank.queryParams.points).toContain('p02');
+    const { useViewStore } = await import('../stores/view.js');
+    expect(useViewStore().context.filter).toContain('第一章');
+    expect(useViewStore().context.filter).toContain('第二章');
+
+    // 清空等价「全部章节」
+    tags.setChapters([]);
+    await whenIdle();
+    await nextTick();
+    expect(r.quiz.st.chapters).toEqual([]);
+    expect(r.quiz.st.chapter).toBe('');
+    expect(r.quiz.bank.queryParams.chapter).toBeUndefined();
+    expect(trigger.textContent).toContain('全部章节');
   });
 });

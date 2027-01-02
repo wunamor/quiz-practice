@@ -118,7 +118,10 @@ export function displayToCanonical(q, display, subjectKey) {
 }
 
 // ---- 填空题答案匹配 ----
-export function answerModeName(mode) { return mode === 'strict' ? '严格模式' : '宽松模式'; }
+export function answerModeName(mode) {
+  if (mode === 'off') return '已关闭';
+  return mode === 'strict' ? '严格模式' : '宽松模式';
+}
 
 const LENIENT_PUNCT_RE = (() => {
   try { return new RegExp('[\\s\\p{P}]', 'gu'); }
@@ -232,17 +235,40 @@ export function effectiveTagCatalog(data) {
   return { chapters, points, questions: validQuestions, chapterCounts, pointCounts };
 }
 
+// 读取当前状态已选章节 key 数组（兼容新版 chapters 多选数组与旧版 chapter 单值直接赋值）。
+export function selectedChaptersOf(state) {
+  if (!state || typeof state !== 'object') return [];
+  const arr = Array.isArray(state.chapters)
+    ? Array.from(new Set(state.chapters.filter(c => typeof c === 'string' && c)))
+    : [];
+  if (arr.length) return arr;
+  if (typeof state.chapter === 'string' && state.chapter) return [state.chapter];
+  return [];
+}
+
 // 清理状态里不属于当前有效考纲目录的章节/知识点筛选，返回是否发生变化。
 export function sanitizeTagState(state, eff) {
   if (!state || !eff) return false;
   let changed = false;
   const chapterKeys = new Set(eff.chapters.map(c => c.key));
   const pointChapter = new Map(eff.points.map(p => [p.key, p.chapter]));
-  if (state.chapter && !chapterKeys.has(state.chapter)) { state.chapter = ''; changed = true; }
+  const rawChapters = selectedChaptersOf(state);
+  const nextChapters = rawChapters.filter(key => chapterKeys.has(key));
+  if (nextChapters.length !== rawChapters.length) changed = true;
+  const nextSingle = nextChapters.length === 1 ? nextChapters[0] : '';
+  if (!Array.isArray(state.chapters) || state.chapters.join(',') !== nextChapters.join(',')) {
+    state.chapters = nextChapters;
+    changed = true;
+  }
+  if (state.chapter !== nextSingle) {
+    state.chapter = nextSingle;
+    changed = true;
+  }
+  const chapterSet = new Set(nextChapters);
   const nextPoints = [];
   (Array.isArray(state.points) ? state.points : []).forEach(key => {
     if (!pointChapter.has(key)) { changed = true; return; }
-    if (state.chapter && pointChapter.get(key) !== state.chapter) { changed = true; return; }
+    if (chapterSet.size && !chapterSet.has(pointChapter.get(key))) { changed = true; return; }
     if (!nextPoints.includes(key)) nextPoints.push(key);
   });
   if (nextPoints.join(',') !== (Array.isArray(state.points) ? state.points.join(',') : '')) {
@@ -343,8 +369,9 @@ export function inAns(q, k) { return (q.answerLetters || '').includes(k); }
 export function typeCountsKeyOf(desc) {
   if (!desc) return '';
   const sortedIds = arr => (Array.isArray(arr) ? arr.slice().sort((a, b) => a - b) : []);
+  const chapters = selectedChaptersOf(desc).slice().sort();
   return JSON.stringify([
-    desc.subjectKey || '', desc.collection || '', desc.kw || '', desc.chapter || '',
+    desc.subjectKey || '', desc.collection || '', desc.kw || '', chapters.join(','),
     Array.isArray(desc.points) ? desc.points.slice().sort() : [],
     sortedIds(desc.ids), sortedIds(desc.exclude), !!desc.hot,
   ]);
@@ -365,7 +392,7 @@ export function typeCountsViewOf(bank, subject) {
   const key = typeCountsKeyOf(b.queryDesc);
   if (b.typeCounts && b.typeCountsKey === key) return { counts: normalizeTypeCounts(b.typeCounts), pending: false };
   const desc = b.queryDesc;
-  const initialAll = !desc || (desc.collection === 'all' && !desc.kw && !desc.chapter
+  const initialAll = !desc || (desc.collection === 'all' && !desc.kw && !selectedChaptersOf(desc).length
     && !(Array.isArray(desc.points) && desc.points.length)
     && !(Array.isArray(desc.ids) && desc.ids.length)
     && !(Array.isArray(desc.exclude) && desc.exclude.length) && !desc.hot);

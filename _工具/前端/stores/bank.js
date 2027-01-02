@@ -8,11 +8,12 @@ import { getApiAdapter, getQuestionIndexPage } from '../apis/index.js';
 import { INDEX_LIMIT, MAX_FILTER_IDS, PAGE_SIZE } from '../utils/constants.js';
 import {
   anchorOffsetFor, friendlyBankError, normalizeIndexItem, normalizeQuestion,
-  typeCountsKeyOf, typeCountsViewOf, typeGroup, wrongSortList,
+  selectedChaptersOf, typeCountsKeyOf, typeCountsViewOf, typeGroup, wrongSortList,
 } from '../utils/quiz.js';
 import { useCatalogStore } from './catalog.js';
 import { useProgressStore } from './progress.js';
 import { useFiltersStore } from './filters.js';
+import { useTagsStore } from './tags.js';
 import { useUiStore } from './ui.js';
 import { getQuizHost } from './quizHost.js';
 import { getCollectionPolicy, matchesCollectionQuestion } from '../domain/collections.js';
@@ -53,7 +54,8 @@ export const useBankStore = defineStore('bank', {
       const st = s.st;
       let a = s.bank.items.slice();
       if (st.types.length) a = a.filter(q => st.types.includes(typeGroup(q)));
-      if (st.chapter) a = a.filter(q => q.chapter === st.chapter);
+      const chapters = selectedChaptersOf(st);
+      if (chapters.length) a = a.filter(q => chapters.includes(q.chapter));
       if (st.points && st.points.length) {
         const sel = st.points;
         a = a.filter(q => Array.isArray(q.points) && q.points.some(k => sel.includes(k)));
@@ -141,25 +143,38 @@ export const useBankStore = defineStore('bank', {
       const st = this.st;
       const coll = st.collection;
       const policy = getCollectionPolicy(coll);
-      const chapter = st.chapter || '';
-      const points = Array.isArray(st.points) ? st.points.slice().sort() : [];
+      const chapters = selectedChaptersOf(st).slice().sort();
+      const chapter = chapters.length === 1 ? chapters[0] : '';
+      const rawPoints = Array.isArray(st.points) ? st.points.slice().sort() : [];
+      // 后端 /questions 仅接受单值 chapter，多章节时用有效目录中对应章节的全部 points 做 OR 查询，保持 100% 后端兼容。
+      let queryPoints = rawPoints;
+      if (chapters.length > 1) {
+        const eff = useTagsStore().effectiveTags;
+        if (eff && Array.isArray(eff.points)) {
+          const chSet = new Set(chapters);
+          const chPts = eff.points.filter(p => chSet.has(p.chapter)).map(p => p.key);
+          queryPoints = rawPoints.length
+            ? rawPoints.filter(k => chPts.includes(k))
+            : Array.from(new Set(chPts)).sort();
+        }
+      }
       const desc = {
         subjectKey: key, collection: coll, types: (st.types || []).slice().sort(),
-        kw: this.filters.kw || '', chapter, points,
+        kw: this.filters.kw || '', chapter, chapters, points: rawPoints,
         order: st.order === 'rand' ? 'rand' : 'seq', seed: '', ids: [], exclude: [], hot: policy.queryMode === 'hot',
         empty: false, emptyReason: '', limit: PAGE_SIZE,
       };
       const params = { limit: PAGE_SIZE };
       if (desc.types.length) params.types = desc.types.join(',');
       if (desc.kw) params.kw = desc.kw;
-      if (desc.chapter) params.chapter = desc.chapter;
-      if (desc.points.length) params.points = desc.points.join(',');
+      if (chapters.length === 1) params.chapter = chapters[0];
+      if (queryPoints.length) params.points = queryPoints.join(',');
       if (policy.isWrongCollection) {
         const ids = this.wrongIdsFor(coll);
         desc.ids = ids;
         if (!ids.length) {
           desc.empty = true; desc.emptyReason = coll;
-          desc.sig = JSON.stringify([key, coll, desc.types, desc.kw, desc.chapter, desc.points, 'empty', ids, PAGE_SIZE]);
+          desc.sig = JSON.stringify([key, coll, desc.types, desc.kw, chapters, desc.points, 'empty', ids, PAGE_SIZE]);
           return { params: null, desc };
         }
         params.ids = ids.slice(0, MAX_FILTER_IDS).map(id => `${key}:${id}`).join(',');
@@ -181,7 +196,7 @@ export const useBankStore = defineStore('bank', {
           params.order = 'rand'; params.seed = desc.seed;
         } else params.order = 'seq';
       }
-      desc.sig = JSON.stringify([key, coll, desc.types, desc.kw, desc.chapter, desc.points, desc.order, desc.seed, desc.ids, desc.exclude, desc.hot, PAGE_SIZE]);
+      desc.sig = JSON.stringify([key, coll, desc.types, desc.kw, chapters, desc.points, desc.order, desc.seed, desc.ids, desc.exclude, desc.hot, PAGE_SIZE]);
       return { params, desc };
     },
     cancelBankLoad() {

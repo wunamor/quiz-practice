@@ -50,11 +50,19 @@
         </div>
       </div>
       <div id="tagFilter" class="tag-filter" :hidden="!tags.tagFilterVisible">
-        <label class="chapter-select-wrap" title="按章节筛选（单选）">章节
-          <select id="chapter" aria-label="章节筛选" :value="progress.st.chapter" @change="tags.setChapter($event.target.value)">
-            <option value="">全部章节</option>
-            <option v-for="c in tags.chapters" :key="c.key" :value="c.key">{{ c.name }}</option>
-          </select>
+        <label class="chapter-select-wrap" title="按章节筛选（可多选，不选=全部）">章节
+          <MultiSelectDropdown
+            control-id="chapter"
+            aria-label="章节筛选"
+            :model-value="tags.selectedChapters"
+            :options="chapterDropdownOptions"
+            placeholder="全部章节"
+            :max-visible-tags="1"
+            searchable="auto"
+            panel-min-width="280px"
+            panel-max-width="380px"
+            @update:model-value="tags.setChapters($event)"
+          />
         </label>
         <div class="point-picker">
           <div class="point-search-wrap">
@@ -104,6 +112,7 @@
 // 筛选面板：仅保留纯筛选条件（题型胶囊、集合/模式/顺序/排序、考纲章节与知识点）。
 // 刷题偏好、错题间隔重练与自动备份已独立至 PracticeSettingsDialog。
 import { computed, ref, watch } from 'vue';
+import MultiSelectDropdown from './MultiSelectDropdown.vue';
 import { ENABLE_EXAM_MODE, ENABLE_HOT_COLLECTION, TYPE_DEFS } from '../utils/constants.js';
 import { useQuizStore } from '../stores/quiz.js';
 import { useFiltersStore } from '../stores/filters.js';
@@ -122,6 +131,7 @@ const ui = useUiStore();
 
 const typeDefs = TYPE_DEFS;
 const groups = computed(() => tags.pointGroups.groups);
+const chapterDropdownOptions = computed(() => tags.chapters.map(c => ({ value: c.key, label: c.name })));
 // 错题排序只在启用 wrongSort 的错题集合且非随机顺序下显示；随机顺序时隐藏，避免与「随机顺序」语义冲突。
 const sortWrapVisible = computed(() =>
   getCollectionPolicy(progress.st.collection).useWrongSort && progress.st.order !== 'rand'

@@ -6,7 +6,7 @@
 import { defineStore } from 'pinia';
 import { getApiAdapter } from '../apis/index.js';
 import {
-  effectiveTagCatalog, groupTagPoints, normalizeTagCatalog, sanitizeTagState,
+  effectiveTagCatalog, groupTagPoints, normalizeTagCatalog, sanitizeTagState, selectedChaptersOf,
 } from '../utils/quiz.js';
 import { useCatalogStore } from './catalog.js';
 import { useProgressStore } from './progress.js';
@@ -40,6 +40,10 @@ export const useTagsStore = defineStore('tags', {
       const eff = s.effectiveTags;
       return eff ? eff.chapters.map(c => ({ key: c.key, name: c.name || c.key })) : [];
     },
+    // 当前已选章节 key 数组（兼容旧版 chapter 单值与新版 chapters 多选数组）。
+    selectedChapters(s) {
+      return selectedChaptersOf(s.st);
+    },
     // 无有效章节目录的科目隐藏标签筛选区。
     tagFilterVisible(s) {
       const eff = s.effectiveTags;
@@ -52,7 +56,9 @@ export const useTagsStore = defineStore('tags', {
       const chByKey = new Map(eff.chapters.map(c => [c.key, c.name || c.key]));
       const needle = (s.filters.pointSearch || '').trim().toLowerCase();
       const selected = new Set(Array.isArray(s.st.points) ? s.st.points : []);
-      const candidates = eff.points.filter(p => !s.st.chapter || p.chapter === s.st.chapter);
+      const chList = selectedChaptersOf(s.st);
+      const chSet = new Set(chList);
+      const candidates = eff.points.filter(p => !chSet.size || chSet.has(p.chapter));
       const allGroups = groupTagPoints(candidates);
       const merged = allGroups.some(g => g.keys.length > 1);
       const groups = (needle ? allGroups.filter(g => g.name.toLowerCase().includes(needle)
@@ -196,27 +202,37 @@ export const useTagsStore = defineStore('tags', {
     resetPointSearch() {
       this.filters.pointSearch = '';
     },
-    // 切换章节：清空知识点搜索并剔除跨章已选知识点，再回灌核心重置视图 / 落盘 / 重绘。
-    setChapter(value) {
+    // 切换章节（多选）：空数组等价「全部章节」，自动剔除跨章已选知识点并重置视图 / 落盘 / 重绘。
+    setChapters(values) {
       const eff = this.effectiveTags;
-      this.st.chapter = value || '';
+      const validSet = eff ? new Set(eff.chapters.map(c => c.key)) : null;
+      const raw = Array.isArray(values) ? values : (values ? [values] : []);
+      const next = Array.from(new Set(raw.filter(v => typeof v === 'string' && v && (!validSet || validSet.has(v)))));
+      this.st.chapters = next;
+      this.st.chapter = next.length === 1 ? next[0] : '';
       this.resetPointSearch();
-      if (eff && this.st.chapter) {
+      if (eff && next.length) {
+        const chSet = new Set(next);
         const pointChapter = new Map(eff.points.map(p => [p.key, p.chapter]));
-        this.st.points = (this.st.points || []).filter(k => pointChapter.get(k) === this.st.chapter);
+        this.st.points = (this.st.points || []).filter(k => chSet.has(pointChapter.get(k)));
       }
       const host = getQuizHost();
       if (host) { host.resetView(); host.save(); host.syncView(); }
     },
-    // 按知识点 key 列表整组选中 / 取消（仅保留当前章节内有效的 key），无实际变化返回 false。
+    // 兼容旧单值调用入口。
+    setChapter(value) {
+      this.setChapters(value ? [value] : []);
+    },
+    // 按知识点 key 列表整组选中 / 取消（仅保留当前选中章节内有效的 key），无实际变化返回 false。
     setPointsSelected(keys, add) {
       const eff = this.effectiveTags;
       const list = Array.isArray(keys) ? keys : [];
       if (!eff || !list.length) return false;
       const byKey = new Map(eff.points.map(p => [p.key, p]));
+      const chSet = new Set(selectedChaptersOf(this.st));
       const targets = list.filter(k => {
         const p = byKey.get(k);
-        return !!p && (!this.st.chapter || p.chapter === this.st.chapter);
+        return !!p && (!chSet.size || chSet.has(p.chapter));
       });
       if (!targets.length) return false;
       const cur = Array.isArray(this.st.points) ? this.st.points.slice() : [];

@@ -53,12 +53,19 @@ function settingsEqual(a, b) {
   return JSON.stringify(QuizCore.normalizeSettings(a)) === JSON.stringify(QuizCore.normalizeSettings(b));
 }
 
-// 从各科目已有存档（及旧共享标题键）合并迁移出一份全局配置，各分组按时间戳取最新。
+// 从各科目已有存档（及旧共享标题键）合并迁移出一份全局配置，各分组按时间戳取最新，并收集各科显式保存的简答对照模式。
 function migrateFromSubjects(storage, subjects) {
   let merged = QuizCore.normalizeSettings({});
   const keys = new Set();
+  const bySubject = {};
   (Array.isArray(subjects) ? subjects : []).forEach(s => {
-    if (s && s.key) keys.add(LS_PREFIX + s.key);
+    if (s && s.key) {
+      keys.add(LS_PREFIX + s.key);
+      const sRaw = readRawJson(storage, LS_PREFIX + s.key);
+      if (sRaw && sRaw.opts && (sRaw.opts.shortAnswerCheckMode === 'off' || +sRaw.opts.shortAnswerCheckModeAt > 0)) {
+        bySubject[s.key] = QuizCore.normalizeShortAnswerCheckMode(sRaw.opts.shortAnswerCheckMode, sRaw.opts.answerMode);
+      }
+    }
     if (s && s.name) keys.add(LS_PREFIX + s.name + ' · 期末刷题');
   });
   keys.add(LEGACY_SHARED_KEY);
@@ -74,6 +81,10 @@ function migrateFromSubjects(storage, subjects) {
       modeTipAt: raw.modeTipDismissed ? 1 : 0,
     });
   });
+  if (Object.keys(bySubject).length) {
+    merged.shortAnswerCheckBySubject = QuizCore.normalizeShortAnswerCheckBySubject(bySubject);
+    merged.shortAnswerCheckBySubjectAt = 1;
+  }
   return merged;
 }
 
@@ -123,7 +134,18 @@ export const useSettingsStore = defineStore('settings', {
     applyToState(st) {
       if (!st || typeof st !== 'object') return st;
       const s = this.ensureLoaded();
-      st.opts = Object.assign({}, s.opts);
+      const prevOpts = (st.opts && typeof st.opts === 'object') ? st.opts : {};
+      const prevModeAt = Number.isFinite(+prevOpts.shortAnswerCheckModeAt) ? Math.max(0, +prevOpts.shortAnswerCheckModeAt) : 0;
+      const nextOpts = QuizCore.stripSubjectOnlyOpts(s.opts);
+      // 保留单科独立的简答/填空自动对照配置，绝不被 global-settings 覆盖。
+      if (prevModeAt > 0 || prevOpts.shortAnswerCheckMode === 'off') {
+        nextOpts.shortAnswerCheckMode = QuizCore.normalizeShortAnswerCheckMode(prevOpts.shortAnswerCheckMode, prevOpts.answerMode);
+        nextOpts.shortAnswerCheckModeAt = prevModeAt;
+      } else {
+        nextOpts.shortAnswerCheckMode = QuizCore.normalizeShortAnswerCheckMode(undefined, nextOpts.answerMode);
+        nextOpts.shortAnswerCheckModeAt = 0;
+      }
+      st.opts = nextOpts;
       st.sync = Object.assign({}, s.sync);
       st.ui = s.ui ? { compact: !!s.ui.compact, modules: Object.assign({}, s.ui.modules), updatedAt: +s.ui.updatedAt || 0 } : null;
       st.modeTipDismissed = !!s.modeTipDismissed;
@@ -147,7 +169,9 @@ export const useSettingsStore = defineStore('settings', {
     },
     patchOpts(patch) {
       this.ensureLoaded();
-      this.data.opts = QuizCore.normalizeOpts(Object.assign({}, this.data.opts, patch || {}, { optsAt: Date.now() }));
+      this.data.opts = QuizCore.stripSubjectOnlyOpts(
+        QuizCore.normalizeOpts(Object.assign({}, this.data.opts, patch || {}, { optsAt: Date.now() }))
+      );
       this.commitLocalChange();
       return this.data.opts;
     },
@@ -185,6 +209,32 @@ export const useSettingsStore = defineStore('settings', {
       this.data.shortcutHelpAt = Date.now();
       this.commitLocalChange();
       return this.data.shortcutHelpDismissed;
+    },
+    // 按科目集中设置简答/填空自动对照模式，写入 global-settings.shortAnswerCheckBySubject 并触发同步。
+    setShortAnswerCheckForSubject(subjectKey, mode) {
+      this.ensureLoaded();
+      const key = typeof subjectKey === 'string' ? subjectKey.trim() : '';
+      if (!key) return '';
+      const normalized = QuizCore.normalizeShortAnswerCheckMode(mode, 'lenient');
+      this.data.shortAnswerCheckBySubject = QuizCore.normalizeShortAnswerCheckBySubject(
+        Object.assign({}, this.data.shortAnswerCheckBySubject, { [key]: normalized })
+      );
+      this.data.shortAnswerCheckBySubjectAt = Date.now();
+      this.commitLocalChange();
+      return normalized;
+    },
+    // 批量设置指定科目列表的简答/填空自动对照模式。
+    setShortAnswerCheckForAllSubjects(subjectKeys, mode) {
+      this.ensureLoaded();
+      const keys = Array.isArray(subjectKeys) ? subjectKeys.filter(k => typeof k === 'string' && k.trim()) : [];
+      if (!keys.length) return this.data.shortAnswerCheckBySubject;
+      const normalized = QuizCore.normalizeShortAnswerCheckMode(mode, 'lenient');
+      const next = Object.assign({}, this.data.shortAnswerCheckBySubject);
+      keys.forEach(k => { next[k.trim()] = normalized; });
+      this.data.shortAnswerCheckBySubject = QuizCore.normalizeShortAnswerCheckBySubject(next);
+      this.data.shortAnswerCheckBySubjectAt = Date.now();
+      this.commitLocalChange();
+      return this.data.shortAnswerCheckBySubject;
     },
     // 记录登录后首轮静默 global-settings 同步 Promise，供 QuizView 在不阻塞答题的前提下等待结果。
     trackInitialSync(promise) {

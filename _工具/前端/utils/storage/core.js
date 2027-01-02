@@ -199,9 +199,69 @@ const global = globalThis;
     };
   }
 
+  // 规范化单科独立的简答/填空自动对照模式：'off' | 'loose' | 'strict'。
+  // 兼容旧值 'lenient' -> 'loose'；缺失时从旧字段 answerMode 平滑迁移（默认 'loose'）。
+  function normalizeShortAnswerCheckMode(rawMode, fallbackAnswerMode) {
+    if (rawMode === 'off' || rawMode === 'loose' || rawMode === 'strict') return rawMode;
+    if (rawMode === 'lenient') return 'loose';
+    return fallbackAnswerMode === 'strict' ? 'strict' : 'loose';
+  }
+
+  // 未显式配置时的科目默认简答/填空自动对照模式：英语科目默认 'strict'，其余所有科目默认 'off'。
+  function defaultShortAnswerCheckModeForSubject(subjectKey, subjectName) {
+    const k = typeof subjectKey === 'string' ? subjectKey.trim().toLowerCase() : '';
+    const n = typeof subjectName === 'string' ? subjectName : '';
+    if (k === 'english' || n.includes('英语')) return 'strict';
+    return 'off';
+  }
+
+  // 统一解析某科目的生效简答/填空自动对照模式（单一真源，供设置下拉与管理表格共用）：
+  // 1) global-settings.shortAnswerCheckBySubject[subjectKey]（最高优先级）
+  // 2) 旧版按科目显式保存的 st.opts.shortAnswerCheckMode（shortAnswerCheckModeAt > 0 或显式 'off'）
+  // 3) 科目默认回退（英语 -> 'strict'，其余 -> 'off'）
+  function resolveShortAnswerCheckMode(subjectKey, subjectName, bySubjectMap, subjectOpts) {
+    const fallback = defaultShortAnswerCheckModeForSubject(subjectKey, subjectName);
+    const key = typeof subjectKey === 'string' ? subjectKey.trim() : '';
+    if (key && bySubjectMap && typeof bySubjectMap === 'object'
+      && Object.prototype.hasOwnProperty.call(bySubjectMap, key)) {
+      return normalizeShortAnswerCheckMode(bySubjectMap[key], fallback);
+    }
+    if (subjectOpts && typeof subjectOpts === 'object') {
+      const modeAt = Number.isFinite(+subjectOpts.shortAnswerCheckModeAt) ? Math.max(0, +subjectOpts.shortAnswerCheckModeAt) : 0;
+      if (modeAt > 0 || subjectOpts.shortAnswerCheckMode === 'off') {
+        return normalizeShortAnswerCheckMode(subjectOpts.shortAnswerCheckMode, subjectOpts.answerMode);
+      }
+    }
+    return fallback;
+  }
+
+  const SUBJECT_KEY_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+  // 规范化 global-settings 中按科目 ID 存储的简答/填空自动对照映射表。
+  function normalizeShortAnswerCheckBySubject(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    Object.keys(raw).forEach(key => {
+      if (UNSAFE_OBJ_KEYS.has(key) || !SUBJECT_KEY_RE.test(key)) return;
+      const v = raw[key];
+      if (v === 'off' || v === 'loose' || v === 'strict') out[key] = v;
+      else if (v === 'lenient') out[key] = 'loose';
+    });
+    return out;
+  }
+
+  // 剔除只允许按科目独立保存的配置字段，确保绝不进入 global-settings 本地存储或云同步。
+  function stripSubjectOnlyOpts(opts) {
+    const out = Object.assign({}, opts);
+    delete out.shortAnswerCheckMode;
+    delete out.shortAnswerCheckModeAt;
+    return out;
+  }
+
   // 刷题行为配置：「答对后自动移出错题集」「选项乱序」「英语自动读单词」开关默认开启，「自动读句子」默认关闭；填空判定模式默认宽松。
   // 错题间隔重练支持按集合多选（默认剩余错题 + 剩余题，空数组=关闭）、基数 B=6 题、答对倍增 n=2、最多重练 2 次（1–5）。
   // 兼容旧字段 requeueScope：未提供 requeueCollections 时自动映射。
+  // shortAnswerCheckMode / shortAnswerCheckModeAt 为按科目独立配置（绝不进入 global-settings）。
   function normalizeOpts(raw) {
     const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
     const rqBase = Number(src.requeueBase);
@@ -220,9 +280,12 @@ const global = globalThis;
     const derivedScope = cols.length === 0 ? 'off'
       : cols.length === REQUEUE_COLLECTION_KEYS.length ? 'all'
       : 'wrongRemain';
+    const answerMode = src.answerMode === 'strict' ? 'strict' : 'lenient';
     return {
       dropWrongOnCorrect: typeof src.dropWrongOnCorrect === 'boolean' ? src.dropWrongOnCorrect : true,
-      answerMode: src.answerMode === 'strict' ? 'strict' : 'lenient',
+      answerMode,
+      shortAnswerCheckMode: normalizeShortAnswerCheckMode(src.shortAnswerCheckMode, answerMode),
+      shortAnswerCheckModeAt: Number.isFinite(+src.shortAnswerCheckModeAt) ? Math.max(0, +src.shortAnswerCheckModeAt) : 0,
       shuffleOptions: typeof src.shuffleOptions === 'boolean' ? src.shuffleOptions : true,
       autoSpeakWord: typeof src.autoSpeakWord === 'boolean' ? src.autoSpeakWord : true,
       autoSpeakSentence: typeof src.autoSpeakSentence === 'boolean' ? src.autoSpeakSentence : false,
@@ -275,8 +338,11 @@ const global = globalThis;
       collection: ['all', 'remain', 'wrong', 'wrongRemain', 'hot'].includes(src.collection) ? src.collection : 'all',
       mode: ['mem', 'quiz', 'exam'].includes(src.mode) ? src.mode : 'mem',
       kw: typeof src.kw === 'string' ? src.kw : '',
-      // 章节筛选为单值；知识点筛选为多选数组，过滤非法 key 并去重（顺序保留）。
-      chapter: typeof src.chapter === 'string' && CHAPTER_KEY_RE.test(src.chapter) ? src.chapter : '',
+      // 章节筛选支持多选 chapters 数组（同时兼容旧单值 chapter）；知识点筛选为多选数组，过滤非法 key 并去重（顺序保留）。
+      chapter: '',
+      chapters: Array.isArray(src.chapters)
+        ? Array.from(new Set(src.chapters.filter(c => typeof c === 'string' && CHAPTER_KEY_RE.test(c))))
+        : (typeof src.chapter === 'string' && CHAPTER_KEY_RE.test(src.chapter) ? [src.chapter] : []),
       points: Array.isArray(src.points)
         ? Array.from(new Set(src.points.filter(p => typeof p === 'string' && POINT_KEY_RE.test(p))))
         : [],
@@ -297,6 +363,7 @@ const global = globalThis;
       // 自动备份设置（开关/间隔/快照份数/最近备份时间）。
       sync: normalizeSync(src.sync),
     };
+    s.chapter = s.chapters.length === 1 ? s.chapters[0] : '';
     migrateLegacyWrong(src, s);
     normalizeAttempts(s);
     return s;
@@ -334,10 +401,11 @@ const global = globalThis;
     });
   }
 
-  // 是否已有真实学习数据（作答次数、错题或用户改过的界面配置），用于判断首次同步要不要上传。
+  // 是否已有真实学习数据（作答次数、错题、草稿、界面配置或本科目独立简答对照配置），用于判断首次同步要不要上传。
   function hasData(s) {
     return !!(s && (Object.keys(s.attempts || {}).length > 0 || Object.keys(s.wrong || {}).length > 0
-      || Object.keys(s.notes || {}).length > 0 || (s.ui && +s.ui.updatedAt > 0)));
+      || Object.keys(s.notes || {}).length > 0 || (s.ui && +s.ui.updatedAt > 0)
+      || (s.opts && +s.opts.shortAnswerCheckModeAt > 0)));
   }
 
   // 手动计算 UTF-8 字节数，避免依赖 TextEncoder（旧浏览器 / 假 DOM 测试环境没有）。
@@ -410,13 +478,14 @@ const global = globalThis;
 
   // 全局共用配置（跨所有科目共享，并单独走 global-settings 云记录同步）。
   // uiAt 独立记录界面配置的最后修改时间（含「恢复默认」置 null），避免旧设备覆盖重置操作。
+  // shortAnswerCheckBySubject 按科目 ID 集中存储简答/填空自动对照模式，仍严格剔除单科 opts 旧字段。
   function normalizeSettings(raw) {
     const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
     const ui = normalizeUi(src.ui);
     const uiAt = Number.isFinite(+src.uiAt) ? Math.max(0, +src.uiAt) : (ui ? ui.updatedAt : 0);
     return {
       version: 1,
-      opts: normalizeOpts(src.opts),
+      opts: stripSubjectOnlyOpts(normalizeOpts(src.opts)),
       sync: normalizeSync(src.sync),
       ui,
       uiAt,
@@ -424,6 +493,8 @@ const global = globalThis;
       modeTipAt: Number.isFinite(+src.modeTipAt) ? Math.max(0, +src.modeTipAt) : 0,
       shortcutHelpDismissed: !!src.shortcutHelpDismissed,
       shortcutHelpAt: Number.isFinite(+src.shortcutHelpAt) ? Math.max(0, +src.shortcutHelpAt) : 0,
+      shortAnswerCheckBySubject: normalizeShortAnswerCheckBySubject(src.shortAnswerCheckBySubject),
+      shortAnswerCheckBySubjectAt: Number.isFinite(+src.shortAnswerCheckBySubjectAt) ? Math.max(0, +src.shortAnswerCheckBySubjectAt) : 0,
     };
   }
 
@@ -436,7 +507,9 @@ const global = globalThis;
       || (+s.modeTipAt > 0)
       || s.modeTipDismissed
       || (+s.shortcutHelpAt > 0)
-      || s.shortcutHelpDismissed);
+      || s.shortcutHelpDismissed
+      || (+s.shortAnswerCheckBySubjectAt > 0)
+      || Object.keys(s.shortAnswerCheckBySubject || {}).length > 0);
   }
 
   // 按各分组时间戳独立取较新值，避免在手机改界面、在电脑改乱序开关时互相覆盖。
@@ -467,9 +540,17 @@ const global = globalThis;
     } else if (a.shortcutHelpAt === 0 && b.shortcutHelpAt === 0) {
       shortcutHelpDismissed = a.shortcutHelpDismissed || b.shortcutHelpDismissed;
     }
+    let shortAnswerCheckBySubject = Object.assign({}, a.shortAnswerCheckBySubject);
+    let shortAnswerCheckBySubjectAt = a.shortAnswerCheckBySubjectAt;
+    if (b.shortAnswerCheckBySubjectAt > a.shortAnswerCheckBySubjectAt) {
+      shortAnswerCheckBySubject = Object.assign({}, a.shortAnswerCheckBySubject, b.shortAnswerCheckBySubject);
+      shortAnswerCheckBySubjectAt = b.shortAnswerCheckBySubjectAt;
+    } else if (a.shortAnswerCheckBySubjectAt === b.shortAnswerCheckBySubjectAt) {
+      shortAnswerCheckBySubject = Object.assign({}, b.shortAnswerCheckBySubject, a.shortAnswerCheckBySubject);
+    }
     return {
       version: 1,
-      opts: pickNewerOpts(a.opts, b.opts),
+      opts: stripSubjectOnlyOpts(pickNewerOpts(a.opts, b.opts)),
       sync: pickNewerSync(a.sync, b.sync),
       ui,
       uiAt,
@@ -477,6 +558,8 @@ const global = globalThis;
       modeTipAt,
       shortcutHelpDismissed,
       shortcutHelpAt,
+      shortAnswerCheckBySubject,
+      shortAnswerCheckBySubjectAt,
     };
   }
 
@@ -490,7 +573,17 @@ const global = globalThis;
       out.attempts[id] = mergeAttempt(a.attempts[id], b.attempts[id]);
     });
     // 先定行为配置：规则 2 的错题丢弃策略依赖合并后的 dropWrongOnCorrect。
+    // shortAnswerCheckMode 为按科目独立字段，按 shortAnswerCheckModeAt 单独取较新值，避免被全局 optsAt 覆盖。
     out.opts = pickNewerOpts(a.opts, b.opts);
+    const localModeAt = Number.isFinite(+a.opts.shortAnswerCheckModeAt) ? Math.max(0, +a.opts.shortAnswerCheckModeAt) : 0;
+    const cloudModeAt = Number.isFinite(+b.opts.shortAnswerCheckModeAt) ? Math.max(0, +b.opts.shortAnswerCheckModeAt) : 0;
+    if (cloudModeAt > localModeAt) {
+      out.opts.shortAnswerCheckMode = b.opts.shortAnswerCheckMode;
+      out.opts.shortAnswerCheckModeAt = cloudModeAt;
+    } else {
+      out.opts.shortAnswerCheckMode = a.opts.shortAnswerCheckMode;
+      out.opts.shortAnswerCheckModeAt = localModeAt;
+    }
     // 2) wrong / right：任一端已标记「会」就算已掌握；错题条目是否随答对丢弃取决于设置开关
     out.wrong = {};
     out.right = {};
@@ -628,7 +721,9 @@ const global = globalThis;
   }
 
   export const QuizCore = {
-    TYPE_DEFS, UI_MODULE_KEYS, objCopy, normalizeUi, normalizeAiOpts, normalizeOpts, normalizeSync, normalizeState,
+    TYPE_DEFS, UI_MODULE_KEYS, objCopy, normalizeUi, normalizeAiOpts,
+    normalizeShortAnswerCheckMode, defaultShortAnswerCheckModeForSubject, resolveShortAnswerCheckMode,
+    normalizeShortAnswerCheckBySubject, stripSubjectOnlyOpts, normalizeOpts, normalizeSync, normalizeState,
     normalizeSettings, hasSettingsData, mergeSettings, hasData,
     utf8ByteLength, stateSizeBytes, mergeStates, SNAP_MAX, SNAP_MIN, createSnapshotStore,
   };

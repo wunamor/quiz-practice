@@ -471,12 +471,14 @@
       "explainSource": "AI整理"
     },
     "作业-09-56086914::214438089": {
-      "explain": "本题为流程控制（顺序、选择、循环）实验，原答案记录为分题截图框架。复习重点是熟练区分 if-elif-else 分支与 for/while 循环的适用场景，掌握 break/continue 控制跳转以及循环边界 range(start, stop, step) 的左闭右开规则。",
-      "explainSource": "AI整理"
+      "explain": "本题为流程控制（顺序、选择、循环）实验，复习重点是熟练区分 if-elif-else 分支与 for/while 循环的适用场景，掌握 break/continue 控制跳转以及循环边界 range(start, stop, step) 的左闭右开规则。",
+      "explainSource": "AI整理",
+      "source_note": "原答案记录为分题截图框架。"
     },
     "作业-09-57417734::214438079": {
-      "explain": "原页未提供参考答案。本题面向 Python 正则表达式（re 模块）基础实验，复习应掌握四类核心内容：常用元字符（. ^ $ * + ? [] | ()）、反斜杠转义与原始字符串 r''、核心函数（re.match、re.search、re.findall、re.sub、re.split）的区别，以及分组提取写法。",
-      "explainSource": "AI整理"
+      "explain": "本题面向 Python 正则表达式（re 模块）基础实验，复习应掌握四类核心内容：常用元字符（. ^ $ * + ? [] | ()）、反斜杠转义与原始字符串 r''、核心函数（re.match、re.search、re.findall、re.sub、re.split）的区别，以及分组提取写法。",
+      "explainSource": "AI整理",
+      "source_note": "原页未提供参考答案。"
     },
     "作业-10-58314781::214438087": {
       "explain": "本题为 Pandas 数据清洗与整合综合实验，答案以代码与华北/华东销售数据附件提交。复习重点涵盖：read_csv/to_csv 读写、concat 纵向拼接与 merge 按键合并、groupby 分组汇总、astype 转类型、duplicated/drop_duplicates 去重、replace/map 替换映射及 cut 离散化分箱。",

@@ -24,6 +24,20 @@ export const useProgressStore = defineStore('progress', {
   getters: {
     dropWrongOnCorrect: s => !(s.st.opts && s.st.opts.dropWrongOnCorrect === false),
     answerMode: s => (s.st.opts && s.st.opts.answerMode === 'strict' ? 'strict' : 'lenient'),
+    // 按科目独立的简答/填空自动对照模式：
+    // 1) global-settings.shortAnswerCheckBySubject[activeKey] 优先
+    // 2) 回退旧版显式保存的 st.opts.shortAnswerCheckMode
+    // 3) 默认：英语科目 -> 'strict'，其余科目 -> 'off'
+    shortAnswerCheckMode: s => {
+      const catalog = useCatalogStore();
+      const subj = catalog.activeSubject;
+      return QuizCore.resolveShortAnswerCheckMode(
+        catalog.activeKey,
+        subj ? subj.name : '',
+        useSettingsStore().data.shortAnswerCheckBySubject,
+        s.st.opts,
+      );
+    },
     // 选项乱序默认开启；旧存档没有该字段时按 true 处理。
     shuffleOptions: s => !(s.st.opts && s.st.opts.shuffleOptions === false),
     // 英语自动发音：默认仅自动读单词，句子默认不自动读。

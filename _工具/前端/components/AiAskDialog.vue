@@ -115,23 +115,23 @@
             </li>
           </ul>
           <div class="ai-q-preview-meta">
-            <AnswerDiffView
-              v-if="qPreview.answerDiff"
-              :diff="qPreview.answerDiff"
+            <AnswerAnalysisView
               compact
-              show-ref-on-exact
-              user-label="我的作答"
-              ref-label="参考答案"
-              :header-text="qPreview.diffHeader"
-              data-ui="aiAnswerDiff"
+              readonly
+              show-diff-in-answer
+              show-user-answer
+              answer-label="参考答案"
+              :answer-text="qPreview.answer"
+              :user-answer="qPreview.userAnswer"
+              :has-user-answer="qPreview.hasUserAnswer"
+              :answer-diff="qPreview.answerDiff"
+              :diff-header="qPreview.diffHeader"
+              :check-mode="progress.shortAnswerCheckMode"
+              :explain-text="qPreview.explain"
+              :explain-source-text="qPreview.explainSourceText"
+              :sources="qPreview.sources"
+              :note="qPreview.note"
             />
-            <template v-else>
-              <div class="ai-q-preview-line"><strong>参考答案：</strong><MarkdownView :content="qPreview.answer" variant="compact" /></div>
-              <div v-if="qPreview.hasUserAnswer" class="ai-q-preview-line"><strong>我的作答：</strong>{{ qPreview.userAnswer }}</div>
-            </template>
-          </div>
-          <div v-if="qPreview.explain" class="ai-q-preview-explain">
-            <strong>解析：</strong><MarkdownView :content="qPreview.explain" variant="compact" />
           </div>
         </aside>
 
@@ -295,12 +295,12 @@
  * 切题会话隔离与一键改用浏览器打开兜底。
  */
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
-import AnswerDiffView from './AnswerDiffView.vue';
+import AnswerAnalysisView from './AnswerAnalysisView.vue';
 import MarkdownView from './MarkdownView.vue';
 import { API_AI_PRESETS, API_PRESET_GROUPS, getApiAiPreset, isValidApiPlatformId } from '../domain/aiPresets.js';
 import { buildQuestionPromptContext } from '../utils/aiPrompt.js';
 import { buildAnswerDiff, shouldShowCompactAnswerDiff } from '../utils/diff.js';
-import { answerModeName, displayOptions } from '../utils/quiz.js';
+import { answerModeName, answerNoteText, displayOptions } from '../utils/quiz.js';
 import { copyText } from '../utils/backup.js';
 import { useAiStore } from '../stores/ai.js';
 import { useCatalogStore } from '../stores/catalog.js';
@@ -336,6 +336,9 @@ const qPreview = computed(() => {
       userAnswer: '',
       hasUserAnswer: false,
       explain: '',
+      explainSourceText: '',
+      sources: '',
+      note: '',
       answerDiff: null,
       diffHeader: '',
     };
@@ -364,8 +367,9 @@ const qPreview = computed(() => {
   const hasUserAnswer = !!(ctx.userAnswer && ctx.userAnswer !== '尚未作答');
   let answerDiff = null;
   let diffHeader = '';
-  if (hasUserAnswer && q.answer && shouldShowCompactAnswerDiff(q, ctx.userAnswer, q.answer, subjectKey)) {
-    const mode = progress.answerMode === 'strict' ? 'strict' : 'lenient';
+  const checkMode = progress.shortAnswerCheckMode;
+  if (hasUserAnswer && q.answer && checkMode !== 'off' && shouldShowCompactAnswerDiff(q, ctx.userAnswer, q.answer, subjectKey)) {
+    const mode = checkMode === 'strict' ? 'strict' : 'lenient';
     const rawDiff = buildAnswerDiff(ctx.userAnswer, q.answer, mode);
     if (rawDiff) {
       const modeLabel = answerModeName(mode);
@@ -384,6 +388,9 @@ const qPreview = computed(() => {
     userAnswer: ctx.userAnswer || '',
     hasUserAnswer,
     explain: (ctx.explain && ctx.explain !== '无') ? ctx.explain : '',
+    explainSourceText: q.explainSource ? `（${q.explainSource}）` : '',
+    sources: Array.isArray(q.sources) ? q.sources.join(' , ') : '',
+    note: answerNoteText(q) || '',
     answerDiff,
     diffHeader,
   };

@@ -147,6 +147,12 @@ export const useUiStore = defineStore('ui', {
       return true;
     },
     closePracticeModal() { this.closeModal('practice'); },
+    openShortCheckModal() {
+      if (!this.openModal('short-check')) return false;
+      this.focusEl('shortCheckClose');
+      return true;
+    },
+    closeShortCheckModal() { this.closeModal('short-check'); },
     openAiSettingsModal() {
       if (!this.openModal('ai-settings')) return false;
       this.focusEl('aiSettingsClose');

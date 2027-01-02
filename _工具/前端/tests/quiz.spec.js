@@ -178,6 +178,7 @@ describe('判题、判题锁与导航', () => {
   });
 
   it('剩余题填空题与错题集答对后同样保持判题锁', async () => {
+    quiz.setShortAnswerCheckMode('loose');
     quiz.setCollection('remain');
     quiz.setTypeChecked('short', true);
     await whenIdle();
@@ -234,6 +235,7 @@ describe('判题、判题锁与导航', () => {
   });
 
   it('填空题自动判定 + 草稿落盘 + 判定后只读', async () => {
+    quiz.setShortAnswerCheckMode('loose');
     quiz.setKeyword('填空');
     await whenIdle();
     const q = quiz.currentQuestion;
@@ -249,7 +251,7 @@ describe('判题、判题锁与导航', () => {
   });
 
   it('严格模式下大小写与标点不再被忽略', async () => {
-    quiz.setAnswerMode('strict');
+    quiz.setShortAnswerCheckMode('strict');
     quiz.setKeyword('填空');
     await whenIdle();
     const q = quiz.currentQuestion;
@@ -259,7 +261,7 @@ describe('判题、判题锁与导航', () => {
     quiz.judgeBlank(q, 'Communicative');
     expect(quiz.st.attempts[q.id].total).toBe(tries);
     // 解锁后换宽松模式：忽略大小写与标点
-    quiz.setAnswerMode('lenient');
+    quiz.setShortAnswerCheckMode('loose');
     quiz.judgeReset();
     quiz.judgeBlank(q, 'COMMUNICATIVE。');
     expect(quiz.filters.verdict.ok).toBe(true);
@@ -623,6 +625,7 @@ describe('错题集会话保留回归', () => {
   });
 
   it('剩余错题填空题做对后保留，重载查询仍显式带回该题', async () => {
+    quiz.setShortAnswerCheckMode('loose');
     const progress = useProgressStore();
     const filters = useFiltersStore();
     const blank = quiz.poolList.find(q => q.type === 'blank');
