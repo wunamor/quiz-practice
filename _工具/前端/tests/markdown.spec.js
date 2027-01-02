@@ -8,8 +8,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import MarkdownView from '../components/MarkdownView.vue';
+import MathFormula from '../components/MathFormula.vue';
 import { parseMarkdownBlocks, parseMarkdownInline, sanitizeMarkdownImageUrl, sanitizeMarkdownUrl } from '../utils/markdownAst.js';
 
 describe('utils/markdownAst', () => {
@@ -274,9 +275,111 @@ describe('MarkdownView.vue 渲染与安全静态断言', () => {
     expect(symWrap.find('code.inline-code').text()).toBe('$\\rightarrow$');
   });
 
+  it('数学公式 AST 解析：支持块级 $$...$$ / \\[...\\]、行内 $...$ / \\(...\\) 与防误伤规则', () => {
+    // 1) 行内公式
+    const inline = parseMarkdownInline('箭头 $\\rightarrow$，复杂度 $O(n \\log n)$，括号 \\(\\alpha + \\beta\\)');
+    const mathNodes = inline.filter(n => n.type === 'math');
+    expect(mathNodes).toEqual([
+      { type: 'math', expr: '\\rightarrow', raw: '$\\rightarrow$', fallback: '→' },
+      { type: 'math', expr: 'O(n \\log n)', raw: '$O(n \\log n)$' },
+      { type: 'math', expr: '\\alpha + \\beta', raw: '\\(\\alpha + \\beta\\)' },
+    ]);
+
+    // 2) 块级公式（单行 / 多行）
+    const blocks = parseMarkdownBlocks([
+      '$$\\frac{a}{b}$$',
+      '',
+      '$$',
+      'a^2 + b^2 = c^2',
+      '$$',
+      '',
+      '\\[\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}\\]',
+      '',
+      '\\[',
+      '\\begin{pmatrix}1 & 2 \\\\ 3 & 4\\end{pmatrix}',
+      '\\]',
+    ].join('\n'));
+    expect(blocks.map(b => b.type)).toEqual(['mathBlock', 'mathBlock', 'mathBlock', 'mathBlock']);
+    expect(blocks[0].expr).toBe('\\frac{a}{b}');
+    expect(blocks[1].expr).toBe('a^2 + b^2 = c^2');
+    expect(blocks[2].expr).toBe('\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}');
+    expect(blocks[3].expr).toBe('\\begin{pmatrix}1 & 2 \\\\ 3 & 4\\end{pmatrix}');
+
+    // 3) 防误伤：价格、转义 \$、空白边界、右 $ 后跟数字、行内代码、代码块、流式未闭合
+    const priceNodes = parseMarkdownInline('价格 $10 to $20，区间 $10-$20，空格 $ a+b $，数字 $x$5，转义 \\$100，代码 `$PATH` 与 `$\\rightarrow$`');
+    expect(priceNodes.some(n => n.type === 'math')).toBe(false);
+    expect(priceNodes.filter(n => n.type === 'code').map(n => n.text)).toEqual(['$PATH', '$\\rightarrow$']);
+    const plainPrice = priceNodes.filter(n => n.type === 'text').map(n => n.text).join('');
+    expect(plainPrice).toContain('$10 to $20');
+    expect(plainPrice).toContain('$10-$20');
+    expect(plainPrice).toContain('$ a+b $');
+    expect(plainPrice).toContain('$x$5');
+    expect(plainPrice).toContain('转义 $100');
+
+    // 代码块内不解析公式
+    const codeBlocks = parseMarkdownBlocks('```bash\necho $$PATH\necho $HOME\n```');
+    expect(codeBlocks).toHaveLength(1);
+    expect(codeBlocks[0].type).toBe('code');
+    expect(codeBlocks[0].raw).toContain('$$PATH');
+
+    // 流式未闭合公式保持原文不崩溃
+    const streamBlocks = parseMarkdownBlocks('推导：\n$$\n\\frac{a}{b}\n\n\\[x + 1\n\n行内 $O(n \\log n 和 \\(\\alpha + \\beta');
+    expect(streamBlocks.some(b => b.type === 'mathBlock')).toBe(false);
+    const streamInline = parseMarkdownInline('行内 $O(n \\log n 和 \\(\\alpha + \\beta');
+    expect(streamInline.some(n => n.type === 'math')).toBe(false);
+  });
+
+  it('KaTeX 懒加载组件渲染、流式/语法错误兜底、trust:false 与主题样式契约', async () => {
+    const md = [
+      '复杂度 $O(n \\log n)$，括号公式 \\(x^2 + 1\\)，箭头 $\\rightarrow$',
+      '',
+      '$$\\frac{a}{b}$$',
+      '',
+      '\\[E = mc^2\\]',
+      '',
+      '非法语法 $\\frac{1}{$',
+      '',
+      '危险命令 $\\href{javascript:alert(1)}{click}$',
+      '',
+      '价格 $10 to $20，代码 `$PATH`',
+    ].join('\n');
+    const wrap = mount(MarkdownView, { props: { content: md, variant: 'chat' } });
+    // 等待动态 import('katex') 完成
+    await flushPromises();
+    await new Promise(r => setTimeout(r, 30));
+    await flushPromises();
+
+    const formulas = wrap.findAllComponents(MathFormula);
+    expect(formulas.length).toBe(7);
+    expect(wrap.findAll('.md-math-block .katex-display').length).toBe(2);
+    // 4 个合法行内公式渲染为 .katex，1 个非法语法公式由 throwOnError: false 渲染为 .katex-error 不崩溃
+    expect(wrap.findAll('.md-math-inline .katex').length).toBe(4);
+    expect(wrap.findAll('.md-math-inline .katex-error').length).toBe(1);
+    // trust: false 运行时验证：禁止渲染 javascript: 链接
+    expect(wrap.find('a[href^="javascript:"]').exists()).toBe(false);
+    // 普通价格与代码未被误伤
+    expect(wrap.text()).toContain('价格 $10 to $20');
+    expect(wrap.find('code.inline-code').text()).toBe('$PATH');
+
+    // 显式核查 MathFormula 渲染选项含 trust: false / throwOnError: false / strict: 'ignore' 与动态 import
+    const mathSrc = readFileSync(path.resolve(process.cwd(), 'components', 'MathFormula.vue'), 'utf8');
+    expect(mathSrc).toMatch(/import\(\s*['"]katex['"]\s*\)/);
+    expect(mathSrc).toMatch(/import\(\s*['"]katex\/dist\/katex\.min\.css['"]\s*\)/);
+    expect(mathSrc).toMatch(/throwOnError:\s*false/);
+    expect(mathSrc).toMatch(/trust:\s*false/);
+    expect(mathSrc).toMatch(/strict:\s*['"]ignore['"]/);
+
+    // 主题与防溢出样式契约
+    const mdCss = readFileSync(path.resolve(process.cwd(), 'styles', 'markdown.css'), 'utf8');
+    expect(mdCss).toMatch(/\.md-math-block\s*\{[^}]*max-width:\s*100%[^}]*overflow-x:\s*auto[^}]*text-align:\s*center[^}]*color:\s*inherit[^}]*font-size:\s*inherit/s);
+    expect(mdCss).toMatch(/\.md-math-inline\s*\{[^}]*color:\s*inherit[^}]*font-size:\s*inherit/s);
+  });
+
   it('Markdown 与接入组件严格零 v-html', () => {
     const files = [
       ['utils', 'markdownAst.js'],
+      ['components', 'MathFormula.vue'],
+      ['components', 'MarkdownInlineNodes.vue'],
       ['components', 'MarkdownView.vue'],
       ['components', 'AnswerDiffView.vue'],
       ['components', 'AiAskDialog.vue'],

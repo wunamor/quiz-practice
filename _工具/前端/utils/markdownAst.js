@@ -1,13 +1,15 @@
 /**
  * 纯函数只读 Markdown AST 解析器（零 DOM 依赖、零 HTML 字符串拼接）。
  * 支持常用只读语法：
- * - 块级：标题（#～####）、段落与软换行、围栏代码块、无序列表（- / * / •）、
- *   有序列表（1.）、引用块（>）、分割线（---）、基础表格；
- * - 行内：加粗（**...**）、行内代码（`...`）、安全链接（仅放行 http:/https:/mailto: 及站内相对路径）、安全图片（仅放行 http:/https: 及站内相对路径）。
+ * - 块级：标题（#～####）、段落与软换行、围栏代码块、块级数学公式（$$...$$ / \[...\]）、
+ *   无序列表（- / * / •）、有序列表（1.）、引用块（>）、分割线（---）、基础表格；
+ * - 行内：加粗（**...**）、斜体（*...*）、行内代码（`...`）、行内数学公式（$...$ / \(...\)）、
+ *   安全链接（仅放行 http:/https:/mailto: 及站内相对路径）、安全图片（仅放行 http:/https: 及站内相对路径）。
  *
  * 防误解析守卫：
  * - 不解析单下划线 _xxx_ 斜体（保护 user_id 等代码标识符）；
- * - 未闭合的 ** / ` 原样保留为纯文本（保护数学乘号 2 ** 3 等）。
+ * - 未闭合的 ** / ` / $ / $$ / \( / \[ 原样保留为纯文本（保护数学乘号 2 ** 3 与流式输出）；
+ * - 行内 $...$ 不跨行、左 $ 后非空白、右 $ 前非空白且右 $ 后不紧跟数字，避免误伤 $10 to $20 等价格。
  */
 import { tokenizeCode } from './rich.js';
 
@@ -24,6 +26,9 @@ const UL_RE = /^ {0,3}[-*•][ \t]+(.+)$/;
 const OL_RE = /^ {0,3}(\d+)\.[ \t]+(.+)$/;
 const TABLE_SEP_RE = /^ {0,3}\|?[ \t]*:?-{2,}:?[ \t]*(?:\|[ \t]*:?-{2,}:?[ \t]*)+\|?[ \t]*$/;
 const MAX_NEST_DEPTH = 6;
+
+const BLOCK_DOLLAR_OPEN_RE = /^ {0,3}\$\$(.*)$/;
+const BLOCK_BRACKET_OPEN_RE = /^ {0,3}\\\[(.*)$/;
 
 const LATEX_SYMBOL_MAP = Object.freeze({
   '\\rightarrow': '→',
@@ -44,7 +49,125 @@ const LATEX_SYMBOL_MAP = Object.freeze({
   '\\ne': '≠',
   '\\approx': '≈',
 });
-const INLINE_LATEX_SYMBOL_RE = /^\$[ \t]*(\\[A-Za-z]+)[ \t]*\$/;
+
+/**
+ * 判断下标处字符是否被奇数个反斜杠转义。
+ * @param {string} s 源字符串。
+ * @param {number} idx 目标字符下标。
+ * @returns {boolean}
+ */
+function isEscapedAt(s, idx) {
+  let backslashes = 0;
+  let k = idx - 1;
+  while (k >= 0 && s[k] === '\\') {
+    backslashes += 1;
+    k -= 1;
+  }
+  return (backslashes % 2) === 1;
+}
+
+/**
+ * 构造行内数学公式 AST 节点（常见单一符号附带 Unicode 回退文案，便于懒加载完成前平滑显示）。
+ * @param {string} expr 去首尾空白后的 LaTeX 表达式。
+ * @param {string} raw 原始含定界符文本。
+ * @returns {object}
+ */
+function makeInlineMathNode(expr, raw) {
+  const node = { type: 'math', expr, raw };
+  if (Object.prototype.hasOwnProperty.call(LATEX_SYMBOL_MAP, expr)) {
+    node.fallback = LATEX_SYMBOL_MAP[expr];
+  }
+  return node;
+}
+
+/**
+ * 查找行内单美元公式 `$...$` 的合法闭合位置：
+ * - 不跨行、不跨越反引号行内代码、未转义；
+ * - 遇到不满足闭合条件（前有空白、后跟数字或另一个 `$`）的未转义 `$` 时立即中止，防止价格 `$10` 跨段误配后续公式；
+ * - 闭合 `$` 前须非空白，后须不紧跟数字或另一个 `$`。
+ * @param {string} s 单行文本。
+ * @param {number} openIdx 开 `$` 下标。
+ * @returns {number} 合法闭合 `$` 下标；未找到返回 -1。
+ */
+function findInlineDollarClose(s, openIdx) {
+  for (let j = openIdx + 1; j < s.length; j += 1) {
+    if (s[j] === '\n' || s[j] === '`') return -1;
+    if (s[j] === '$' && !isEscapedAt(s, j)) {
+      if (j === openIdx + 1) return -1;
+      if (/\s/.test(s[j - 1])) return -1;
+      const after = s[j + 1];
+      if (after === '$' || (after && /\d/.test(after))) return -1;
+      return s.slice(openIdx + 1, j).trim() ? j : -1;
+    }
+  }
+  return -1;
+}
+
+/**
+ * 查找行内双字符定界公式（`$$...$$` 或 `\(...\)`）的未转义闭合下标。
+ * @param {string} s 单行文本。
+ * @param {number} start 起始搜索下标。
+ * @param {string} closeToken 闭合标记（`$$` 或 `\)`）。
+ * @returns {number}
+ */
+function findUnescapedToken(s, start, closeToken) {
+  let pos = start;
+  while (pos < s.length) {
+    const idx = s.indexOf(closeToken, pos);
+    if (idx < 0) return -1;
+    if (!isEscapedAt(s, idx)) return idx;
+    pos = idx + 1;
+  }
+  return -1;
+}
+
+/**
+ * 尝试在块级行数组中解析单行或多行块级公式（`$$...$$` 或 `\[...\]`）。
+ * 流式尚未闭合时返回 null，交由段落逻辑原样显示文本，绝不吞掉后续内容。
+ * @param {string[]} lines 全部行。
+ * @param {number} startIdx 起始行下标。
+ * @returns {{ block: object, nextIdx: number } | null}
+ */
+function parseBlockMath(lines, startIdx) {
+  const line = lines[startIdx];
+  let closeRe;
+  let openMatch = BLOCK_DOLLAR_OPEN_RE.exec(line);
+  if (openMatch) {
+    closeRe = /^(.*?)\$\$[ \t]*$/;
+  } else {
+    openMatch = BLOCK_BRACKET_OPEN_RE.exec(line);
+    if (!openMatch) return null;
+    closeRe = /^(.*?)\\\][ \t]*$/;
+  }
+
+  const rest = openMatch[1];
+  const singleClose = closeRe.exec(rest);
+  if (singleClose) {
+    const expr = singleClose[1].trim();
+    if (!expr) return null;
+    return {
+      block: { type: 'mathBlock', expr, raw: line.trim() },
+      nextIdx: startIdx + 1,
+    };
+  }
+
+  for (let j = startIdx + 1; j < lines.length; j += 1) {
+    const m = closeRe.exec(lines[j]);
+    if (m) {
+      const innerParts = [];
+      if (rest.trim()) innerParts.push(rest);
+      for (let k = startIdx + 1; k < j; k += 1) innerParts.push(lines[k]);
+      if (m[1].trim()) innerParts.push(m[1]);
+      const expr = innerParts.join('\n').trim();
+      if (!expr) return null;
+      return {
+        block: { type: 'mathBlock', expr, raw: lines.slice(startIdx, j + 1).join('\n') },
+        nextIdx: j + 1,
+      };
+    }
+  }
+  return null;
+}
 
 /**
  * 追加文本节点，若前一个节点也是文本则合并，保持 AST 紧凑。
@@ -168,13 +291,57 @@ export function parseMarkdownInline(input) {
       continue;
     }
 
-    // 1.5) 单一常见行内 LaTeX 符号（如 $\rightarrow$ -> →），严格白名单不误伤 $ 价格或普通公式
+    // 1.2) 转义美元符 \$ -> 普通 $
+    if (s[i] === '\\' && s[i + 1] === '$') {
+      pushText(out, '$');
+      i += 2;
+      continue;
+    }
+
+    // 1.3) 行内 \(...\) 数学公式
+    if (s[i] === '\\' && s[i + 1] === '(') {
+      const close = findUnescapedToken(s, i + 2, '\\)');
+      if (close > i + 2) {
+        const inner = s.slice(i + 2, close).trim();
+        if (inner) {
+          out.push(makeInlineMathNode(inner, s.slice(i, close + 2)));
+          i = close + 2;
+          continue;
+        }
+      }
+      pushText(out, '\\(');
+      i += 2;
+      continue;
+    }
+
+    // 1.4) 行内 $$...$$ 数学公式（兼容列表项或句内嵌入单行双美元公式）
+    if (s[i] === '$' && s[i + 1] === '$') {
+      const close = findUnescapedToken(s, i + 2, '$$');
+      if (close > i + 2) {
+        const inner = s.slice(i + 2, close).trim();
+        if (inner) {
+          out.push(makeInlineMathNode(inner, s.slice(i, close + 2)));
+          i = close + 2;
+          continue;
+        }
+      }
+      pushText(out, '$$');
+      i += 2;
+      continue;
+    }
+
+    // 1.5) 行内 $...$ 数学公式（防误伤：左 $ 后非空白、右 $ 前非空白、右 $ 后不紧跟数字、不跨行）
     if (s[i] === '$') {
-      const latexMatch = INLINE_LATEX_SYMBOL_RE.exec(s.slice(i));
-      if (latexMatch && Object.prototype.hasOwnProperty.call(LATEX_SYMBOL_MAP, latexMatch[1])) {
-        pushText(out, LATEX_SYMBOL_MAP[latexMatch[1]]);
-        i += latexMatch[0].length;
-        continue;
+      if (s[i + 1] && !/\s/.test(s[i + 1])) {
+        const close = findInlineDollarClose(s, i);
+        if (close > i + 1) {
+          const inner = s.slice(i + 1, close).trim();
+          if (inner) {
+            out.push(makeInlineMathNode(inner, s.slice(i, close + 1)));
+            i = close + 1;
+            continue;
+          }
+        }
       }
       pushText(out, '$');
       i += 1;
@@ -284,7 +451,7 @@ export function parseMarkdownInline(input) {
 
     // 5) 普通字符（单次推进到下一个特殊触发符）
     let next = i + 1;
-    while (next < s.length && s[next] !== '`' && s[next] !== '$' && s[next] !== '*' && s[next] !== '[' && s[next] !== '!') {
+    while (next < s.length && s[next] !== '`' && s[next] !== '$' && s[next] !== '\\' && s[next] !== '*' && s[next] !== '[' && s[next] !== '!') {
       next += 1;
     }
     pushText(out, s.slice(i, next));
@@ -316,6 +483,7 @@ function isBlockStart(lines, idx) {
   const line = lines[idx];
   if (!line.trim()) return true;
   if (FENCE_OPEN_RE.test(line)) return true;
+  if (parseBlockMath(lines, idx)) return true;
   if (HR_RE.test(line)) return true;
   if (HEADING_RE.test(line)) return true;
   if (QUOTE_RE.test(line)) return true;
@@ -490,6 +658,14 @@ function parseBlocksFromLines(lines, depth) {
         tokens: isPy ? tokenizeCode(code) : null,
         raw: code,
       });
+      continue;
+    }
+
+    // 1.5) 块级数学公式（单行/多行 $$...$$ 与 \[...\]；未闭合流式公式交由段落原样显示）
+    const mathBlock = parseBlockMath(lines, i);
+    if (mathBlock) {
+      blocks.push(mathBlock.block);
+      i = mathBlock.nextIdx;
       continue;
     }
 

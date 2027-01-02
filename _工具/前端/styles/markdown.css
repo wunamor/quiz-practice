@@ -200,3 +200,39 @@
   font-size: inherit;
   line-height: inherit;
 }
+
+/* 数学公式（KaTeX 按需懒加载）：继承容器字号与文字颜色，深/亮色主题下均清晰可读；块级长公式横向滚动不破版。 */
+.md-math-inline {
+  display: inline;
+  color: inherit;
+  font-size: inherit;
+}
+.md-math-block {
+  display: block;
+  max-width: 100%;
+  margin: 10px 0;
+  padding: 4px 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  text-align: center;
+  color: inherit;
+  font-size: inherit;
+  line-height: 1.5;
+}
+.md-view.md-compact .md-math-block {
+  margin: 6px 0;
+}
+.md-math-block .katex-display {
+  margin: 0.25em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.md-math-block .katex,
+.md-math-inline .katex {
+  color: inherit;
+  font-size: 1.05em;
+}
+.md-math-fallback {
+  color: inherit;
+  font-family: inherit;
+}

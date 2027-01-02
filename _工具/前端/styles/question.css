@@ -660,50 +660,6 @@ kbd {
   border-bottom: 1px dashed var(--warn);
   padding: 0 2px;
 }
-/* 英语科目阅读字号放大：只作用于 english 题卡，兼顾桌面精简模式与手机端，避免影响其他科目排版。 */
-.card[data-subject="english"] .stem,
-body.ui-compact .card[data-subject="english"] .stem {
-  font-size: var(--fs-xl);
-  line-height: 1.8;
-}
-.card[data-subject="english"] textarea[data-note] {
-  font-size: var(--fs-xl);
-  line-height: 1.7;
-  font-family: "Segoe UI","Microsoft YaHei",Consolas,sans-serif;
-}
-.card[data-subject="english"] textarea[data-note]::placeholder {
-  font-size: inherit;
-  line-height: inherit;
-}
-.card[data-subject="english"] .note-preview-box {
-  font-size: var(--fs-xl);
-  line-height: 1.7;
-  font-family: "Segoe UI","Microsoft YaHei",Consolas,sans-serif;
-}
-.card[data-subject="english"] .anki-diff {
-  font-size: var(--fs-xl);
-  line-height: 1.7;
-}
-.card[data-subject="english"] .ans {
-  font-size: var(--fs-lg);
-  line-height: 1.75;
-}
-.card[data-subject="english"] .ans-answer {
-  font-size: var(--fs-lg);
-  line-height: 1.75;
-}
-.card[data-subject="english"] .ans-explain,
-body.ui-compact .card[data-subject="english"] .ans-explain {
-  font-size: var(--fs-lg);
-  line-height: 1.75;
-  margin-top: 6px;
-}
-.card[data-subject="english"] .ans .stat {
-  font-size: var(--fs-md);
-}
-.card[data-subject="english"] .ans-explain .stat {
-  font-size: var(--fs-base);
-}
 /* 题卡右上角「问 AI」紧凑按钮（桌面端带 Q 键帽提示） */
 .ai-ask-btn {
   display: inline-flex;
