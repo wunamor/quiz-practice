@@ -711,7 +711,7 @@ describe('设置区排版结构契约', () => {
     expect(scopeTrigger.tagName).toBe('BUTTON');
     scopeTrigger.click();
     await nextTick();
-    const scopePanel = scopeTrigger.closest('.msd').querySelector('.msd-panel');
+    const scopePanel = scopeTrigger.closest('.sd').querySelector('.sd-panel');
     expect(scopePanel.querySelectorAll('input[type="checkbox"]').length).toBe(4);
     expect(scopePanel.querySelector('input[value="hot"]')).toBeNull();
     scopeTrigger.click();
@@ -1114,16 +1114,17 @@ describe('选项乱序、完成卡与页面生命周期装配', () => {
     await whenIdle();
     quiz.setKeyword('题目 7');
     await whenIdle();
-    expect(quiz.poolList.length).toBe(2);
-    const last = quiz.poolList[1];
-    quiz.st.idx = 1;
+    const poolCount = quiz.poolList.length;
+    expect(poolCount).toBeGreaterThanOrEqual(2);
+    const last = quiz.poolList[poolCount - 1];
+    quiz.st.idx = poolCount - 1;
     quiz.syncView();
     await nextTick();
     // 按钮点击进入结束页（池内仍保留会话回看的题）。
     document.querySelector('#box .q-dock [data-a="next"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await nextTick();
     expect(quiz.filters.roundEnded).toBe(true);
-    expect(quiz.poolList.length).toBe(2);
+    expect(quiz.poolList.length).toBe(poolCount);
     expect(document.querySelector('#box .done-card')).toBeTruthy();
     expect(document.querySelector('#box .done-card').textContent).toContain('本轮已刷完');
     // 结束页按答题键不会误判最后一题。
@@ -1426,7 +1427,7 @@ describe('英语自动发音开关与答对有限等待跳题', () => {
     expect(scopeTrigger.textContent).toContain('剩余题');
     scopeTrigger.click();
     await nextTick();
-    const scopePanel = scopeTrigger.closest('.msd').querySelector('.msd-panel');
+    const scopePanel = scopeTrigger.closest('.sd').querySelector('.sd-panel');
     const remainChk = scopePanel.querySelector('input[value="remain"]');
     const wrChk = scopePanel.querySelector('input[value="wrongRemain"]');
     expect(wrChk.checked).toBe(true);
@@ -1532,7 +1533,7 @@ describe('隐藏高频题与全真模考入口及安全回退', () => {
     const scopeTrigger = document.getElementById('requeueScopeChecks');
     scopeTrigger.click();
     await nextTick();
-    expect(scopeTrigger.closest('.msd').querySelector('input[value="hot"]')).toBeNull();
+    expect(scopeTrigger.closest('.sd').querySelector('input[value="hot"]')).toBeNull();
     scopeTrigger.click();
     await nextTick();
     expect(document.getElementById('examSubmitTop')).toBeNull();
@@ -1925,7 +1926,7 @@ describe('题头右上角「问 AI」按钮与 Q 快捷键', () => {
     expect(document.getElementById('cfgShortAnswerCheckMode').value).toBe('off');
   });
 
-  it('筛选栏章节多选（MultiSelectDropdown）支持空选=全部、单章与多章组合过滤', async () => {
+  it('筛选栏章节与知识点多选（SelectDropdown multiple）支持空选=全部、单选/多选与下拉搜索过滤', async () => {
     const r = await mountView('/practice');
     wrapper = r.app;
     await whenIdle();
@@ -1966,5 +1967,29 @@ describe('题头右上角「问 AI」按钮与 Q 快捷键', () => {
     expect(r.quiz.st.chapter).toBe('');
     expect(r.quiz.bank.queryParams.chapter).toBeUndefined();
     expect(trigger.textContent).toContain('全部章节');
+
+    // 知识点已收进 SelectDropdown multiple（#pointSelect），不再平铺 #pointPills / #pointSearch
+    expect(document.getElementById('pointPills')).toBeNull();
+    expect(document.getElementById('pointSearch')).toBeNull();
+    const pointTrigger = document.getElementById('pointSelect');
+    expect(pointTrigger).toBeTruthy();
+    expect(pointTrigger.textContent).toContain('全部知识点');
+
+    pointTrigger.click();
+    await nextTick();
+    const pointPanel = pointTrigger.closest('.sd').querySelector('.sd-panel');
+    const firstPointCb = pointPanel.querySelector('input[type="checkbox"]');
+    firstPointCb.checked = true;
+    firstPointCb.dispatchEvent(new Event('change', { bubbles: true }));
+    await whenIdle();
+    await nextTick();
+    expect(r.quiz.st.points.length).toBeGreaterThan(0);
+
+    // 清空等价「全部知识点」
+    pointPanel.querySelector('[data-sd="clear"]').click();
+    await whenIdle();
+    await nextTick();
+    expect(r.quiz.st.points).toEqual([]);
+    expect(pointTrigger.textContent).toContain('全部知识点');
   });
 });

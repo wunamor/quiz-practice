@@ -23,6 +23,7 @@ import {
 } from '../domain/aiPresets.js';
 import {
   buildQuestionPromptContext,
+  renderAiFocusedQuestionPrompt,
   renderAiPrompt,
   resolveFollowUpPromptTemplate,
   resolvePromptTemplate,
@@ -242,6 +243,7 @@ export const useAiStore = defineStore('ai', {
     alwaysNewSession() { return this.config.alwaysNewSession; },
     skipBrowserNotice() { return this.config.skipBrowserNotice; },
     compactOnReuse() { return this.config.compactOnReuse !== false; },
+    autoAskOnOpen() { return this.config.autoAskOnOpen === true; },
 
     /** 网页跳转当前平台预设。 */
     currentWebPreset() { return getWebAiPreset(this.config.browserPlatformId); },
@@ -550,10 +552,23 @@ export const useAiStore = defineStore('ai', {
       return this.updateConfig({ apiProfiles: nextProfiles });
     },
     setApiModelChoice(choice) {
-      return this.setApiProfile(this.config.apiPlatformId, { modelChoice: String(choice == null ? '' : choice) });
+      const nextChoice = String(choice == null ? '' : choice).trim();
+      const patch = { modelChoice: nextChoice };
+      if (this.config.apiPlatformId === 'custom' && nextChoice !== CUSTOM_MODEL_VALUE) {
+        patch.customModel = nextChoice;
+      }
+      return this.setApiProfile(this.config.apiPlatformId, patch);
     },
     setApiCustomModel(model) {
-      return this.setApiProfile(this.config.apiPlatformId, { customModel: String(model == null ? '' : model) });
+      const nextModel = String(model == null ? '' : model).trim();
+      const patch = { customModel: nextModel };
+      if (this.config.apiPlatformId === 'custom') {
+        const available = this.availableModelsForCurrentApi || [];
+        patch.modelChoice = available.includes(nextModel)
+          ? nextModel
+          : (nextModel ? CUSTOM_MODEL_VALUE : '');
+      }
+      return this.setApiProfile(this.config.apiPlatformId, patch);
     },
     setApiCustomBaseUrl(url) {
       return this.setApiProfile(this.config.apiPlatformId, { customBaseUrl: String(url == null ? '' : url) });
@@ -572,6 +587,8 @@ export const useAiStore = defineStore('ai', {
     setSkipBrowserNotice(val) { return this.updateConfig({ skipBrowserNotice: !!val }); },
     /** 设置复用旧会话时是否自动使用精简提示词。 */
     setCompactOnReuse(val) { return this.updateConfig({ compactOnReuse: !!val }); },
+    /** 设置打开「问 AI」弹窗（无历史且非生成中）时是否自动发送完整讲解。 */
+    setAutoAskOnOpen(val) { return this.updateConfig({ autoAskOnOpen: !!val }); },
 
     /**
      * 保存指定网页平台的复用会话链接（仅接受 http/https，空串表示清除）。
@@ -642,6 +659,50 @@ export const useAiStore = defineStore('ai', {
         compact: useCompact,
         followUpTemplate: this.config.followUpPromptTemplate,
       });
+    },
+
+    /**
+     * 渲染首轮「定向提问」实际发送内容（完整题目上下文 + 用户具体问题 + 不展开通用模板指令）。
+     * @param {object} q 题目对象。
+     * @param {string} userQuestion 用户输入的局部问题或定向快捷胶囊文案。
+     * @returns {string}
+     */
+    renderFocusedPromptForQuestion(q, userQuestion) {
+      const catalog = useCatalogStore();
+      const progress = useProgressStore();
+      const filters = useFiltersStore();
+      const ctx = buildQuestionPromptContext(q, {
+        subjectName: catalog.activeSubject ? catalog.activeSubject.name : '',
+        subjectKey: catalog.activeKey || '',
+        st: progress.st,
+        verdict: filters.verdict,
+      });
+      return renderAiFocusedQuestionPrompt(ctx, userQuestion);
+    },
+
+    /**
+     * 构造真正发送给 API 的消息列表：
+     * - `isInitial` 首轮：强制重建完整「首次/新开会话」模板内容；
+     * - `hasQuestionContext` 定向首轮：保留用户气泡文案展示，请求体重建完整题目上下文 + 用户问题。
+     * @param {Array<object>} messages 历史消息数组。
+     * @param {object|null} qRef 当前题目对象。
+     * @returns {Array<{ role: string, content: string }>}
+     */
+    _buildApiPayloadMessages(messages, qRef) {
+      const out = [];
+      (Array.isArray(messages) ? messages : []).forEach(m => {
+        if (!m || (m.role !== 'user' && m.role !== 'assistant')) return;
+        const rawContent = typeof m.content === 'string' ? m.content : '';
+        if (!rawContent.trim()) return;
+        let content = rawContent;
+        if (m.role === 'user' && m.isInitial && qRef) {
+          content = this.renderPromptForQuestion(qRef, { compact: false });
+        } else if (m.role === 'user' && m.hasQuestionContext && qRef) {
+          content = this.renderFocusedPromptForQuestion(qRef, rawContent);
+        }
+        out.push({ role: m.role, content });
+      });
+      return out;
     },
 
     /**
@@ -1043,13 +1104,19 @@ export const useAiStore = defineStore('ai', {
 
       ui.openAiAskModal();
       const activeSession = this.askSessions[qKey];
-      if ((!activeSession || !activeSession.messages.length) && !this.isAskStreamingFor(qKey) && options.autoSend !== false) {
+      const hasHistory = !!(activeSession && activeSession.messages.length > 0);
+      const isStreaming = this.isAskStreamingFor(qKey);
+      const shouldAutoSend = typeof options.autoSend === 'boolean'
+        ? options.autoSend
+        : this.autoAskOnOpen;
+      if (!hasHistory && !isStreaming && shouldAutoSend) {
         const initialPrompt = this.renderPromptForQuestion(q, { compact: false });
         return this.sendAskMessage(initialPrompt, { isInitial: true, fetchImpl: options.fetchImpl });
       }
       return {
         openedAsk: true,
-        reusedChat: !!(activeSession && activeSession.messages.length > 0),
+        reusedChat: hasHistory,
+        standby: !hasHistory && !isStreaming,
       };
     },
     /**
@@ -1172,12 +1239,15 @@ export const useAiStore = defineStore('ai', {
 
       this._syncActiveMirrorIntoSession();
       const session = this._ensureAskSession(targetKey, targetKey === this.askQuestionKey ? this.askQuestion : null);
+      const qRef = (session && session.question) || (targetKey === this.askQuestionKey ? this.askQuestion : null);
+      const attachQuestionContext = !options.isInitial && session.messages.length === 0 && !!qRef;
       const userMsg = {
         id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         role: 'user',
         content: text,
         isInitial: !!options.isInitial,
       };
+      if (attachQuestionContext) userMsg.hasQuestionContext = true;
       const preset = this.currentApiPreset;
       const model = this.resolvedModel;
       const assistantMsg = createAssistantMessage(preset, model);
@@ -1189,7 +1259,7 @@ export const useAiStore = defineStore('ai', {
         errorCode: '',
       });
 
-      const payloadMessages = toApiPayloadMessages(nextMessages.slice(0, -1));
+      const payloadMessages = this._buildApiPayloadMessages(nextMessages.slice(0, -1), qRef);
       return this._runAskStream({
         sessionKey: targetKey,
         targetIdx: nextMessages.length - 1,
@@ -1229,12 +1299,7 @@ export const useAiStore = defineStore('ai', {
 
       const options = opts || {};
       const keptMessages = sourceMessages.slice(0, userIdx + 1).map(m => Object.assign({}, m));
-      const targetUserMsg = keptMessages[userIdx];
       const qRef = (session && session.question) || (targetKey === this.askQuestionKey ? this.askQuestion : null);
-      // 防错：首轮 UI 只展示摘要，重发时始终确保请求体携带完整真实题目上下文。
-      if (targetUserMsg.isInitial && qRef) {
-        targetUserMsg.content = this.renderPromptForQuestion(qRef, { compact: false });
-      }
 
       const preset = this.currentApiPreset;
       const model = this.resolvedModel;
@@ -1247,7 +1312,8 @@ export const useAiStore = defineStore('ai', {
         errorCode: '',
       });
 
-      const payloadMessages = toApiPayloadMessages(keptMessages);
+      // 防错：首轮完整讲解或首轮定向提问在重发时始终重建真实题目上下文。
+      const payloadMessages = this._buildApiPayloadMessages(keptMessages, qRef);
       return this._runAskStream({
         sessionKey: targetKey,
         targetIdx: keptMessages.length,
@@ -1279,11 +1345,7 @@ export const useAiStore = defineStore('ai', {
 
       const options = opts || {};
       const keptMessages = sourceMessages.map(m => Object.assign({}, m));
-      const targetUserMsg = keptMessages[keptMessages.length - 1];
       const qRef = (session && session.question) || (targetKey === this.askQuestionKey ? this.askQuestion : null);
-      if (targetUserMsg.isInitial && qRef) {
-        targetUserMsg.content = this.renderPromptForQuestion(qRef, { compact: false });
-      }
 
       const preset = this.currentApiPreset;
       const model = this.resolvedModel;
@@ -1296,7 +1358,7 @@ export const useAiStore = defineStore('ai', {
         errorCode: '',
       });
 
-      const payloadMessages = toApiPayloadMessages(keptMessages);
+      const payloadMessages = this._buildApiPayloadMessages(keptMessages, qRef);
       return this._runAskStream({
         sessionKey: targetKey,
         targetIdx: keptMessages.length,

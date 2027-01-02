@@ -17,6 +17,7 @@ import { useTagsStore } from './tags.js';
 import { useUiStore } from './ui.js';
 import { getQuizHost } from './quizHost.js';
 import { getCollectionPolicy, matchesCollectionQuestion } from '../domain/collections.js';
+import { matchesKeywords, tokenizeQuery } from '../utils/searchMatch.js';
 
 // 随机顺序种子盐：刷新 / 测试复位时重生成，保证同一会话内多次重拉可复现、跨会话不撞车。
 let sessionSalt = Date.now().toString(36) + Math.random().toString(36).slice(2);
@@ -68,8 +69,8 @@ export const useBankStore = defineStore('bank', {
           return matchesCollectionQuestion(policy, q, st, kept);
         });
       }
-      const kw = (s.filters.kw || '').trim().toLowerCase();
-      if (kw) a = a.filter(q => (q.stem || '').toLowerCase().includes(kw));
+      const kw = s.filters.kw || '';
+      if (tokenizeQuery(kw).length) a = a.filter(q => matchesKeywords(q.stem || '', kw));
       return a;
     },
     isDynamicCollection() { return getCollectionPolicy(this.st.collection).keepOnAction; },

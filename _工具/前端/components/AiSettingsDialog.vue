@@ -154,7 +154,7 @@
         <section v-else class="practice-section">
           <div class="practice-section-title">API 平台与模型</div>
           <div class="ai-form-grid">
-            <label class="ai-field" :class="{ 'ai-field-full': !hasPresetModels }" for="cfgAiApiPlatform">
+            <label class="ai-field" for="cfgAiApiPlatform">
               <span>API 平台</span>
               <select id="cfgAiApiPlatform" :value="ai.apiPlatformId" @change="onApiPlatformChange">
                 <optgroup v-for="grp in groupedApiPresets" :key="grp.region" :label="grp.label">
@@ -163,14 +163,20 @@
               </select>
             </label>
 
-            <label v-if="hasPresetModels || ai.availableModelsForCurrentApi.length" class="ai-field" for="cfgAiModelPreset">
-              <span>常用模型</span>
+            <div class="ai-field">
+              <label class="ai-field-label" for="cfgAiModelPreset">常用模型</label>
               <div class="ai-model-select-row">
-                <select id="cfgAiModelPreset" :value="ai.currentApiProfile.modelChoice" @change="onModelChoiceChange">
-                  <option value="">默认（{{ ai.currentApiPreset.defaultModel || '请先选择' }}）</option>
-                  <option v-for="m in ai.availableModelsForCurrentApi" :key="m" :value="m">{{ m }}</option>
-                  <option :value="CUSTOM_MODEL_VALUE">自定义模型...</option>
-                </select>
+                <SelectDropdown
+                  control-id="cfgAiModelPreset"
+                  aria-label="常用模型"
+                  :model-value="ai.currentApiProfile.modelChoice"
+                  :options="modelPresetOptions"
+                  placeholder="请选择模型…"
+                  panel-min-width="280px"
+                  panel-max-width="460px"
+                  search-placeholder="搜索模型 ID…"
+                  @update:model-value="onModelChoiceChange"
+                />
                 <button
                   type="button"
                   id="aiFetchModelsBtn"
@@ -180,30 +186,7 @@
                   @click="onFetchModels"
                 >{{ fetchingModels ? '拉取中…' : '拉取' }}</button>
               </div>
-            </label>
-
-            <label v-if="showCustomModelInput" class="ai-field ai-field-full" for="cfgAiModel">
-              <span>模型名称</span>
-              <div class="ai-model-select-row">
-                <input
-                  id="cfgAiModel"
-                  type="text"
-                  autocomplete="off"
-                  :placeholder="ai.currentApiPreset.defaultModel || '请输入模型 ID，例如 deepseek-flash'"
-                  :value="ai.currentApiProfile.customModel"
-                  @change="ai.setApiCustomModel($event.target.value)"
-                >
-                <button
-                  v-if="isCustomApiPlatform && !ai.availableModelsForCurrentApi.length"
-                  type="button"
-                  id="aiFetchModelsBtn"
-                  class="ai-fetch-models-btn"
-                  :disabled="fetchingModels"
-                  title="调用 GET /models 拉取当前账号可用模型并合并到下拉列表"
-                  @click="onFetchModels"
-                >{{ fetchingModels ? '拉取中…' : '拉取' }}</button>
-              </div>
-            </label>
+            </div>
 
             <label v-if="isCustomApiPlatform" class="ai-field ai-field-full" for="cfgAiBaseUrl">
               <span>API Base URL（必填）</span>
@@ -216,6 +199,35 @@
                 @change="ai.setApiCustomBaseUrl($event.target.value)"
               >
             </label>
+
+            <label v-if="showCustomModelInput" class="ai-field ai-field-full" for="cfgAiModel">
+              <span>模型名称</span>
+              <input
+                id="cfgAiModel"
+                type="text"
+                autocomplete="off"
+                :placeholder="ai.currentApiPreset.defaultModel || '请输入模型 ID，例如 deepseek-flash'"
+                :value="ai.currentApiProfile.customModel"
+                @change="ai.setApiCustomModel($event.target.value)"
+              >
+            </label>
+          </div>
+
+          <div class="practice-item-head ai-api-auto-ask-row">
+            <label class="chk">
+              <input
+                type="checkbox"
+                id="cfgAiAutoAskOnOpen"
+                :checked="ai.autoAskOnOpen"
+                @change="ai.setAutoAskOnOpen($event.target.checked)"
+              >
+              <span>打开「问 AI」时自动发送完整讲解</span>
+            </label>
+            <HelpTip
+              label="自动发送完整讲解说明"
+              content="关闭（默认）时，打开无历史对话的题目会先停在「待提问」状态并聚焦输入框，方便先问局部选项或疑惑，也可一键点击「完整讲解本题」，更省 Token。"
+              :width="270"
+            />
           </div>
 
           <div class="ai-key-section">
@@ -426,6 +438,7 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import HelpTip from './HelpTip.vue';
 import AiVaultDialog from './AiVaultDialog.vue';
+import SelectDropdown from './SelectDropdown.vue';
 import {
   API_AI_PRESETS,
   API_PRESET_GROUPS,
@@ -466,9 +479,14 @@ const groupedApiPresets = computed(() => (
 ));
 
 const isCustomApiPlatform = computed(() => ai.apiPlatformId === 'custom');
-const hasPresetModels = computed(() => ai.currentApiPreset.models.length > 0);
+const hasModelOptions = computed(() => ai.availableModelsForCurrentApi.length > 0);
+const modelPresetOptions = computed(() => [
+  { value: '', label: `默认（${ai.currentApiPreset.defaultModel || '请先选择'}）` },
+  ...ai.availableModelsForCurrentApi.map(m => ({ value: m, label: m })),
+  { value: CUSTOM_MODEL_VALUE, label: '手动输入模型名称...' },
+]);
 const showCustomModelInput = computed(() => (
-  isCustomApiPlatform.value || ai.currentApiProfile.modelChoice === CUSTOM_MODEL_VALUE
+  !hasModelOptions.value || ai.currentApiProfile.modelChoice === CUSTOM_MODEL_VALUE
 ));
 
 const editingKey = ref(false);
@@ -587,8 +605,7 @@ function onApiPlatformChange(e) {
   ai.setApiPlatform(e.target.value);
 }
 
-function onModelChoiceChange(e) {
-  const val = e.target.value;
+function onModelChoiceChange(val) {
   ai.setApiModelChoice(val);
   connResult.value = null;
   if (val === CUSTOM_MODEL_VALUE) {

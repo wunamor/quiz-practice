@@ -150,7 +150,7 @@ const global = globalThis;
    * - 按平台隔离 `savedSessionUrls`（网页模式）与 `apiProfiles`（API 模式，兼容迁移旧扁平 `model` / `customBaseUrl`）；
    * - 任何 apiKey / apiKeys / secret / token 等隐私字段都会被丢弃，绝不进入 st、快照、备份或云同步。
    * @param {object} [raw] 原始 AI 配置对象。
-   * @returns {{mode:'browser'|'api', browserPlatformId:string, apiPlatformId:string, apiProfiles:Record<string, {modelChoice:string, customModel:string, customBaseUrl:string}>, promptTemplate:string, followUpPromptTemplate:string, alwaysNewSession:boolean, skipBrowserNotice:boolean, compactOnReuse:boolean, savedSessionUrls:Record<string, string>}}
+   * @returns {{mode:'browser'|'api', browserPlatformId:string, apiPlatformId:string, apiProfiles:Record<string, {modelChoice:string, customModel:string, customBaseUrl:string}>, promptTemplate:string, followUpPromptTemplate:string, alwaysNewSession:boolean, skipBrowserNotice:boolean, compactOnReuse:boolean, autoAskOnOpen:boolean, savedSessionUrls:Record<string, string>}}
    */
   function normalizeAiOpts(raw) {
     const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
@@ -195,6 +195,7 @@ const global = globalThis;
       alwaysNewSession: src.alwaysNewSession === true,
       skipBrowserNotice: src.skipBrowserNotice === true,
       compactOnReuse: typeof src.compactOnReuse === 'boolean' ? src.compactOnReuse : true,
+      autoAskOnOpen: src.autoAskOnOpen === true,
       savedSessionUrls: normalizeSavedSessionUrls(src.savedSessionUrls),
     };
   }

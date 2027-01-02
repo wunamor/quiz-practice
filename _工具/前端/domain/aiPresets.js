@@ -361,7 +361,10 @@ export function resolveAiModelFromProfile(presetOrId, profile) {
   const prof = profile && typeof profile === 'object' ? profile : {};
   const choice = String(prof.modelChoice || '').trim();
   const custom = String(prof.customModel || '').trim();
-  if (preset.id === 'custom') return custom || choice || '';
+  if (preset.id === 'custom') {
+    if (choice === CUSTOM_MODEL_VALUE) return custom;
+    return choice || custom || '';
+  }
   if (choice === CUSTOM_MODEL_VALUE) return custom || preset.defaultModel || '';
   if (choice) return choice;
   return preset.defaultModel || '';

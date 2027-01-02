@@ -24,18 +24,21 @@
               <option v-for="p in grp.items" :key="p.id" :value="p.id">{{ p.name }}</option>
             </optgroup>
           </select>
-          <select
+          <SelectDropdown
             v-if="hasModelOptions"
-            id="aiAskModelSelect"
-            class="ai-ask-mini-select ai-ask-model-select"
+            control-id="aiAskModelSelect"
             aria-label="快速切换模型"
+            class="ai-ask-model-sd"
+            trigger-class="ai-ask-mini-select ai-ask-model-select"
             :disabled="ai.askStreaming"
-            :value="ai.currentApiProfile.modelChoice"
-            @change="onModelChange($event.target.value)"
-          >
-            <option value="">默认（{{ ai.currentApiPreset.defaultModel || '请先选择' }}）</option>
-            <option v-for="m in ai.availableModelsForCurrentApi" :key="m" :value="m">{{ m }}</option>
-          </select>
+            :model-value="ai.currentApiProfile.modelChoice"
+            :options="modelOptions"
+            placeholder="请选择模型…"
+            panel-min-width="300px"
+            panel-max-width="460px"
+            search-placeholder="搜索模型 ID…"
+            @update:model-value="onModelChange"
+          />
           <span v-else class="tag">{{ ai.resolvedModel || '未选模型' }}</span>
         </div>
         <div class="ai-ask-head-actions">
@@ -149,8 +152,19 @@
           @touchend="onTouchEnd"
           @touchcancel="onTouchEnd"
         >
-          <div v-if="!ai.askMessages.length && !ai.askError && !ai.askStreaming" class="stat ai-chat-empty">
-            暂无对话，点击下方快捷追问或输入问题开始。
+          <div v-if="!ai.askMessages.length && !ai.askError && !ai.askStreaming" class="stat ai-chat-empty ai-standby">
+            <div class="ai-standby-title">想从哪里开始问本题？</div>
+            <div class="ai-standby-hint">
+              可直接在下方输入具体疑问（如某个选项的区别），发送时会自动附带本题完整上下文，无需重复粘贴题干。
+            </div>
+            <button
+              v-if="ai.askQuestion"
+              type="button"
+              id="aiAskFullBtn"
+              class="primary ai-standby-full-btn"
+              :disabled="ai.askStreaming"
+              @click="sendFullExplanation"
+            >完整讲解本题</button>
           </div>
 
           <div
@@ -191,7 +205,8 @@
               已带入当前题目【{{ ai.askQuestion ? ai.askQuestion.id : '' }}】的题干、选项、参考答案与作答上下文。
             </div>
             <div v-else-if="msg.role === 'user'" class="ai-msg-content">
-              {{ msg.content }}
+              <div>{{ msg.content }}</div>
+              <span v-if="msg.hasQuestionContext" class="ai-msg-ctx-tag">已附带本题上下文</span>
             </div>
             <div v-else-if="msg.status === 'stopped' && !hasMessageContent(msg)" class="ai-msg-content ai-msg-stopped-placeholder">
               已停止生成
@@ -297,6 +312,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import AnswerAnalysisView from './AnswerAnalysisView.vue';
 import MarkdownView from './MarkdownView.vue';
+import SelectDropdown from './SelectDropdown.vue';
 import { API_AI_PRESETS, API_PRESET_GROUPS, getApiAiPreset, isValidApiPlatformId } from '../domain/aiPresets.js';
 import { buildQuestionPromptContext } from '../utils/aiPrompt.js';
 import { buildAnswerDiff, shouldShowCompactAnswerDiff } from '../utils/diff.js';
@@ -416,6 +432,10 @@ const groupedApiPresets = computed(() =>
     .filter(g => g.items.length > 0)
 );
 const hasModelOptions = computed(() => ai.availableModelsForCurrentApi.length > 0);
+const modelOptions = computed(() => [
+  { value: '', label: `默认（${ai.currentApiPreset.defaultModel || '请先选择'}）` },
+  ...ai.availableModelsForCurrentApi.map(m => ({ value: m, label: m })),
+]);
 // 智能吸底状态：默认跟随底部；用户主动上滑离开底部后暂停下拉，滚回底部附近或主动发送时恢复。
 const autoScroll = ref(true);
 const isScrollable = ref(false);
@@ -579,11 +599,29 @@ watch(() => ai.askDraft, () => {
   nextTick(autoResizeInput);
 });
 
+function focusInputSoon() {
+  nextTick(() => {
+    const el = inputRef.value;
+    if (el && typeof el.focus === 'function') el.focus();
+  });
+}
+
+function sendFullExplanation() {
+  const q = ai.askQuestion;
+  if (!q || ai.askStreaming) return;
+  resumeAndScrollBottom();
+  const initialPrompt = ai.renderPromptForQuestion(q, { compact: false });
+  ai.sendAskMessage(initialPrompt, { isInitial: true });
+}
+
 watch(() => ui.modal, modal => {
   if (modal === 'ai-ask') {
     mobileTab.value = 'chat';
     resumeAndScrollBottom();
     nextTick(autoResizeInput);
+    if (!ai.askMessages.length && !ai.askStreaming && !ai.askError) {
+      focusInputSoon();
+    }
   }
 });
 
@@ -592,6 +630,9 @@ onMounted(autoResizeInput);
 watch(() => ai.askQuestionKey, () => {
   mobileTab.value = 'chat';
   resumeAndScrollBottom();
+  if (ui.modal === 'ai-ask' && !ai.askMessages.length && !ai.askStreaming && !ai.askError) {
+    focusInputSoon();
+  }
 });
 
 watch(
@@ -652,9 +693,11 @@ function onClearAndRestart() {
   const q = ai.askQuestion;
   ai.clearAskChat();
   resumeAndScrollBottom();
-  if (q) {
+  if (q && ai.autoAskOnOpen) {
     const initialPrompt = ai.renderPromptForQuestion(q, { compact: false });
     ai.sendAskMessage(initialPrompt, { isInitial: true });
+    return;
   }
+  focusInputSoon();
 }
 </script>

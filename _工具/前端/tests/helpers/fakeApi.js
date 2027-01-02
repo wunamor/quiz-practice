@@ -113,8 +113,13 @@ export function createFakeApi(opts = {}) {
       list = list.filter(q => types.includes(groupOf(q.type)));
     }
     if (query.kw) {
-      const kw = String(query.kw).toLowerCase();
-      list = list.filter(q => String(q.stem).toLowerCase().includes(kw));
+      const tokens = String(query.kw).trim().toLowerCase().split(/[\s\u3000]+/).filter(Boolean);
+      if (tokens.length) {
+        list = list.filter(q => {
+          const stem = String(q.stem || '').toLowerCase();
+          return tokens.every(tok => stem.includes(tok));
+        });
+      }
     }
     if (query.chapter) list = list.filter(q => q.chapter === query.chapter);
     if (query.points) {

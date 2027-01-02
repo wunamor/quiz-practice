@@ -79,6 +79,7 @@
  */
 import { computed, ref } from 'vue';
 import { QuizCore } from '../utils/storage/core.js';
+import { matchesKeywords, tokenizeQuery } from '../utils/searchMatch.js';
 import { useCatalogStore } from '../stores/catalog.js';
 import { useProgressStore } from '../stores/progress.js';
 import { useQuizStore } from '../stores/quiz.js';
@@ -104,12 +105,9 @@ const subjects = computed(() => (
 ));
 
 const filteredSubjects = computed(() => {
-  const kw = keyword.value.trim().toLowerCase();
-  if (!kw) return subjects.value;
-  return subjects.value.filter(s => (
-    String(s.name || '').toLowerCase().includes(kw)
-    || String(s.key || '').toLowerCase().includes(kw)
-  ));
+  const kw = keyword.value;
+  if (!tokenizeQuery(kw).length) return subjects.value;
+  return subjects.value.filter(s => matchesKeywords([s.name, s.key], kw));
 });
 
 function modeOf(subject) {

@@ -429,7 +429,7 @@ describe('集合与筛选', () => {
     const call = env.api.methodOf('/questions').slice(-1)[0];
     expect(call.query.kw).toBe('题目 7');
     expect(quiz.poolList.length).toBeGreaterThan(0);
-    expect(quiz.poolList.every(q => q.stem.includes('题目 7'))).toBe(true);
+    expect(quiz.poolList.every(q => q.stem.includes('题目') && q.stem.includes('7'))).toBe(true);
   });
 
   it('随机顺序带 seed，重排换 seed', async () => {

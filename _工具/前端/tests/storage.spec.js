@@ -41,6 +41,7 @@ describe('normalizeState', () => {
         alwaysNewSession: false,
         skipBrowserNotice: false,
         compactOnReuse: true,
+        autoAskOnOpen: false,
         savedSessionUrls: {},
       },
       optsAt: 0,

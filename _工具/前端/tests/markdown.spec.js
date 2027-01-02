@@ -382,7 +382,7 @@ describe('MarkdownView.vue 渲染与安全静态断言', () => {
       ['components', 'MarkdownInlineNodes.vue'],
       ['components', 'MarkdownView.vue'],
       ['components', 'AnswerAnalysisView.vue'],
-      ['components', 'MultiSelectDropdown.vue'],
+      ['components', 'SelectDropdown.vue'],
       ['components', 'ShortAnswerCheckModal.vue'],
       ['components', 'AnswerDiffView.vue'],
       ['components', 'AiAskDialog.vue'],

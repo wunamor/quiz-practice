@@ -93,8 +93,11 @@ function buildQuestionFilter(subjectKey, opts) {
     params.push(...opts.types);
   }
   if (opts.kw) {
-    where.push('stem LIKE ?');
-    params.push(`%${escapeLike(opts.kw)}%`);
+    const tokens = String(opts.kw).trim().split(/[\s\u3000]+/).filter(Boolean);
+    tokens.forEach(tok => {
+      where.push('stem LIKE ?');
+      params.push(`%${escapeLike(tok)}%`);
+    });
   }
   if (Array.isArray(opts.ids)) {
     where.push('question_id IN (' + opts.ids.map(() => '?').join(',') + ')');

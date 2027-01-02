@@ -12,6 +12,7 @@ import { useCatalogStore } from './catalog.js';
 import { useProgressStore } from './progress.js';
 import { useFiltersStore } from './filters.js';
 import { getQuizHost } from './quizHost.js';
+import { matchesKeywords, tokenizeQuery } from '../utils/searchMatch.js';
 
 // 非响应式资源：标签请求序号、AbortController 与在途 Promise（按科目 key 索引）。
 let tagReqSeq = 0;
@@ -54,15 +55,21 @@ export const useTagsStore = defineStore('tags', {
       const eff = s.effectiveTags;
       if (!eff) return { groups: [], allGroups: [], candidates: [], merged: false, totalSelected: 0, selectedGroups: 0, chByKey: new Map() };
       const chByKey = new Map(eff.chapters.map(c => [c.key, c.name || c.key]));
-      const needle = (s.filters.pointSearch || '').trim().toLowerCase();
+      const rawNeedle = s.filters.pointSearch || '';
+      const needleTokens = tokenizeQuery(rawNeedle);
+      const needle = needleTokens.join(' ');
       const selected = new Set(Array.isArray(s.st.points) ? s.st.points : []);
       const chList = selectedChaptersOf(s.st);
       const chSet = new Set(chList);
       const candidates = eff.points.filter(p => !chSet.size || chSet.has(p.chapter));
       const allGroups = groupTagPoints(candidates);
       const merged = allGroups.some(g => g.keys.length > 1);
-      const groups = (needle ? allGroups.filter(g => g.name.toLowerCase().includes(needle)
-        || g.chapters.some(ch => String(chByKey.get(ch) || ch || '').toLowerCase().includes(needle))) : allGroups)
+      const groups = (needleTokens.length
+        ? allGroups.filter(g => matchesKeywords(
+          [g.name, ...g.chapters.map(ch => String(chByKey.get(ch) || ch || ''))],
+          rawNeedle,
+        ))
+        : allGroups)
         .map(g => {
           const keys = g.keys.filter(k => candidates.some(p => p.key === k));
           const picked = keys.filter(k => selected.has(k)).length;
@@ -245,6 +252,25 @@ export const useTagsStore = defineStore('tags', {
     },
     // 单个知识点胶囊开关。
     setPointSelected(key, add) { return this.setPointsSelected([key], add); },
+    // 整批替换已选知识点列表（供知识点多选下拉使用，空数组=全部知识点）。
+    setPoints(keys) {
+      const eff = this.effectiveTags;
+      if (!eff) return false;
+      const byKey = new Map(eff.points.map(p => [p.key, p]));
+      const chSet = new Set(selectedChaptersOf(this.st));
+      const raw = Array.isArray(keys) ? keys : [];
+      const next = Array.from(new Set(raw.filter(k => {
+        if (typeof k !== 'string' || !k) return false;
+        const p = byKey.get(k);
+        return !!p && (!chSet.size || chSet.has(p.chapter));
+      })));
+      const cur = Array.isArray(this.st.points) ? this.st.points : [];
+      if (next.length === cur.length && next.every((k, i) => k === cur[i])) return false;
+      this.st.points = next;
+      const host = getQuizHost();
+      if (host) { host.resetView(); host.save(); host.syncView(); }
+      return true;
+    },
     // 同名知识点合并后的胶囊点击：整组已全选则取消，否则补齐整组。
     togglePointPill(raw) {
       const keys = String(raw == null ? '' : raw).split(',').map(s => s.trim()).filter(Boolean);

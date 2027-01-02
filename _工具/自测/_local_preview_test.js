@@ -290,7 +290,17 @@ async function run() {
     await checkXingshiPolicy(base);
     await checkIndexTagsExam(base);
   } finally {
-    if (child.pid) spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {windowsHide: true, stdio: 'ignore'});
+    if (child.pid) {
+      const killRes = spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {windowsHide: true, stdio: 'ignore'});
+      if (killRes && killRes.error) {
+        try { child.kill('SIGKILL'); } catch (e) {}
+      } else {
+        try { child.kill(); } catch (e) {}
+      }
+    }
+    try { if (child.stdout) child.stdout.destroy(); } catch (e) {}
+    try { if (child.stderr) child.stderr.destroy(); } catch (e) {}
+    try { child.unref(); } catch (e) {}
     await new Promise(r => setTimeout(r, 250));
   }
   if (err.trim()) console.log('stderr: ' + err.trim().slice(0, 500));
@@ -303,6 +313,7 @@ async function run() {
     process.exit(1);
   }
   console.log(`\nALL PASSED (${checks} checks)`);
+  process.exit(0);
 })().catch(err => {
   console.error('TEST CRASH:', (err && err.stack) || err);
   process.exit(1);

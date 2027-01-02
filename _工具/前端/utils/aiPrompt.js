@@ -141,6 +141,55 @@ export function renderAiPrompt(template, ctx, opts) {
 }
 
 /**
+ * 构造首轮「定向提问」请求提示词：
+ * 保留完整题目上下文（无选项自动省略 `【选项】` 块），并在末尾附上用户具体问题与定向作答指令。
+ * @param {object} [ctx] 由 buildQuestionPromptContext 生成的题目上下文。
+ * @param {string} userQuestion 用户输入的局部问题或定向快捷提问。
+ * @returns {string} 发给 API 的首轮完整消息文本。
+ */
+export function renderAiFocusedQuestionPrompt(ctx, userQuestion) {
+  const src = ctx && typeof ctx === 'object' ? ctx : {};
+  const qText = String(userQuestion == null ? '' : userQuestion).trim();
+  const subject = String(src.subject == null ? '' : src.subject).trim() || '未指定科目';
+  const type = String(src.type == null ? '' : src.type).trim() || '题目';
+  const stem = String(src.stem == null ? '' : src.stem).trim();
+  const rawOptions = String(src.options == null ? '' : src.options).trim();
+  const hasOptions = !!rawOptions && rawOptions !== '无';
+  const answer = String(src.answer == null ? '' : src.answer).trim() || '未标注';
+  const explain = String(src.explain == null ? '' : src.explain).trim() || '无';
+  const userAnswer = String(src.userAnswer == null ? '' : src.userAnswer).trim() || '尚未作答';
+  const wrongReasonHint = String(src.wrongReasonHint == null ? '' : src.wrongReasonHint).trim();
+
+  const lines = [
+    `【科目 · 题型】${subject} · ${type}`,
+    '【题干】',
+    stem,
+  ];
+  if (hasOptions) {
+    lines.push('', '【选项】', rawOptions);
+  }
+  lines.push(
+    '',
+    `【参考答案】${answer}`,
+    `【已有解析】${explain}`,
+    `【我的作答】${userAnswer}`,
+  );
+  if (wrongReasonHint) lines.push(wrongReasonHint);
+  lines.push(
+    '',
+    '【我的具体问题】',
+    qText,
+    '',
+    '请直接围绕我的具体问题作答，无需展开整题通用模板；语言尽量通俗直白。',
+  );
+  return lines
+    .join('\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
  * 将规范化字母（如 B / AC）格式化为当前界面展示字母 + 选项文本。
  * @param {object} q 题目对象。
  * @param {string} canonical 题库原始选项字母串。

@@ -28,6 +28,7 @@ import {
   DEFAULT_AI_COMPACT_PROMPT_TEMPLATE,
   DEFAULT_AI_PROMPT_TEMPLATE,
   buildQuestionPromptContext,
+  renderAiFocusedQuestionPrompt,
   renderAiPrompt,
 } from '../utils/aiPrompt.js';
 import {
@@ -226,6 +227,8 @@ describe('domain/aiPresets 双预设表拆分与隔离', () => {
     expect(resolveAiModelFromProfile('deepseek', { modelChoice: 'deepseek-v4-pro' })).toBe('deepseek-v4-pro');
     expect(resolveAiModelFromProfile('deepseek', { modelChoice: CUSTOM_MODEL_VALUE, customModel: 'my-ds' })).toBe('my-ds');
     expect(resolveAiModelFromProfile('custom', { customModel: 'local-llm' })).toBe('local-llm');
+    expect(resolveAiModelFromProfile('custom', { modelChoice: 'qwen3.8-omni-flash', customModel: 'deepseek-v4.1-flash-1214' })).toBe('qwen3.8-omni-flash');
+    expect(resolveAiModelFromProfile('custom', { modelChoice: CUSTOM_MODEL_VALUE, customModel: 'my-own-model' })).toBe('my-own-model');
 
     expect(resolveAiWebUrl('chatgpt', 'hello', { prefill: true })).toBe('https://chatgpt.com/?q=hello');
     expect(resolveAiWebUrl('claude', 'hi', { prefill: true })).toBe('https://claude.ai/new?q=hi');
@@ -657,9 +660,9 @@ describe('UI 集成：按需 API 表单、测试连接、AiAskDialog 流式多�
     expect(document.getElementById('cfgAiBaseUrl')).toBeNull();
 
     // 选择「自定义模型...」→ 显现模型名输入框（仍隐藏 Base URL）
-    const modelSel = document.getElementById('cfgAiModelPreset');
-    modelSel.value = CUSTOM_MODEL_VALUE;
-    modelSel.dispatchEvent(new Event('change'));
+    document.getElementById('cfgAiModelPreset').click();
+    await nextTick();
+    document.querySelector(`.sd-panel .sd-option[data-value="${CUSTOM_MODEL_VALUE}"]`).click();
     await nextTick();
     expect(document.getElementById('cfgAiModel')).toBeTruthy();
     expect(document.getElementById('cfgAiBaseUrl')).toBeNull();
@@ -697,17 +700,25 @@ describe('UI 集成：按需 API 表单、测试连接、AiAskDialog 流式多�
     }), { status: 200 });
     document.getElementById('aiFetchModelsBtn').click();
     await settle();
-    const opts = Array.from(document.querySelectorAll('#cfgAiModelPreset option')).map(o => o.value);
+    document.getElementById('cfgAiModelPreset').click();
+    await nextTick();
+    const opts = Array.from(document.querySelectorAll('.sd-panel .sd-option')).map(o => o.getAttribute('data-value'));
     expect(opts).toContain('deepseek-flash');
     expect(opts).toContain('deepseek-v4-pro');
     expect(opts).toContain('deepseek-v4-ultra');
     expect(opts).not.toContain('text-embedding-3');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await nextTick();
 
     globalThis.fetch = async () => new Response('', { status: 401 });
     document.getElementById('aiFetchModelsBtn').click();
     await settle();
     expect(ui.toast.cls).toBe('warn');
-    expect(Array.from(document.querySelectorAll('#cfgAiModelPreset option')).map(o => o.value)).toContain('deepseek-flash');
+    document.getElementById('cfgAiModelPreset').click();
+    await nextTick();
+    expect(Array.from(document.querySelectorAll('.sd-panel .sd-option')).map(o => o.getAttribute('data-value'))).toContain('deepseek-flash');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await nextTick();
     globalThis.fetch = origFetch;
 
     // 恢复默认二次确认
@@ -730,7 +741,8 @@ describe('UI 集成：按需 API 表单、测试连接、AiAskDialog 流式多�
     await nextTick();
     expect(ui.modal).toBe('');
 
-    // 站内流式问答：首轮解答（Markdown 标题/加粗/代码经 MarkdownView 渲染）+ 单条复制 + 多轮追问 + 切题隔离
+    // 站内流式问答：首轮解答（开启 autoAskOnOpen 自动发送，Markdown 标题/加粗/代码经 MarkdownView 渲染）+ 单条复制 + 多轮追问 + 切题隔离
+    ai.setAutoAskOnOpen(true);
     const quiz = useQuizStore();
     globalThis.fetch = async () => makeSseResponse([
       'data: {"choices":[{"delta":{"content":"### 解析\\n\\n**重点**：`SELECT 1`\\n```python\\nprint(1)\\n```"}}]}\n\n',
@@ -988,6 +1000,7 @@ describe('utils/aiChatCache 本地 LRU 对话缓存与隐私/同步隔离', () =
     const settings = useSettingsStore();
     const cloud = useCloudStore();
     ai.setMode('api');
+    ai.setAutoAskOnOpen(true);
     ai.setApiPlatform('deepseek');
     ai.setApiKey('deepseek', 'sk-CACHE-TEST-1234567890');
 
@@ -1021,7 +1034,7 @@ describe('utils/aiChatCache 本地 LRU 对话缓存与隐私/同步隔离', () =
     ]));
     const reopenRes = await ai.openAskDialog(quiz.poolList[0], { fetchImpl: reopenSpy });
     await settle();
-    expect(reopenRes).toEqual({ openedAsk: true, reusedChat: true });
+    expect(reopenRes).toEqual({ openedAsk: true, reusedChat: true, standby: false });
     expect(reopenSpy).not.toHaveBeenCalled();
     expect(ai.askMessages[1].content).toContain(CACHE_MARKER);
 
@@ -1088,6 +1101,7 @@ describe('utils/aiChatCache 本地 LRU 对话缓存与隐私/同步隔离', () =
     const quiz = useQuizStore();
     const ai = useAiStore();
     ai.setMode('api');
+    ai.setAutoAskOnOpen(true);
     ai.setApiPlatform('deepseek');
     ai.setApiKey('deepseek', 'sk-REGEN-TEST-1234567890');
 
@@ -1345,9 +1359,12 @@ describe('utils/aiChatCache 本地 LRU 对话缓存与隐私/同步隔离', () =
     await nextTick();
 
     const select = document.getElementById('cfgAiModelPreset');
-    const values = Array.from(select.querySelectorAll('option')).map(o => o.value);
+    expect(select.textContent).toContain('Pro/deepseek-ai/DeepSeek-V3');
+    select.click();
+    await nextTick();
+    const values = Array.from(document.querySelectorAll('.sd-panel .sd-option')).map(o => o.getAttribute('data-value'));
     expect(values).toContain('Pro/deepseek-ai/DeepSeek-V3');
-    expect(select.value).toBe('Pro/deepseek-ai/DeepSeek-V3');
+    expect(document.querySelector('.sd-panel .sd-option.is-selected').getAttribute('data-value')).toBe('Pro/deepseek-ai/DeepSeek-V3');
   });
 
   it('AiAskDialog 支持顶栏快速切换平台/模型（流式态禁用），且提问输入框随内容自动增高并在清空后回缩', async () => {
@@ -1376,8 +1393,9 @@ describe('utils/aiChatCache 本地 LRU 对话缓存与隐私/同步隔离', () =
     expect(platformSel.value).toBe('gemini');
 
     // 快速切换到 Gemma 4 模型
-    modelSel.value = 'gemma-4-26b-a4b-it';
-    modelSel.dispatchEvent(new Event('change'));
+    modelSel.click();
+    await nextTick();
+    document.querySelector('#aiAskModal .sd-panel .sd-option[data-value="gemma-4-26b-a4b-it"]').click();
     await nextTick();
     expect(ai.resolvedModel).toBe('gemma-4-26b-a4b-it');
 
@@ -1399,10 +1417,41 @@ describe('utils/aiChatCache 本地 LRU 对话缓存与隐私/同步隔离', () =
     errConfigBtn.click();
     await nextTick();
     expect(ui.modal).toBe('ai-settings');
+    ui.closeAiSettingsModal();
     ui.openAiAskModal();
     ai.askError = '';
     ai.askErrorCode = '';
     await nextTick();
+    expect(ui.modal).toBe('ai-ask');
+
+    // 大量模型（160+）时 SelectDropdown 自动启用搜索并可秒选；Esc 不误关弹窗
+    ai.fetchedModelsByPlatform = {
+      siliconflow: Array.from({ length: 165 }, (_, i) => (
+        i === 120 ? 'Qwen/Qwen3-235B-A22B-Instruct-2507' : `vendor/model-${i}`
+      )),
+    };
+    await nextTick();
+    document.getElementById('aiAskModelSelect').click();
+    await nextTick();
+    const askSearch = document.querySelector('#aiAskModal .sd-search');
+    expect(askSearch).toBeTruthy();
+    askSearch.value = 'qwen3-235b';
+    askSearch.dispatchEvent(new Event('input'));
+    await nextTick();
+    expect(document.querySelectorAll('#aiAskModal .sd-option')).toHaveLength(1);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await nextTick();
+    expect(document.querySelector('#aiAskModal .sd-panel')).toBeNull();
+    expect(ui.modal).toBe('ai-ask');
+    document.getElementById('aiAskModelSelect').click();
+    await nextTick();
+    const askSearch2 = document.querySelector('#aiAskModal .sd-search');
+    askSearch2.value = 'qwen3-235b';
+    askSearch2.dispatchEvent(new Event('input'));
+    await nextTick();
+    document.querySelector('#aiAskModal .sd-option[data-value="Qwen/Qwen3-235B-A22B-Instruct-2507"]').click();
+    await nextTick();
+    expect(ai.resolvedModel).toBe('Qwen/Qwen3-235B-A22B-Instruct-2507');
 
     // 流式生成时禁用快速切换下拉
     ai.askStreaming = true;
@@ -1522,6 +1571,7 @@ describe('utils/aiChatCache 本地 LRU 对话缓存与隐私/同步隔离', () =
 
     // 1) 首轮成功生成并写入缓存
     await ai.openAskDialog(quiz.poolList[0], {
+      autoSend: true,
       fetchImpl: async () => makeSseResponse([
         'data: {"choices":[{"delta":{"content":"已有历史回答"}}]}\n\n',
         'data: [DONE]\n\n',
@@ -1632,6 +1682,7 @@ describe('utils/aiChatCache 本地 LRU 对话缓存与隐私/同步隔离', () =
     ai.setApiKey('zhipu', 'sk-zhipu-meta');
 
     await ai.openAskDialog(quiz.poolList[0], {
+      autoSend: true,
       fetchImpl: async () => makeSseResponse([
         'data: {"choices":[{"delta":{"content":"Gemini 回答"}}]}\n\n',
         'data: [DONE]\n\n',
@@ -1804,6 +1855,7 @@ describe('utils/aiChatCache 本地 LRU 对话缓存与隐私/同步隔离', () =
     };
 
     // 1) 打开第 1 题开始流式生成
+    ai.setAutoAskOnOpen(true);
     const p1 = ai.openAskDialog(quiz.poolList[0], { fetchImpl: makeControlledStream('q1', 'Q1首段-') });
     await new Promise(r => setTimeout(r, 15));
     await nextTick();
@@ -1885,5 +1937,254 @@ describe('utils/aiChatCache 本地 LRU 对话缓存与隐私/同步隔离', () =
     expect(qPane.querySelector('.ai-q-preview-meta').textContent).not.toContain('**核心答案**');
     expect(qPane.querySelector('.ai-q-preview-meta .ans-explain .md-view strong').textContent).toBe('关键原理');
     expect(qPane.querySelector('.ai-q-preview-meta .ans-explain').textContent).not.toContain('**关键原理**');
+  });
+
+  it('autoAskOnOpen 默认 false 停在待提问引导态；支持完整讲解本题、首轮定向提问带上下文及重发不丢上下文', async () => {
+    localStorage.setItem(GLOBAL_SETTINGS_LS_KEY, JSON.stringify({
+      version: 1,
+      shortcutHelpDismissed: true,
+      shortcutHelpAt: 1,
+    }));
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/', component: QuizView }],
+    });
+    await router.push('/');
+    await router.isReady();
+    wrapper = mount(QuizView, { global: { plugins: [router] }, attachTo: document.body });
+    await settle();
+
+    const quiz = useQuizStore();
+    const ai = useAiStore();
+    const ui = useUiStore();
+    const origFetch = globalThis.fetch;
+
+    // 1) 默认值 false，且纳入 global-settings 白名单
+    expect(QuizCore.normalizeAiOpts({}).autoAskOnOpen).toBe(false);
+    expect(QuizCore.normalizeAiOpts({ autoAskOnOpen: true }).autoAskOnOpen).toBe(true);
+    expect(ai.autoAskOnOpen).toBe(false);
+
+    ai.setMode('api');
+    ai.setApiPlatform('deepseek');
+    ai.setApiKey('deepseek', 'sk-STANDBY-TEST-1234567890');
+
+    // 设置面板中存在 #cfgAiAutoAskOnOpen 开关并可持久化到 global-settings
+    ui.openAiSettingsModal();
+    await nextTick();
+    const autoChk = document.getElementById('cfgAiAutoAskOnOpen');
+    expect(autoChk).toBeTruthy();
+    expect(autoChk.checked).toBe(false);
+    autoChk.checked = true;
+    autoChk.dispatchEvent(new Event('change'));
+    await nextTick();
+    expect(ai.autoAskOnOpen).toBe(true);
+    expect(JSON.parse(localStorage.getItem(GLOBAL_SETTINGS_LS_KEY)).opts.ai.autoAskOnOpen).toBe(true);
+    autoChk.checked = false;
+    autoChk.dispatchEvent(new Event('change'));
+    await nextTick();
+    expect(ai.autoAskOnOpen).toBe(false);
+    expect(JSON.parse(localStorage.getItem(GLOBAL_SETTINGS_LS_KEY)).opts.ai.autoAskOnOpen).toBe(false);
+    ui.closeAiSettingsModal();
+    await nextTick();
+
+    // 2) autoAskOnOpen=false 打开无历史题目：不发起请求、展示待提问引导态与「完整讲解本题」、输入框自动聚焦
+    const sentPayloads = [];
+    globalThis.fetch = vi.fn(async (_url, init) => {
+      sentPayloads.push(JSON.parse(init.body));
+      return makeSseResponse([
+        'data: {"choices":[{"delta":{"content":"定向回复正文"}}]}\n\n',
+        'data: [DONE]\n\n',
+      ]);
+    });
+    const openRes = await ai.requestAskAi(quiz.poolList[0]);
+    await settle();
+    expect(openRes).toMatchObject({ openedAsk: true, reusedChat: false, standby: true });
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(document.querySelector('#aiAskModal .ai-standby')).toBeTruthy();
+    expect(document.getElementById('aiAskFullBtn').textContent).toContain('完整讲解本题');
+    expect(document.activeElement).toBe(document.getElementById('aiAskInput'));
+
+    // 3) 首轮直接输入自定义问题：气泡显示用户原话 + 轻量上下文标签；实际 API 请求体包含完整题目上下文与定向指令
+    const customQuestion = '解释一下 MySQL 和 MongoDB 的核心区别';
+    const input = document.getElementById('aiAskInput');
+    input.value = customQuestion;
+    input.dispatchEvent(new Event('input'));
+    await nextTick();
+    document.getElementById('aiAskSendBtn').click();
+    await settle();
+    expect(sentPayloads).toHaveLength(1);
+    const firstSentContent = sentPayloads[0].messages[0].content;
+    expect(firstSentContent).toContain('大数据分析');
+    expect(firstSentContent).toContain('以下哪项属于非关系型数据库？');
+    expect(firstSentContent).toContain('MongoDB');
+    expect(firstSentContent).toContain(customQuestion);
+    expect(firstSentContent).toContain('请直接围绕我的具体问题作答，无需展开整题通用模板');
+    const userBubble = document.querySelector('#aiAskModal .ai-msg-user');
+    expect(userBubble.textContent).toContain(customQuestion);
+    expect(userBubble.querySelector('.ai-msg-ctx-tag').textContent).toContain('已附带本题上下文');
+    expect(ai.askMessages[0]).toMatchObject({ role: 'user', content: customQuestion, isInitial: false, hasQuestionContext: true });
+
+    // 4) 模拟刷新恢复缓存后对该首轮回复点击「重新生成」：不丢失题目上下文与用户问题
+    ai.askSessions = {};
+    ai.askQuestion = null;
+    ai.askQuestionKey = '';
+    ai.askMessages = [];
+    resetAiForTest();
+    await ai.openAskDialog(quiz.poolList[0]);
+    await settle();
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('#aiAskModal .ai-msg-ctx-tag')).toBeTruthy();
+
+    document.querySelector('#aiAskModal [data-a="ai-regen-msg"]').click();
+    await settle();
+    expect(sentPayloads).toHaveLength(2);
+    const regenContent = sentPayloads[1].messages[0].content;
+    expect(regenContent).toContain('以下哪项属于非关系型数据库？');
+    expect(regenContent).toContain(customQuestion);
+    expect(regenContent).toContain('请直接围绕我的具体问题作答，无需展开整题通用模板');
+
+    // 5) 清空重问（autoAskOnOpen=false 时）回到待提问引导态，点击「完整讲解本题」走完整模板
+    document.getElementById('aiAskClearBtn').click();
+    await nextTick();
+    expect(sentPayloads).toHaveLength(2);
+    expect(document.querySelector('#aiAskModal .ai-standby')).toBeTruthy();
+    document.getElementById('aiAskFullBtn').click();
+    await settle();
+    expect(sentPayloads).toHaveLength(3);
+    expect(sentPayloads[2].messages[0].content).toContain('1. 讲透原理');
+    expect(ai.askMessages[0].isInitial).toBe(true);
+
+    // 6) 定向快捷胶囊在空会话点击同样自动附带题目上下文；无选项题省略【选项】块
+    document.getElementById('aiAskClearBtn').click();
+    await nextTick();
+    document.querySelector('#aiAskModal .ai-quick-pills .ai-ph-pill').click();
+    await settle();
+    expect(sentPayloads).toHaveLength(4);
+    expect(sentPayloads[3].messages[0].content).toContain('以下哪项属于非关系型数据库？');
+    expect(sentPayloads[3].messages[0].content).toContain('请直接围绕我的具体问题作答，无需展开整题通用模板');
+    expect(ai.askMessages[0].hasQuestionContext).toBe(true);
+
+    const focusedBlank = renderAiFocusedQuestionPrompt({
+      subject: '大数据分析',
+      type: '填空题',
+      stem: '常用库是 ____',
+      options: '无',
+      answer: 'pandas',
+      explain: '无',
+      userAnswer: '尚未作答',
+      wrongReasonHint: '',
+    }, '为什么是 pandas？');
+    expect(focusedBlank).not.toContain('【选项】');
+    expect(focusedBlank).toContain('为什么是 pandas？');
+    expect(focusedBlank).toContain('请直接围绕我的具体问题作答，无需展开整题通用模板');
+
+    // 7) autoAskOnOpen=true 时打开空会话自动发送完整讲解
+    ai.closeAskDialog();
+    ai.setAutoAskOnOpen(true);
+    await nextTick();
+    await ai.openAskDialog(quiz.poolList[1]);
+    await settle();
+    expect(sentPayloads).toHaveLength(5);
+    expect(sentPayloads[4].messages[0].content).toContain('MapReduce 只适合流式实时计算。');
+    expect(sentPayloads[4].messages[0].content).toContain('1. 讲透原理');
+
+    globalThis.fetch = origFetch;
+  });
+
+  it('自定义 OpenAI 兼容平台与内置平台统一两列布局，有模型列表时隐藏手动输入框并保持模型同步与持久化', async () => {
+    localStorage.setItem(GLOBAL_SETTINGS_LS_KEY, JSON.stringify({
+      version: 1,
+      shortcutHelpDismissed: true,
+      shortcutHelpAt: 1,
+    }));
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/', component: QuizView }],
+    });
+    await router.push('/');
+    await router.isReady();
+    wrapper = mount(QuizView, { global: { plugins: [router] }, attachTo: document.body });
+    await settle();
+
+    const ai = useAiStore();
+    const ui = useUiStore();
+    const origFetch = globalThis.fetch;
+
+    ai.setMode('api');
+    ai.setApiPlatform('custom');
+    ai.setApiCustomBaseUrl('https://relay.example.com/v1');
+    ai.setApiKey('custom', 'sk-CUSTOM-SYNC-1234567890');
+
+    // 1) 无可选模型时：顶部仍保持两列（API 平台不占整行），API Base URL 在两列行下方，模型名称输入框在其下方显示
+    ui.openAiSettingsModal();
+    await nextTick();
+    const platformField = document.getElementById('cfgAiApiPlatform').closest('.ai-field');
+    expect(platformField.classList.contains('ai-field-full')).toBe(false);
+    expect(document.getElementById('cfgAiModelPreset')).toBeTruthy();
+    expect(document.querySelectorAll('#aiSettingsModal #aiFetchModelsBtn')).toHaveLength(1);
+    const baseUrlField = document.getElementById('cfgAiBaseUrl').closest('.ai-field');
+    const modelField = document.getElementById('cfgAiModel').closest('.ai-field');
+    expect(baseUrlField.classList.contains('ai-field-full')).toBe(true);
+    expect(baseUrlField.compareDocumentPosition(modelField) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // 2) 拉取到模型列表后选中 qwen3.8-omni-flash：手动「模型名称」输入框自动隐藏，且 modelChoice/customModel/resolvedModel 全部同步
+    ai.fetchedModelsByPlatform = {
+      custom: ['deepseek-v4.1-flash-1214', 'qwen3.8-omni-flash'],
+    };
+    await nextTick();
+    expect(document.getElementById('cfgAiModel')).toBeNull();
+
+    document.getElementById('cfgAiModelPreset').click();
+    await nextTick();
+    document.querySelector('#aiSettingsModal .sd-panel .sd-option[data-value="qwen3.8-omni-flash"]').click();
+    await nextTick();
+
+    expect(ai.currentApiProfile.modelChoice).toBe('qwen3.8-omni-flash');
+    expect(ai.currentApiProfile.customModel).toBe('qwen3.8-omni-flash');
+    expect(ai.resolvedModel).toBe('qwen3.8-omni-flash');
+    expect(document.getElementById('cfgAiModel')).toBeNull();
+    expect(document.getElementById('cfgAiModelPreset').textContent).toContain('qwen3.8-omni-flash');
+
+    // 3) 切换平台后再切回 custom，选中的模型仍正确持久化且不回退旧值、不重现多余输入框
+    ai.setApiPlatform('deepseek');
+    await nextTick();
+    ai.setApiPlatform('custom');
+    await nextTick();
+    expect(ai.resolvedModel).toBe('qwen3.8-omni-flash');
+    expect(document.getElementById('cfgAiModel')).toBeNull();
+    expect(document.getElementById('cfgAiModelPreset').textContent).toContain('qwen3.8-omni-flash');
+
+    // 4) 校验实际请求体发送的模型 ID 就是 qwen3.8-omni-flash
+    const sentModels = [];
+    globalThis.fetch = vi.fn(async (_url, init) => {
+      sentModels.push(JSON.parse(init.body).model);
+      return makeSseResponse([
+        'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n',
+        'data: [DONE]\n\n',
+      ]);
+    });
+    ui.closeAiSettingsModal();
+    await ai.openAskDialog(useQuizStore().poolList[0], { autoSend: true });
+    await settle();
+    expect(sentModels).toEqual(['qwen3.8-omni-flash']);
+
+    // 5) 显式选择「手动输入模型名称...」兜底项时才展开输入框，编辑后同步生效
+    ai.closeAskDialog();
+    ui.openAiSettingsModal();
+    await nextTick();
+    document.getElementById('cfgAiModelPreset').click();
+    await nextTick();
+    document.querySelector(`#aiSettingsModal .sd-panel .sd-option[data-value="${CUSTOM_MODEL_VALUE}"]`).click();
+    await nextTick();
+    const manualInput = document.getElementById('cfgAiModel');
+    expect(manualInput).toBeTruthy();
+    manualInput.value = 'my-private-model-v2';
+    manualInput.dispatchEvent(new Event('change'));
+    await nextTick();
+    expect(ai.currentApiProfile.customModel).toBe('my-private-model-v2');
+    expect(ai.currentApiProfile.modelChoice).toBe(CUSTOM_MODEL_VALUE);
+    expect(ai.resolvedModel).toBe('my-private-model-v2');
+
+    globalThis.fetch = origFetch;
   });
 });

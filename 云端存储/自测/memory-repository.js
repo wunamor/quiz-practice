@@ -18,13 +18,22 @@ function escapeLike(value) {
   return String(value).replace(/[\\%_]/g, c => '\\' + c);
 }
 
-// 与 MySQL 仓库 buildQuestionFilter 保持同样的筛选语义。
+function tokenizeKw(value) {
+  const raw = String(value == null ? '' : value).trim().toLowerCase();
+  if (!raw) return [];
+  return raw.split(/[\s\u3000]+/).filter(Boolean);
+}
+
+// 与 MySQL 仓库 buildQuestionFilter 保持同样的筛选语义（支持半角/全角空格多词 AND）。
 function matchesQuestion(row, subjectKey, opts) {
   if (row.subject_key !== subjectKey || row.status !== 'active') return false;
   if (Array.isArray(opts.types) && opts.types.length && !opts.types.includes(row.type_group)) return false;
   if (opts.kw) {
-    const needle = String(opts.kw).toLowerCase();
-    if (!String(row.stem || '').toLowerCase().includes(needle)) return false;
+    const tokens = tokenizeKw(opts.kw);
+    if (tokens.length) {
+      const stem = String(row.stem || '').toLowerCase();
+      if (!tokens.every(tok => stem.includes(tok))) return false;
+    }
   }
   if (Array.isArray(opts.ids) && !opts.ids.includes(row.question_id)) return false;
   if (Array.isArray(opts.excludeIds) && opts.excludeIds.includes(row.question_id)) return false;

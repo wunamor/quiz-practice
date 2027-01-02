@@ -135,8 +135,9 @@
             />
           </div>
           <div class="practice-group practice-group-requeue">
-            <MultiSelectDropdown
+            <SelectDropdown
               control-id="requeueScopeChecks"
+              multiple
               aria-label="生效范围（可多选）"
               :model-value="progress.requeueCollections"
               :options="scopeDropdownOptions"
@@ -211,7 +212,7 @@
 // 纯刷题设置弹窗：刷题偏好、错题间隔重练与重新刷题；备份与同步已独立至 RecordDialog。
 import { computed } from 'vue';
 import HelpTip from './HelpTip.vue';
-import MultiSelectDropdown from './MultiSelectDropdown.vue';
+import SelectDropdown from './SelectDropdown.vue';
 import { ENABLE_EXAM_MODE, ENABLE_HOT_COLLECTION } from '../utils/constants.js';
 import { useQuizStore } from '../stores/quiz.js';
 import { useUiStore } from '../stores/ui.js';
