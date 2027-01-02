@@ -103,7 +103,7 @@
           <div class="ai-q-pane-head">
             <span class="ai-q-preview-tag">题 {{ ai.askQuestion.id }} · {{ qPreview.type }}</span>
           </div>
-          <div class="ai-q-preview-stem">{{ qPreview.stem }}</div>
+          <div class="ai-q-preview-stem"><MarkdownView :content="qPreview.stem" variant="compact" /></div>
           <ul v-if="qPreview.options.length" class="ai-q-preview-opts">
             <li
               v-for="o in qPreview.options"
@@ -115,11 +115,23 @@
             </li>
           </ul>
           <div class="ai-q-preview-meta">
-            <span><strong>参考答案：</strong>{{ qPreview.answer }}</span>
-            <span v-if="qPreview.hasUserAnswer"><strong>我的作答：</strong>{{ qPreview.userAnswer }}</span>
+            <AnswerDiffView
+              v-if="qPreview.answerDiff"
+              :diff="qPreview.answerDiff"
+              compact
+              show-ref-on-exact
+              user-label="我的作答"
+              ref-label="参考答案"
+              :header-text="qPreview.diffHeader"
+              data-ui="aiAnswerDiff"
+            />
+            <template v-else>
+              <div class="ai-q-preview-line"><strong>参考答案：</strong><MarkdownView :content="qPreview.answer" variant="compact" /></div>
+              <div v-if="qPreview.hasUserAnswer" class="ai-q-preview-line"><strong>我的作答：</strong>{{ qPreview.userAnswer }}</div>
+            </template>
           </div>
           <div v-if="qPreview.explain" class="ai-q-preview-explain">
-            <strong>解析：</strong>{{ qPreview.explain }}
+            <strong>解析：</strong><MarkdownView :content="qPreview.explain" variant="compact" />
           </div>
         </aside>
 
@@ -148,7 +160,14 @@
             :class="msg.role === 'user' ? 'ai-msg-user' : 'ai-msg-assistant'"
           >
             <div v-if="msg.role === 'assistant'" class="ai-msg-head">
-              <span class="ai-msg-role">{{ ai.currentApiPreset.name }}</span>
+              <span class="ai-msg-role">
+                <span class="ai-msg-provider">{{ assistantProviderLabel(msg) }}</span>
+                <template v-if="msg.model">
+                  <span class="ai-msg-meta-sep" aria-hidden="true">·</span>
+                  <span class="ai-msg-model">{{ msg.model }}</span>
+                </template>
+                <span v-if="msg.status === 'stopped' && hasMessageContent(msg)" class="ai-msg-status-tag">已停止</span>
+              </span>
               <div class="ai-msg-actions">
                 <button
                   type="button"
@@ -159,7 +178,7 @@
                   @click="onRegenerate(msg.id)"
                 >重新生成</button>
                 <button
-                  v-if="msg.content"
+                  v-if="hasMessageContent(msg)"
                   type="button"
                   class="ai-msg-copy-btn"
                   data-a="ai-copy-msg"
@@ -173,6 +192,9 @@
             </div>
             <div v-else-if="msg.role === 'user'" class="ai-msg-content">
               {{ msg.content }}
+            </div>
+            <div v-else-if="msg.status === 'stopped' && !hasMessageContent(msg)" class="ai-msg-content ai-msg-stopped-placeholder">
+              已停止生成
             </div>
             <div v-else class="ai-msg-content">
               <MarkdownView :content="msg.content" variant="chat" />
@@ -273,10 +295,12 @@
  * 切题会话隔离与一键改用浏览器打开兜底。
  */
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import AnswerDiffView from './AnswerDiffView.vue';
 import MarkdownView from './MarkdownView.vue';
-import { API_AI_PRESETS, API_PRESET_GROUPS } from '../domain/aiPresets.js';
+import { API_AI_PRESETS, API_PRESET_GROUPS, getApiAiPreset, isValidApiPlatformId } from '../domain/aiPresets.js';
 import { buildQuestionPromptContext } from '../utils/aiPrompt.js';
-import { displayOptions } from '../utils/quiz.js';
+import { buildAnswerDiff, shouldShowCompactAnswerDiff } from '../utils/diff.js';
+import { answerModeName, displayOptions } from '../utils/quiz.js';
 import { copyText } from '../utils/backup.js';
 import { useAiStore } from '../stores/ai.js';
 import { useCatalogStore } from '../stores/catalog.js';
@@ -312,11 +336,14 @@ const qPreview = computed(() => {
       userAnswer: '',
       hasUserAnswer: false,
       explain: '',
+      answerDiff: null,
+      diffHeader: '',
     };
   }
+  const subjectKey = catalog.activeKey || '';
   const ctx = buildQuestionPromptContext(q, {
     subjectName: catalog.activeSubject ? catalog.activeSubject.name : '',
-    subjectKey: catalog.activeKey || '',
+    subjectKey,
     st: progress.st,
     verdict: filters.verdict,
   });
@@ -326,7 +353,7 @@ const qPreview = computed(() => {
     ? progress.st.picks[q.id].join('')
     : '';
   const userCanon = String((verdict && verdict.picked) || picks || '').toUpperCase();
-  const dispOpts = displayOptions(q, catalog.activeKey || '').map(o => ({
+  const dispOpts = displayOptions(q, subjectKey).map(o => ({
     key: o.key,
     text: o.text,
     isAnswer: !!ansCanon && ansCanon.includes(o.canon),
@@ -334,6 +361,20 @@ const qPreview = computed(() => {
   }));
   const stemText = String(q.stem || '').trim();
   const singleLine = stemText.replace(/\s+/g, ' ');
+  const hasUserAnswer = !!(ctx.userAnswer && ctx.userAnswer !== '尚未作答');
+  let answerDiff = null;
+  let diffHeader = '';
+  if (hasUserAnswer && q.answer && shouldShowCompactAnswerDiff(q, ctx.userAnswer, q.answer, subjectKey)) {
+    const mode = progress.answerMode === 'strict' ? 'strict' : 'lenient';
+    const rawDiff = buildAnswerDiff(ctx.userAnswer, q.answer, mode);
+    if (rawDiff) {
+      const modeLabel = answerModeName(mode);
+      answerDiff = Object.assign({}, rawDiff, { modeName: modeLabel });
+      diffHeader = rawDiff.exact
+        ? `逐词对照（${modeLabel} · 完全一致 ${rawDiff.matched} / ${rawDiff.total}）`
+        : `逐词对照（${modeLabel} · 命中 ${rawDiff.matched} / ${rawDiff.total}）`;
+    }
+  }
   return {
     type: ctx.type || '题目',
     stem: stemText,
@@ -341,10 +382,26 @@ const qPreview = computed(() => {
     options: dispOpts,
     answer: ctx.answer || '未标注',
     userAnswer: ctx.userAnswer || '',
-    hasUserAnswer: !!(ctx.userAnswer && ctx.userAnswer !== '尚未作答'),
+    hasUserAnswer,
     explain: (ctx.explain && ctx.explain !== '无') ? ctx.explain : '',
+    answerDiff,
+    diffHeader,
   };
 });
+
+function hasMessageContent(msg) {
+  return !!(msg && typeof msg.content === 'string' && msg.content.trim());
+}
+
+function assistantProviderLabel(msg) {
+  if (msg && typeof msg.providerLabel === 'string' && msg.providerLabel.trim()) {
+    return msg.providerLabel.trim();
+  }
+  if (msg && typeof msg.providerId === 'string' && isValidApiPlatformId(msg.providerId)) {
+    return getApiAiPreset(msg.providerId).name;
+  }
+  return 'AI';
+}
 // 顶栏快速切换：复用 API 预设分组与当前平台可用模型列表（含已保存的非预设模型）。
 const groupedApiPresets = computed(() =>
   API_PRESET_GROUPS
@@ -488,7 +545,7 @@ function autoResizeInput() {
 }
 
 function onInputDraft(e) {
-  ai.askDraft = e.target.value;
+  ai.setAskDraft(e.target.value);
   nextTick(autoResizeInput);
 }
 
@@ -506,7 +563,7 @@ function onModelChange(modelChoice) {
 }
 
 function openApiKeySettings() {
-  ai.stopAskStream();
+  // 不中止后台正在进行的流式任务；仅切换至设置弹窗。
   ui.closeAiAskModal();
   ui.openAiSettingsModal();
 }
@@ -546,7 +603,7 @@ watch(
 function sendDraft() {
   const text = String(ai.askDraft || '').trim();
   if (!text || ai.askStreaming) return;
-  ai.askDraft = '';
+  ai.setAskDraft('');
   resumeAndScrollBottom();
   ai.sendAskMessage(text);
 }

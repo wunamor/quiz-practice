@@ -190,10 +190,95 @@ describe('MarkdownView.vue 渲染与安全静态断言', () => {
     expect(img.attributes('alt')).toBe('流程图');
   });
 
+  it('有序列表保留起始 start 序号，且 * *Create* 正确解析为列表内斜体不裸露星号', () => {
+    const md = [
+      '1. 讲透原理',
+      '一段补充说明。',
+      '2. 针对性拆解',
+      '- 子项一',
+      '* *Create* 通常造桌子',
+      '3. 举一反三',
+    ].join('\n');
+    const wrap = mount(MarkdownView, { props: { content: md, variant: 'chat' } });
+    const ols = wrap.findAll('ol.md-ol');
+    expect(ols).toHaveLength(3);
+    expect(ols[0].attributes('start')).toBeUndefined();
+    expect(ols[1].attributes('start')).toBe('2');
+    expect(ols[2].attributes('start')).toBe('3');
+    expect(ols[0].text()).toContain('讲透原理');
+    expect(ols[1].text()).toContain('针对性拆解');
+    expect(ols[2].text()).toContain('举一反三');
+
+    const ulItems = wrap.findAll('ul.md-ul li');
+    expect(ulItems).toHaveLength(2);
+    expect(ulItems[1].find('em').text()).toBe('Create');
+    expect(ulItems[1].text()).toBe('Create 通常造桌子');
+    expect(ulItems[1].text()).not.toContain('*');
+
+    // 防误解析：乘法表达式与未闭合单星号保持纯文本
+    const mathNodes = parseMarkdownInline('表达式 2 * 3 * 4，未闭合 foo*bar，粗斜体 ***重点***');
+    expect(mathNodes.filter(n => n.type === 'em')).toHaveLength(0);
+    expect(mathNodes.find(n => n.type === 'strong').nodes[0]).toEqual({
+      type: 'em',
+      nodes: [{ type: 'text', text: '重点' }],
+    });
+    const textJoined = mathNodes.filter(n => n.type === 'text').map(n => n.text).join('');
+    expect(textJoined).toContain('2 * 3 * 4');
+    expect(textJoined).toContain('foo*bar');
+  });
+
+  it('列表内支持缩进嵌套子列表（无序/有序）与缩进引用块，且安全美化常见行内 LaTeX 符号', () => {
+    const nestedMd = [
+      '-   **易混概念对比**：',
+      '  -   *Thanks to*…（多亏）',
+      '  *   *Due to*…（因为）',
+      '  1.  第一条有序子项',
+      '  2.  第二条有序子项',
+      '-   **考前速记结论**：',
+      '    > **主谓一致莫大意**，复数主语配 are',
+    ].join('\n');
+    const wrap = mount(MarkdownView, { props: { content: nestedMd, variant: 'chat' } });
+    const topItems = wrap.findAll(':scope > ul.md-ul > li');
+    expect(topItems).toHaveLength(2);
+
+    // 第 1 项内嵌 ul + ol，斜体正确渲染且无裸露 * / -
+    const subUlItems = topItems[0].findAll('ul.md-ul > li');
+    expect(subUlItems).toHaveLength(2);
+    expect(subUlItems[0].find('em').text()).toBe('Thanks to');
+    expect(subUlItems[1].find('em').text()).toBe('Due to');
+    expect(subUlItems[0].text()).not.toMatch(/^\s*[-*]/);
+    expect(subUlItems[1].text()).not.toMatch(/^\s*[-*]/);
+
+    const subOlItems = topItems[0].findAll('ol.md-ol > li');
+    expect(subOlItems).toHaveLength(2);
+    expect(subOlItems[0].text()).toBe('第一条有序子项');
+
+    // 第 2 项内嵌 blockquote + strong，无裸露 > 且未被误判为代码块
+    const nestedQuote = topItems[1].find('blockquote.md-quote');
+    expect(nestedQuote.exists()).toBe(true);
+    expect(nestedQuote.find('strong').text()).toBe('主谓一致莫大意');
+    expect(nestedQuote.text()).not.toContain('>');
+    expect(topItems[1].find('pre.code-block').exists()).toBe(false);
+
+    // 常见行内 LaTeX 符号安全映射为 Unicode，不误伤普通 $ 价格与行内代码
+    const symWrap = mount(MarkdownView, {
+      props: {
+        content: 'effective treatments（复数） $\\rightarrow$ 对应 are；$\\to$ $\\leftarrow$ $\\Rightarrow$ $\\leftrightarrow$ $\\times$ $\\le$ $\\ge$ $\\neq$ $\\approx$；价格 $5 与 $10；代码 `$\\rightarrow$`',
+        variant: 'chat',
+      },
+    });
+    const txt = symWrap.text();
+    expect(txt).toContain('effective treatments（复数） → 对应 are');
+    expect(txt).toContain('→ ← ⇒ ↔ × ≤ ≥ ≠ ≈');
+    expect(txt).toContain('价格 $5 与 $10');
+    expect(symWrap.find('code.inline-code').text()).toBe('$\\rightarrow$');
+  });
+
   it('Markdown 与接入组件严格零 v-html', () => {
     const files = [
       ['utils', 'markdownAst.js'],
       ['components', 'MarkdownView.vue'],
+      ['components', 'AnswerDiffView.vue'],
       ['components', 'AiAskDialog.vue'],
       ['components', 'QuestionPanel.vue'],
       ['components', 'ExamPanel.vue'],

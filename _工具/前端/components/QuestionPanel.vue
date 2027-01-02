@@ -75,11 +75,12 @@
           <button
             type="button"
             class="ai-ask-btn qhead-ai-btn"
+            :class="{ 'is-streaming': isAiStreaming }"
             data-a="ask-ai"
-            title="向 AI 提问当前题目（Q）"
-            aria-label="向 AI 提问当前题目"
+            :title="isAiStreaming ? 'AI 正在后台生成当前题回答（点击查看，Q）' : '向 AI 提问当前题目（Q）'"
+            :aria-label="isAiStreaming ? 'AI 正在后台生成当前题回答' : '向 AI 提问当前题目'"
             @click="onAskAi(false)"
-          ><span>问 AI</span><span class="kbd-hint">Q</span></button>
+          ><span v-if="isAiStreaming" class="ai-ask-dot" aria-hidden="true"></span><span>{{ isAiStreaming ? '生成中' : '问 AI' }}</span><span class="kbd-hint">Q</span></button>
         </div>
         <div class="card-tags card-meta" data-ui="cardTags">
           <span v-for="(m, i) in v.metaTags" :key="i" :class="m.cls">{{ m.text }}</span>
@@ -155,19 +156,7 @@
         </template>
         <div v-if="v.verdict" :class="v.verdict.cls" data-ui="verdict">{{ v.verdict.main }}<span>{{ v.verdict.detail }}</span></div>
         <div v-if="shownMatchHint" :class="shownMatchHint.cls" data-ui="matchHint">{{ shownMatchHint.text }}</div>
-        <div v-if="shownAnswerDiff" class="anki-diff" data-ui="answerDiff">
-          <div class="anki-diff-head">
-            <span class="stat">逐词对照（{{ shownAnswerDiff.modeName }} · 命中 {{ shownAnswerDiff.matched }} / {{ shownAnswerDiff.total }}，请手动判定）</span>
-          </div>
-          <div class="anki-diff-row">
-            <span class="anki-diff-label">你填</span>
-            <span class="anki-diff-tokens"><template v-for="(t, i) in shownAnswerDiff.userTokens" :key="'u' + i">{{ t.space }}<span :class="'diff-tok diff-' + t.kind">{{ t.text }}</span></template></span>
-          </div>
-          <div v-if="!shownAnswerDiff.exact" class="anki-diff-row">
-            <span class="anki-diff-label">参考</span>
-            <span class="anki-diff-tokens"><template v-for="(t, i) in shownAnswerDiff.refTokens" :key="'r' + i">{{ t.space }}<span :class="'diff-tok diff-' + t.kind">{{ t.text }}</span></template></span>
-          </div>
-        </div>
+        <AnswerDiffView v-if="shownAnswerDiff" :diff="shownAnswerDiff" />
         <div v-if="v.lockedBar" class="bar"><span class="stat">本题已判定，翻题后可重做</span></div>
         <div class="ans" :style="{ display: v.ans.visible ? 'block' : 'none' }">
           <div class="ans-answer" :class="{ 'has-speak': !!v.ans.speechText }"><span class="speak-row-text"><b>答案：</b><MarkdownView :content="v.ans.answerText" variant="compact" /></span><button
@@ -220,6 +209,7 @@
 // 草稿输入框不直接绑定 stale 的 :value 快照，改为仅在挂载、切题或 syncView() 产出新 v.note 时写入 DOM，
 // 避免打字触发重绘丢光标，也避免播放/停止朗读等无关重绘把正在编写的内容重置为旧快照。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import AnswerDiffView from './AnswerDiffView.vue';
 import MarkdownView from './MarkdownView.vue';
 import { useQuizStore } from '../stores/quiz.js';
 import { useUiStore } from '../stores/ui.js';
@@ -233,6 +223,7 @@ const ui = useUiStore();
 const view = useViewStore();
 const ai = useAiStore();
 const v = computed(() => view.boxView || { kind: 'none' });
+const isAiStreaming = computed(() => ai.isAskStreamingFor(quiz.currentQuestion));
 const noteInput = ref(null);
 // 解答/填空题输入区的 Markdown 预览开关与预览文本快照（保留 textarea 常驻以维持草稿与重新检测兼容）。
 const notePreview = ref(false);
@@ -317,12 +308,31 @@ function focusDraftIfNeeded() {
   nextTick(() => view.applyAutoFocus(noteInput.value));
 }
 
-watch(noteInput, syncNoteDom, { flush: 'post' });
+let layoutMutationObserver = null;
+let noteResizeObserver = null;
+let lastObservedNoteEl = null;
+
+function scheduleAutoResizeNote() {
+  nextTick(() => autoResizeNote());
+}
+
+function bindNoteResizeObserver(el) {
+  if (!noteResizeObserver || el === lastObservedNoteEl) return;
+  if (lastObservedNoteEl) noteResizeObserver.unobserve(lastObservedNoteEl);
+  lastObservedNoteEl = el || null;
+  if (el) noteResizeObserver.observe(el);
+}
+
+watch(noteInput, el => {
+  bindNoteResizeObserver(el);
+  syncNoteDom();
+}, { flush: 'post' });
 watch(
   [() => v.value && v.value.id, () => v.value && v.value.note],
   syncNoteDom,
   { flush: 'post' }
 );
+watch(() => quiz.effectiveUi && quiz.effectiveUi.compact, scheduleAutoResizeNote);
 watch(() => view.focusTick, focusDraftIfNeeded);
 watch(() => v.value.id, () => {
   recheckPreview.value = null;
@@ -337,9 +347,40 @@ watch(() => v.value.id, () => {
     prefetchEnglishManifest();
   }
 });
-onBeforeUnmount(() => stopSpeech());
+onBeforeUnmount(() => {
+  stopSpeech();
+  if (layoutMutationObserver) {
+    layoutMutationObserver.disconnect();
+    layoutMutationObserver = null;
+  }
+  if (noteResizeObserver) {
+    noteResizeObserver.disconnect();
+    noteResizeObserver = null;
+    lastObservedNoteEl = null;
+  }
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('resize', scheduleAutoResizeNote);
+  }
+});
 onMounted(() => {
   syncNoteDom();
+  if (typeof ResizeObserver === 'function') {
+    noteResizeObserver = new ResizeObserver(scheduleAutoResizeNote);
+    bindNoteResizeObserver(noteInput.value);
+  }
+  if (typeof MutationObserver === 'function' && typeof document !== 'undefined') {
+    // 监听根节点 / body 的 style 与 class 变化（如调整 --fs-scale、切换字号档位或 ui-compact），及时重算输入框高度避免裁切。
+    layoutMutationObserver = new MutationObserver(scheduleAutoResizeNote);
+    const observeOpts = { attributes: true, attributeFilter: ['style', 'class', 'data-font-size', 'data-fs-scale'] };
+    if (document.documentElement) layoutMutationObserver.observe(document.documentElement, observeOpts);
+    if (document.body) layoutMutationObserver.observe(document.body, observeOpts);
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('resize', scheduleAutoResizeNote, { passive: true });
+  }
+  if (typeof document !== 'undefined' && document.fonts && document.fonts.ready && typeof document.fonts.ready.then === 'function') {
+    document.fonts.ready.then(scheduleAutoResizeNote);
+  }
   if (view.boxView && view.boxView.kind === 'question' && view.focusId === view.boxView.id) {
     focusDraftIfNeeded();
   }

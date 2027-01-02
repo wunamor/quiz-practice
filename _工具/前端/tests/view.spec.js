@@ -918,10 +918,33 @@ describe('阶段 3B 模板化渲染契约', () => {
       const ta2 = document.querySelector('#box textarea[data-note]');
       expect(ta2.style.height).toBe('');
 
-      // 6) CSS 契约：自动折行、无横向滚动条、编辑与预览最小高度一致
+      // 6) CSS 契约：自动折行、无横向滚动条、编辑/预览/逐词对照统一跟随 --fs-lg 与行高 1.65（英语严格对齐题干 --fs-xl / 1.7），placeholder 等比继承
       const qCss = readFileSync(path.resolve(process.cwd(), 'styles', 'question.css'), 'utf8');
-      expect(qCss).toMatch(/textarea\[data-note\]\s*\{[^}]*min-height:\s*130px[^}]*max-height:\s*min\(55vh,\s*520px\)[^}]*white-space:\s*pre-wrap[^}]*overflow-wrap:\s*break-word[^}]*overflow-x:\s*hidden/s);
-      expect(qCss).toMatch(/\.note-preview-box\s*\{[^}]*min-height:\s*130px[^}]*max-height:\s*60vh[^}]*overflow-y:\s*auto/s);
+      const mdCss = readFileSync(path.resolve(process.cwd(), 'styles', 'markdown.css'), 'utf8');
+      expect(qCss).toMatch(/textarea\[data-note\]\s*\{[^}]*min-height:\s*130px[^}]*max-height:\s*min\(55vh,\s*520px\)[^}]*font-family:\s*inherit[^}]*font-size:\s*var\(--fs-lg\)[^}]*line-height:\s*1\.65[^}]*white-space:\s*pre-wrap[^}]*overflow-wrap:\s*break-word[^}]*overflow-x:\s*hidden/s);
+      expect(qCss).toMatch(/textarea\[data-note\]::placeholder\s*\{[^}]*font-size:\s*inherit[^}]*line-height:\s*inherit/s);
+      expect(qCss).toMatch(/\.note-preview-box\s*\{[^}]*min-height:\s*130px[^}]*max-height:\s*60vh[^}]*overflow-y:\s*auto[^}]*font-size:\s*var\(--fs-lg\)[^}]*line-height:\s*1\.65/s);
+      expect(qCss).toMatch(/\.anki-diff\s*\{[^}]*font-size:\s*var\(--fs-lg\)[^}]*line-height:\s*1\.65/s);
+      expect(qCss).toMatch(/\.card\[data-subject="english"\]\s+textarea\[data-note\]\s*\{[^}]*font-size:\s*var\(--fs-xl\)[^}]*line-height:\s*1\.7/s);
+      expect(qCss).toMatch(/\.card\[data-subject="english"\]\s+textarea\[data-note\]::placeholder\s*\{[^}]*font-size:\s*inherit[^}]*line-height:\s*inherit/s);
+      expect(qCss).toMatch(/\.card\[data-subject="english"\]\s+\.note-preview-box\s*\{[^}]*font-size:\s*var\(--fs-xl\)[^}]*line-height:\s*1\.7/s);
+      expect(qCss).toMatch(/\.card\[data-subject="english"\]\s+\.anki-diff\s*\{[^}]*font-size:\s*var\(--fs-xl\)[^}]*line-height:\s*1\.7/s);
+      expect(mdCss).toMatch(/\.note-preview-box\s+\.md-view\.md-compact\s*\{[^}]*font-size:\s*inherit[^}]*line-height:\s*inherit/s);
+
+      // 7) 全局字号缩放（修改根节点 --fs-scale）时自动重新触发 auto-grow 高度计算，避免字体变大后裁切
+      const prevQ = document.querySelector('#box textarea[data-note]');
+      let scaledScroll = 340;
+      Object.defineProperty(prevQ, 'scrollHeight', { configurable: true, get: () => scaledScroll });
+      prevQ.value = '字号缩放测试内容';
+      prevQ.dispatchEvent(new Event('input', { bubbles: true }));
+      await nextTick();
+      expect(prevQ.style.height).toBe('340px');
+      scaledScroll = 410;
+      document.documentElement.style.setProperty('--fs-scale', '1.15');
+      await new Promise(r => setTimeout(r, 0));
+      await nextTick();
+      expect(prevQ.style.height).toBe('410px');
+      document.documentElement.style.removeProperty('--fs-scale');
     } finally {
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: origInnerHeight });
     }

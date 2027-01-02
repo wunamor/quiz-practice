@@ -397,18 +397,26 @@ textarea {
   overflow-wrap: break-word;
   overflow-x: hidden;
 }
-/* 简答/填空作答框：自动折行无横向滚动，配合 autoResizeNote 在 min-height 与 max-height 间自适应增高。 */
+/* 简答/填空作答框：统一跟随 --fs-lg（默认 16px，随 --fs-scale 等比缩放），自动折行无横向滚动，
+   配合 autoResizeNote 在 min-height 与 max-height 间自适应增高。 */
 textarea[data-note] {
   box-sizing: border-box;
   min-height: 130px;
   max-height: min(55vh, 520px);
   padding: 10px 12px;
+  font-family: inherit;
+  font-size: var(--fs-lg);
+  line-height: 1.65;
   resize: vertical;
   white-space: pre-wrap;
   overflow-wrap: break-word;
   word-break: break-word;
   overflow-x: hidden;
   overflow-y: auto;
+}
+textarea[data-note]::placeholder {
+  font-size: inherit;
+  line-height: inherit;
 }
 /* 填空题判定后输入框只读：与选项判题锁同口径，文字仍可选中复制，故用 readonly 而非 disabled。 */
 textarea[readonly] {
@@ -564,6 +572,7 @@ kbd {
   border: 1px solid var(--bd);
   border-radius: 9px;
   padding: 10px 12px;
+  font-size: var(--fs-lg);
   line-height: 1.65;
   overflow-wrap: break-word;
   word-break: break-word;
@@ -605,7 +614,7 @@ kbd {
   border: 1px solid var(--bd-strong);
   border-radius: 9px;
   background: #0e141b;
-  font-size: var(--fs-md);
+  font-size: var(--fs-lg);
   line-height: 1.65;
 }
 .anki-diff-head {
@@ -657,14 +666,23 @@ body.ui-compact .card[data-subject="english"] .stem {
   font-size: var(--fs-xl);
   line-height: 1.8;
 }
-.card[data-subject="english"] textarea {
-  font-size: var(--fs-lg);
+.card[data-subject="english"] textarea[data-note] {
+  font-size: var(--fs-xl);
+  line-height: 1.7;
+  font-family: "Segoe UI","Microsoft YaHei",Consolas,sans-serif;
+}
+.card[data-subject="english"] textarea[data-note]::placeholder {
+  font-size: inherit;
+  line-height: inherit;
+}
+.card[data-subject="english"] .note-preview-box {
+  font-size: var(--fs-xl);
   line-height: 1.7;
   font-family: "Segoe UI","Microsoft YaHei",Consolas,sans-serif;
 }
 .card[data-subject="english"] .anki-diff {
-  font-size: var(--fs-base);
-  line-height: 1.75;
+  font-size: var(--fs-xl);
+  line-height: 1.7;
 }
 .card[data-subject="english"] .ans {
   font-size: var(--fs-lg);
@@ -711,4 +729,30 @@ body.ui-compact .card[data-subject="english"] .ans-explain {
 .qhead-ai-btn {
   order: 4;
   margin-left: auto;
+}
+.ai-ask-btn.is-streaming {
+  border-color: var(--ac);
+  background: #1a2f4d;
+  color: #e6f1ff;
+}
+.ai-ask-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #60a5fa;
+  box-shadow: 0 0 0 0 rgba(96, 165, 250, .55);
+  animation: aiAskPulse 1.4s ease-in-out infinite;
+  flex: 0 0 auto;
+}
+@keyframes aiAskPulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(96, 165, 250, .5);
+  }
+  50% {
+    opacity: .65;
+    transform: scale(.9);
+    box-shadow: 0 0 0 4px rgba(96, 165, 250, 0);
+  }
 }

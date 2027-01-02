@@ -21,8 +21,30 @@ const FENCE_OPEN_RE = /^ {0,3}```[ \t]*([a-zA-Z0-9_+-]*)[ \t]*$/;
 const FENCE_CLOSE_RE = /^ {0,3}```[ \t]*$/;
 const QUOTE_RE = /^ {0,3}>[ \t]?(.*)$/;
 const UL_RE = /^ {0,3}[-*•][ \t]+(.+)$/;
-const OL_RE = /^ {0,3}\d+\.[ \t]+(.+)$/;
+const OL_RE = /^ {0,3}(\d+)\.[ \t]+(.+)$/;
 const TABLE_SEP_RE = /^ {0,3}\|?[ \t]*:?-{2,}:?[ \t]*(?:\|[ \t]*:?-{2,}:?[ \t]*)+\|?[ \t]*$/;
+const MAX_NEST_DEPTH = 6;
+
+const LATEX_SYMBOL_MAP = Object.freeze({
+  '\\rightarrow': '→',
+  '\\to': '→',
+  '\\leftarrow': '←',
+  '\\Rightarrow': '⇒',
+  '\\Leftarrow': '⇐',
+  '\\leftrightarrow': '↔',
+  '\\Leftrightarrow': '⇔',
+  '\\times': '×',
+  '\\div': '÷',
+  '\\pm': '±',
+  '\\le': '≤',
+  '\\leq': '≤',
+  '\\ge': '≥',
+  '\\geq': '≥',
+  '\\neq': '≠',
+  '\\ne': '≠',
+  '\\approx': '≈',
+});
+const INLINE_LATEX_SYMBOL_RE = /^\$[ \t]*(\\[A-Za-z]+)[ \t]*\$/;
 
 /**
  * 追加文本节点，若前一个节点也是文本则合并，保持 AST 紧凑。
@@ -87,10 +109,43 @@ export function sanitizeMarkdownImageUrl(rawUrl) {
 }
 
 /**
- * 解析 Markdown 行内语法（加粗、行内代码、安全链接、安全图片）。
+ * 查找单星号斜体的闭合位置（跳过行内代码段与成对双星号 `**`，避免误切分嵌套加粗或代码中的 `*`）。
+ * @param {string} s 源字符串。
+ * @param {number} openIdx 开星号下标。
+ * @returns {number} 合法闭合单星号下标；未找到返回 -1。
+ */
+function findItalicClose(s, openIdx) {
+  let j = openIdx + 1;
+  while (j < s.length) {
+    if (s[j] === '`') {
+      const codeClose = s.indexOf('`', j + 1);
+      if (codeClose > j) {
+        j = codeClose + 1;
+        continue;
+      }
+      return -1;
+    }
+    if (s[j] === '*') {
+      if (s[j + 1] === '*') {
+        // 跳过整段连续星号（** / *** 等），避免误把粗体或粗斜体分隔符拆成单星号闭合符
+        while (j < s.length && s[j] === '*') j += 1;
+        continue;
+      }
+      if (j > openIdx + 1 && !/\s/.test(s[j - 1])) {
+        return j;
+      }
+    }
+    j += 1;
+  }
+  return -1;
+}
+
+/**
+ * 解析 Markdown 行内语法（加粗、斜体、粗斜体、行内代码、安全链接、安全图片）。
  * - 绝不解析 `_xxx_` 斜体（保护代码标识符与填空下划线 `____`）；
  * - 兼容中文/带圈序号紧贴的加粗（如 `①**...**：`），容错闭合 `**` 前误带多余空格（如 `**...（RACI） **`）；
- * - 未闭合的 `` ` `` 或 `**` 原样保留为纯文本。
+ * - 单星号 `*...*` 仅在开星号后、闭星号前均为非空白字符时解析，保护 `2 * 3` 乘法表达式；
+ * - 未闭合的 `` ` ``、`*` 或 `**` 原样保留为纯文本。
  * @param {string} input 单行文本。
  * @returns {Array<object>} 扁平行内 AST 节点列表。
  */
@@ -100,7 +155,7 @@ export function parseMarkdownInline(input) {
   let i = 0;
 
   while (i < s.length) {
-    // 1) 行内代码：`...`（未闭合时按纯文本保留）
+    // 1) 行内代码：`...`（未闭合时按纯文本保留；优先处理以保护代码中的 $ / * 等）
     if (s[i] === '`') {
       const close = s.indexOf('`', i + 1);
       if (close > i + 1) {
@@ -109,6 +164,19 @@ export function parseMarkdownInline(input) {
         continue;
       }
       pushText(out, '`');
+      i += 1;
+      continue;
+    }
+
+    // 1.5) 单一常见行内 LaTeX 符号（如 $\rightarrow$ -> →），严格白名单不误伤 $ 价格或普通公式
+    if (s[i] === '$') {
+      const latexMatch = INLINE_LATEX_SYMBOL_RE.exec(s.slice(i));
+      if (latexMatch && Object.prototype.hasOwnProperty.call(LATEX_SYMBOL_MAP, latexMatch[1])) {
+        pushText(out, LATEX_SYMBOL_MAP[latexMatch[1]]);
+        i += latexMatch[0].length;
+        continue;
+      }
+      pushText(out, '$');
       i += 1;
       continue;
     }
@@ -136,7 +204,26 @@ export function parseMarkdownInline(input) {
       continue;
     }
 
-    // 3) 加粗：**...**（兼容中文/序号紧贴及闭合 ** 前误带空格；仅两侧同时为空白时视为乘方运算符）
+    // 3) 粗斜体：***...***
+    if (s[i] === '*' && s[i + 1] === '*' && s[i + 2] === '*') {
+      const close = s.indexOf('***', i + 3);
+      if (close > i + 3) {
+        const inner = s.slice(i + 3, close);
+        if (inner.trim() && !/^\s/.test(inner) && !/\s$/.test(inner)) {
+          out.push({
+            type: 'strong',
+            nodes: [{ type: 'em', nodes: parseMarkdownInline(inner) }],
+          });
+          i = close + 3;
+          continue;
+        }
+      }
+      pushText(out, '***');
+      i += 3;
+      continue;
+    }
+
+    // 4) 加粗：**...**（兼容中文/序号紧贴及闭合 ** 前误带空格；仅两侧同时为空白时视为乘方运算符）
     if (s[i] === '*' && s[i + 1] === '*') {
       const close = s.indexOf('**', i + 2);
       if (close > i + 2) {
@@ -154,7 +241,23 @@ export function parseMarkdownInline(input) {
       continue;
     }
 
-    // 4) 链接：[label](url)（仅安全放行 http:// 与 https://）
+    // 5) 斜体：*...*（开星号后、闭星号前须为非空白字符，保护 `2 * 3` 乘法表达式与未闭合 `*`）
+    if (s[i] === '*' && s[i + 1] && !/\s/.test(s[i + 1])) {
+      const close = findItalicClose(s, i);
+      if (close > i + 1) {
+        const inner = s.slice(i + 1, close);
+        if (inner.trim()) {
+          out.push({ type: 'em', nodes: parseMarkdownInline(inner) });
+          i = close + 1;
+          continue;
+        }
+      }
+      pushText(out, '*');
+      i += 1;
+      continue;
+    }
+
+    // 6) 链接：[label](url)（仅安全放行 http:// 与 https://）
     if (s[i] === '[') {
       const mid = s.indexOf('](', i + 1);
       if (mid > i + 1) {
@@ -181,7 +284,7 @@ export function parseMarkdownInline(input) {
 
     // 5) 普通字符（单次推进到下一个特殊触发符）
     let next = i + 1;
-    while (next < s.length && s[next] !== '`' && s[next] !== '*' && s[next] !== '[' && s[next] !== '!') {
+    while (next < s.length && s[next] !== '`' && s[next] !== '$' && s[next] !== '*' && s[next] !== '[' && s[next] !== '!') {
       next += 1;
     }
     pushText(out, s.slice(i, next));
@@ -223,15 +326,139 @@ function isBlockStart(lines, idx) {
 }
 
 /**
- * 将只读 Markdown 文本解析为块级 AST 数组。
- * 支持未闭合围栏代码块（便于 SSE 流式输出期间实时渲染）。
- * @param {string} source 原始 Markdown 字符串。
- * @returns {Array<object>} 块级 AST 节点列表。
+ * 计算行的前导缩进宽度（空格计 1，Tab 计 4）。
+ * @param {string} line 单行文本。
+ * @returns {number}
  */
-export function parseMarkdownBlocks(source) {
-  const normalized = String(source == null ? '' : source).replace(/\r\n?/g, '\n');
-  if (!normalized.trim()) return [];
-  const lines = normalized.split('\n');
+function measureIndent(line) {
+  let width = 0;
+  for (let idx = 0; idx < line.length; idx += 1) {
+    const ch = line[idx];
+    if (ch === ' ') width += 1;
+    else if (ch === '\t') width += 4;
+    else break;
+  }
+  return width;
+}
+
+/**
+ * 从单行开头剥离指定列宽的缩进（保留剩余文本）。
+ * @param {string} line 单行文本。
+ * @param {number} count 待剥离缩进宽度。
+ * @returns {string}
+ */
+function stripIndent(line, count) {
+  let removed = 0;
+  let idx = 0;
+  while (idx < line.length && removed < count) {
+    const ch = line[idx];
+    if (ch === ' ') {
+      removed += 1;
+      idx += 1;
+    } else if (ch === '\t') {
+      removed += 4;
+      idx += 1;
+    } else {
+      break;
+    }
+  }
+  return line.slice(idx);
+}
+
+/**
+ * 剥离一组子块的公共最小前导缩进并递归解析为块级 AST。
+ * @param {string[]} childLines 原始缩进子行。
+ * @param {number} depth 当前递归深度。
+ * @returns {Array<object>}
+ */
+function parseIndentedChildren(childLines, depth) {
+  if (!childLines.length) return [];
+  let minIndent = Infinity;
+  childLines.forEach(cl => {
+    if (!cl.trim()) return;
+    const ind = measureIndent(cl);
+    if (ind < minIndent) minIndent = ind;
+  });
+  if (!Number.isFinite(minIndent)) return [];
+  const dedented = childLines.map(cl => (cl.trim() ? stripIndent(cl, minIndent) : ''));
+  if (depth >= MAX_NEST_DEPTH) {
+    return dedented
+      .filter(dl => dl.trim())
+      .map(dl => ({ type: 'paragraph', lines: [parseMarkdownInline(dl)] }));
+  }
+  return parseBlocksFromLines(dedented, depth + 1);
+}
+
+/**
+ * 解析一个无序或有序列表块，支持列表项下方 2–4+ 空格缩进的嵌套子列表与缩进引用块。
+ * @param {string[]} lines 全部行。
+ * @param {number} startIdx 列表首行下标。
+ * @param {'ul'|'ol'} kind 列表类型。
+ * @param {number} depth 当前递归深度。
+ * @returns {{ block: object, nextIdx: number }}
+ */
+function parseListBlock(lines, startIdx, kind, depth) {
+  const matcher = kind === 'ul' ? UL_RE : OL_RE;
+  const baseIndent = measureIndent(lines[startIdx]);
+  const firstMatch = matcher.exec(lines[startIdx]);
+  const parsedStart = kind === 'ol' && firstMatch ? parseInt(firstMatch[1], 10) : 1;
+  const start = Number.isFinite(parsedStart) && parsedStart >= 0 ? parsedStart : 1;
+
+  const items = [];
+  let i = startIdx;
+
+  while (i < lines.length) {
+    const curLine = lines[i];
+    if (!curLine.trim()) break;
+    const curIndent = measureIndent(curLine);
+    if (curIndent !== baseIndent) break;
+    const m = matcher.exec(curLine);
+    if (!m) break;
+
+    const itemText = kind === 'ul' ? m[1] : m[2];
+    const itemNodes = parseMarkdownInline(itemText);
+    i += 1;
+
+    // 收集该列表项下方缩进（至少比当前层深 2 个空格）的子行，支持嵌套子列表与缩进引用块
+    const childLines = [];
+    while (i < lines.length) {
+      const nextLine = lines[i];
+      if (!nextLine.trim()) {
+        // 前瞻空行后是否仍是当前列表项的缩进子行
+        let k = i + 1;
+        while (k < lines.length && !lines[k].trim()) k += 1;
+        if (k < lines.length && measureIndent(lines[k]) >= baseIndent + 2) {
+          childLines.push('');
+          i += 1;
+          continue;
+        }
+        break;
+      }
+      if (measureIndent(nextLine) >= baseIndent + 2) {
+        childLines.push(nextLine);
+        i += 1;
+        continue;
+      }
+      break;
+    }
+
+    const children = parseIndentedChildren(childLines, depth);
+    items.push({ nodes: itemNodes, children });
+  }
+
+  const block = kind === 'ol'
+    ? { type: 'ol', start, items }
+    : { type: 'ul', items };
+  return { block, nextIdx: i };
+}
+
+/**
+ * 内部递归块级解析函数。
+ * @param {string[]} lines 已按 \n 切分的行数组。
+ * @param {number} depth 当前递归深度。
+ * @returns {Array<object>}
+ */
+function parseBlocksFromLines(lines, depth) {
   const blocks = [];
   let i = 0;
 
@@ -314,29 +541,19 @@ export function parseMarkdownBlocks(source) {
       continue;
     }
 
-    // 6) 无序列表（- / * / •）
+    // 6) 无序列表（- / * / •，支持缩进嵌套子列表与缩进引用块）
     if (UL_RE.test(line)) {
-      const items = [];
-      while (i < lines.length) {
-        const um = UL_RE.exec(lines[i]);
-        if (!um) break;
-        items.push(parseMarkdownInline(um[1]));
-        i += 1;
-      }
-      blocks.push({ type: 'ul', items });
+      const parsed = parseListBlock(lines, i, 'ul', depth);
+      blocks.push(parsed.block);
+      i = parsed.nextIdx;
       continue;
     }
 
-    // 7) 有序列表（1.）
+    // 7) 有序列表（保留起始序号供 <ol start> 使用，支持缩进嵌套子列表与缩进引用块）
     if (OL_RE.test(line)) {
-      const items = [];
-      while (i < lines.length) {
-        const om = OL_RE.exec(lines[i]);
-        if (!om) break;
-        items.push(parseMarkdownInline(om[1]));
-        i += 1;
-      }
-      blocks.push({ type: 'ol', items });
+      const parsed = parseListBlock(lines, i, 'ol', depth);
+      blocks.push(parsed.block);
+      i = parsed.nextIdx;
       continue;
     }
 
@@ -356,4 +573,16 @@ export function parseMarkdownBlocks(source) {
   }
 
   return blocks;
+}
+
+/**
+ * 将只读 Markdown 文本解析为块级 AST 数组。
+ * 支持未闭合围栏代码块（便于 SSE 流式输出期间实时渲染）、列表嵌套子块与常见行内 LaTeX 符号美化。
+ * @param {string} source 原始 Markdown 字符串。
+ * @returns {Array<object>} 块级 AST 节点列表。
+ */
+export function parseMarkdownBlocks(source) {
+  const normalized = String(source == null ? '' : source).replace(/\r\n?/g, '\n');
+  if (!normalized.trim()) return [];
+  return parseBlocksFromLines(normalized.split('\n'), 0);
 }

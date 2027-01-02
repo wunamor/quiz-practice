@@ -3,6 +3,36 @@
 
 const TOKEN_RE = /([A-Za-z0-9]+(?:['\u2019-][A-Za-z0-9]+)*)|([\u4e00-\u9fff])|(\s+)|([^\s])/g;
 const MAX_DP_CELLS = 40000;
+const COMPACT_CJK_REF_MAX_LEN = 80;
+const COMPACT_CJK_USER_MAX_LEN = 120;
+
+/**
+ * 判断某道简答/英语默写题在紧凑参考面板（如 AI 弹窗右侧栏）中是否适合开启逐词高亮：
+ * - 沿用主答题页仅针对 `type === 'short'` 且双方非空的触发规则；
+ * - 英语科目或以英文单词为主的句子直接开启；
+ * - 中文为主的简答题仅在短句阈值内且不含多段换行论述时开启，避免长篇论述题满屏花眼。
+ * @param {object} q 题目对象。
+ * @param {string} userAnswer 用户作答文本。
+ * @param {string} reference 参考答案文本。
+ * @param {string} [subjectKey] 科目稳定 key。
+ * @returns {boolean}
+ */
+export function shouldShowCompactAnswerDiff(q, userAnswer, reference, subjectKey = '') {
+  if (!q || q.type !== 'short') return false;
+  const userTrim = String(userAnswer == null ? '' : userAnswer).trim();
+  const refTrim = String(reference == null ? '' : reference).trim();
+  if (!userTrim || !refTrim) return false;
+  if (subjectKey === 'english') return true;
+  const latinMatches = refTrim.match(/[A-Za-z]/g) || [];
+  const cjkMatches = refTrim.match(/[\u4e00-\u9fff]/g) || [];
+  if (latinMatches.length > 0 && latinMatches.length >= cjkMatches.length) {
+    return true;
+  }
+  if (/\n\s*\n/.test(refTrim) || /\n\s*\n/.test(userTrim)) {
+    return false;
+  }
+  return refTrim.length <= COMPACT_CJK_REF_MAX_LEN && userTrim.length <= COMPACT_CJK_USER_MAX_LEN;
+}
 
 function normalizeQuote(s) {
   return String(s == null ? '' : s).replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"');

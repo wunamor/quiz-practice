@@ -5,10 +5,31 @@
       <strong v-else-if="n.type === 'strong'">
         <template v-for="(sn, sni) in n.nodes" :key="sni">
           <code v-if="sn.type === 'code'" class="inline-code">{{ sn.text }}</code>
+          <em v-else-if="sn.type === 'em'">
+            <template v-for="(en, eni) in sn.nodes" :key="eni">
+              <code v-if="en.type === 'code'" class="inline-code">{{ en.text }}</code>
+              <img v-else-if="en.type === 'image'" class="md-img" :src="en.src" :alt="en.alt" loading="lazy">
+              <template v-else>{{ en.text }}</template>
+            </template>
+          </em>
           <img v-else-if="sn.type === 'image'" class="md-img" :src="sn.src" :alt="sn.alt" loading="lazy">
           <template v-else>{{ sn.text }}</template>
         </template>
       </strong>
+      <em v-else-if="n.type === 'em'">
+        <template v-for="(en, eni) in n.nodes" :key="eni">
+          <code v-if="en.type === 'code'" class="inline-code">{{ en.text }}</code>
+          <strong v-else-if="en.type === 'strong'">
+            <template v-for="(sn, sni) in en.nodes" :key="sni">
+              <code v-if="sn.type === 'code'" class="inline-code">{{ sn.text }}</code>
+              <img v-else-if="sn.type === 'image'" class="md-img" :src="sn.src" :alt="sn.alt" loading="lazy">
+              <template v-else>{{ sn.text }}</template>
+            </template>
+          </strong>
+          <img v-else-if="en.type === 'image'" class="md-img" :src="en.src" :alt="en.alt" loading="lazy">
+          <template v-else>{{ en.text }}</template>
+        </template>
+      </em>
       <a v-else-if="n.type === 'link'" class="md-link" :href="n.href" target="_blank" rel="noopener noreferrer">{{ n.text }}</a>
       <img v-else-if="n.type === 'image'" class="md-img" :src="n.src" :alt="n.alt" loading="lazy">
       <template v-else>{{ n.text }}</template>
@@ -27,10 +48,31 @@
           <strong v-else-if="n.type === 'strong'">
             <template v-for="(sn, sni) in n.nodes" :key="sni">
               <code v-if="sn.type === 'code'" class="inline-code">{{ sn.text }}</code>
+              <em v-else-if="sn.type === 'em'">
+                <template v-for="(en, eni) in sn.nodes" :key="eni">
+                  <code v-if="en.type === 'code'" class="inline-code">{{ en.text }}</code>
+                  <img v-else-if="en.type === 'image'" class="md-img" :src="en.src" :alt="en.alt" loading="lazy">
+                  <template v-else>{{ en.text }}</template>
+                </template>
+              </em>
               <img v-else-if="sn.type === 'image'" class="md-img" :src="sn.src" :alt="sn.alt" loading="lazy">
               <template v-else>{{ sn.text }}</template>
             </template>
           </strong>
+          <em v-else-if="n.type === 'em'">
+            <template v-for="(en, eni) in n.nodes" :key="eni">
+              <code v-if="en.type === 'code'" class="inline-code">{{ en.text }}</code>
+              <strong v-else-if="en.type === 'strong'">
+                <template v-for="(sn, sni) in en.nodes" :key="sni">
+                  <code v-if="sn.type === 'code'" class="inline-code">{{ sn.text }}</code>
+                  <img v-else-if="sn.type === 'image'" class="md-img" :src="sn.src" :alt="sn.alt" loading="lazy">
+                  <template v-else>{{ sn.text }}</template>
+                </template>
+              </strong>
+              <img v-else-if="en.type === 'image'" class="md-img" :src="en.src" :alt="en.alt" loading="lazy">
+              <template v-else>{{ en.text }}</template>
+            </template>
+          </em>
           <a v-else-if="n.type === 'link'" class="md-link" :href="n.href" target="_blank" rel="noopener noreferrer">{{ n.text }}</a>
           <img v-else-if="n.type === 'image'" class="md-img" :src="n.src" :alt="n.alt" loading="lazy">
           <template v-else>{{ n.text }}</template>
@@ -53,10 +95,31 @@
             <strong v-else-if="n.type === 'strong'">
               <template v-for="(sn, sni) in n.nodes" :key="sni">
                 <code v-if="sn.type === 'code'" class="inline-code">{{ sn.text }}</code>
+                <em v-else-if="sn.type === 'em'">
+                  <template v-for="(en, eni) in sn.nodes" :key="eni">
+                    <code v-if="en.type === 'code'" class="inline-code">{{ en.text }}</code>
+                    <img v-else-if="en.type === 'image'" class="md-img" :src="en.src" :alt="en.alt" loading="lazy">
+                    <template v-else>{{ en.text }}</template>
+                  </template>
+                </em>
                 <img v-else-if="sn.type === 'image'" class="md-img" :src="sn.src" :alt="sn.alt" loading="lazy">
                 <template v-else>{{ sn.text }}</template>
               </template>
             </strong>
+            <em v-else-if="n.type === 'em'">
+              <template v-for="(en, eni) in n.nodes" :key="eni">
+                <code v-if="en.type === 'code'" class="inline-code">{{ en.text }}</code>
+                <strong v-else-if="en.type === 'strong'">
+                  <template v-for="(sn, sni) in en.nodes" :key="sni">
+                    <code v-if="sn.type === 'code'" class="inline-code">{{ sn.text }}</code>
+                    <img v-else-if="sn.type === 'image'" class="md-img" :src="sn.src" :alt="sn.alt" loading="lazy">
+                    <template v-else>{{ sn.text }}</template>
+                  </template>
+                </strong>
+                <img v-else-if="en.type === 'image'" class="md-img" :src="en.src" :alt="en.alt" loading="lazy">
+                <template v-else>{{ en.text }}</template>
+              </template>
+            </em>
             <a v-else-if="n.type === 'link'" class="md-link" :href="n.href" target="_blank" rel="noopener noreferrer">{{ n.text }}</a>
             <img v-else-if="n.type === 'image'" class="md-img" :src="n.src" :alt="n.alt" loading="lazy">
             <template v-else>{{ n.text }}</template>
@@ -65,38 +128,94 @@
       </blockquote>
 
       <ul v-else-if="block.type === 'ul'" class="md-list md-ul">
-        <li v-for="(itemNodes, ii) in block.items" :key="ii">
-          <template v-for="(n, ni) in itemNodes" :key="ni">
+        <li v-for="(item, ii) in block.items" :key="ii">
+          <template v-for="(n, ni) in itemNodesOf(item)" :key="ni">
             <code v-if="n.type === 'code'" class="inline-code">{{ n.text }}</code>
             <strong v-else-if="n.type === 'strong'">
               <template v-for="(sn, sni) in n.nodes" :key="sni">
                 <code v-if="sn.type === 'code'" class="inline-code">{{ sn.text }}</code>
+                <em v-else-if="sn.type === 'em'">
+                  <template v-for="(en, eni) in sn.nodes" :key="eni">
+                    <code v-if="en.type === 'code'" class="inline-code">{{ en.text }}</code>
+                    <img v-else-if="en.type === 'image'" class="md-img" :src="en.src" :alt="en.alt" loading="lazy">
+                    <template v-else>{{ en.text }}</template>
+                  </template>
+                </em>
                 <img v-else-if="sn.type === 'image'" class="md-img" :src="sn.src" :alt="sn.alt" loading="lazy">
                 <template v-else>{{ sn.text }}</template>
               </template>
             </strong>
+            <em v-else-if="n.type === 'em'">
+              <template v-for="(en, eni) in n.nodes" :key="eni">
+                <code v-if="en.type === 'code'" class="inline-code">{{ en.text }}</code>
+                <strong v-else-if="en.type === 'strong'">
+                  <template v-for="(sn, sni) in en.nodes" :key="sni">
+                    <code v-if="sn.type === 'code'" class="inline-code">{{ sn.text }}</code>
+                    <img v-else-if="sn.type === 'image'" class="md-img" :src="sn.src" :alt="sn.alt" loading="lazy">
+                    <template v-else>{{ sn.text }}</template>
+                  </template>
+                </strong>
+                <img v-else-if="en.type === 'image'" class="md-img" :src="en.src" :alt="en.alt" loading="lazy">
+                <template v-else>{{ en.text }}</template>
+              </template>
+            </em>
             <a v-else-if="n.type === 'link'" class="md-link" :href="n.href" target="_blank" rel="noopener noreferrer">{{ n.text }}</a>
             <img v-else-if="n.type === 'image'" class="md-img" :src="n.src" :alt="n.alt" loading="lazy">
             <template v-else>{{ n.text }}</template>
           </template>
+          <MarkdownView
+            v-if="itemChildrenOf(item).length"
+            :blocks="itemChildrenOf(item)"
+            variant="nested"
+          />
         </li>
       </ul>
 
-      <ol v-else-if="block.type === 'ol'" class="md-list md-ol">
-        <li v-for="(itemNodes, ii) in block.items" :key="ii">
-          <template v-for="(n, ni) in itemNodes" :key="ni">
+      <ol
+        v-else-if="block.type === 'ol'"
+        class="md-list md-ol"
+        :start="block.start != null && block.start !== 1 ? block.start : null"
+      >
+        <li v-for="(item, ii) in block.items" :key="ii">
+          <template v-for="(n, ni) in itemNodesOf(item)" :key="ni">
             <code v-if="n.type === 'code'" class="inline-code">{{ n.text }}</code>
             <strong v-else-if="n.type === 'strong'">
               <template v-for="(sn, sni) in n.nodes" :key="sni">
                 <code v-if="sn.type === 'code'" class="inline-code">{{ sn.text }}</code>
+                <em v-else-if="sn.type === 'em'">
+                  <template v-for="(en, eni) in sn.nodes" :key="eni">
+                    <code v-if="en.type === 'code'" class="inline-code">{{ en.text }}</code>
+                    <img v-else-if="en.type === 'image'" class="md-img" :src="en.src" :alt="en.alt" loading="lazy">
+                    <template v-else>{{ en.text }}</template>
+                  </template>
+                </em>
                 <img v-else-if="sn.type === 'image'" class="md-img" :src="sn.src" :alt="sn.alt" loading="lazy">
                 <template v-else>{{ sn.text }}</template>
               </template>
             </strong>
+            <em v-else-if="n.type === 'em'">
+              <template v-for="(en, eni) in n.nodes" :key="eni">
+                <code v-if="en.type === 'code'" class="inline-code">{{ en.text }}</code>
+                <strong v-else-if="en.type === 'strong'">
+                  <template v-for="(sn, sni) in en.nodes" :key="sni">
+                    <code v-if="sn.type === 'code'" class="inline-code">{{ sn.text }}</code>
+                    <img v-else-if="sn.type === 'image'" class="md-img" :src="sn.src" :alt="sn.alt" loading="lazy">
+                    <template v-else>{{ sn.text }}</template>
+                  </template>
+                </strong>
+                <img v-else-if="en.type === 'image'" class="md-img" :src="en.src" :alt="en.alt" loading="lazy">
+                <template v-else>{{ en.text }}</template>
+              </template>
+            </em>
             <a v-else-if="n.type === 'link'" class="md-link" :href="n.href" target="_blank" rel="noopener noreferrer">{{ n.text }}</a>
             <img v-else-if="n.type === 'image'" class="md-img" :src="n.src" :alt="n.alt" loading="lazy">
             <template v-else>{{ n.text }}</template>
           </template>
+          <MarkdownView
+            v-if="itemChildrenOf(item).length"
+            :blocks="itemChildrenOf(item)"
+            variant="nested"
+          />
         </li>
       </ol>
 
@@ -110,10 +229,31 @@
                   <strong v-else-if="n.type === 'strong'">
                     <template v-for="(sn, sni) in n.nodes" :key="sni">
                       <code v-if="sn.type === 'code'" class="inline-code">{{ sn.text }}</code>
+                      <em v-else-if="sn.type === 'em'">
+                        <template v-for="(en, eni) in sn.nodes" :key="eni">
+                          <code v-if="en.type === 'code'" class="inline-code">{{ en.text }}</code>
+                          <img v-else-if="en.type === 'image'" class="md-img" :src="en.src" :alt="en.alt" loading="lazy">
+                          <template v-else>{{ en.text }}</template>
+                        </template>
+                      </em>
                       <img v-else-if="sn.type === 'image'" class="md-img" :src="sn.src" :alt="sn.alt" loading="lazy">
                       <template v-else>{{ sn.text }}</template>
                     </template>
                   </strong>
+                  <em v-else-if="n.type === 'em'">
+                    <template v-for="(en, eni) in n.nodes" :key="eni">
+                      <code v-if="en.type === 'code'" class="inline-code">{{ en.text }}</code>
+                      <strong v-else-if="en.type === 'strong'">
+                        <template v-for="(sn, sni) in en.nodes" :key="sni">
+                          <code v-if="sn.type === 'code'" class="inline-code">{{ sn.text }}</code>
+                          <img v-else-if="sn.type === 'image'" class="md-img" :src="sn.src" :alt="sn.alt" loading="lazy">
+                          <template v-else>{{ sn.text }}</template>
+                        </template>
+                      </strong>
+                      <img v-else-if="en.type === 'image'" class="md-img" :src="en.src" :alt="en.alt" loading="lazy">
+                      <template v-else>{{ en.text }}</template>
+                    </template>
+                  </em>
                   <a v-else-if="n.type === 'link'" class="md-link" :href="n.href" target="_blank" rel="noopener noreferrer">{{ n.text }}</a>
                   <img v-else-if="n.type === 'image'" class="md-img" :src="n.src" :alt="n.alt" loading="lazy">
                   <template v-else>{{ n.text }}</template>
@@ -129,10 +269,31 @@
                   <strong v-else-if="n.type === 'strong'">
                     <template v-for="(sn, sni) in n.nodes" :key="sni">
                       <code v-if="sn.type === 'code'" class="inline-code">{{ sn.text }}</code>
+                      <em v-else-if="sn.type === 'em'">
+                        <template v-for="(en, eni) in sn.nodes" :key="eni">
+                          <code v-if="en.type === 'code'" class="inline-code">{{ en.text }}</code>
+                          <img v-else-if="en.type === 'image'" class="md-img" :src="en.src" :alt="en.alt" loading="lazy">
+                          <template v-else>{{ en.text }}</template>
+                        </template>
+                      </em>
                       <img v-else-if="sn.type === 'image'" class="md-img" :src="sn.src" :alt="sn.alt" loading="lazy">
                       <template v-else>{{ sn.text }}</template>
                     </template>
                   </strong>
+                  <em v-else-if="n.type === 'em'">
+                    <template v-for="(en, eni) in n.nodes" :key="eni">
+                      <code v-if="en.type === 'code'" class="inline-code">{{ en.text }}</code>
+                      <strong v-else-if="en.type === 'strong'">
+                        <template v-for="(sn, sni) in en.nodes" :key="sni">
+                          <code v-if="sn.type === 'code'" class="inline-code">{{ sn.text }}</code>
+                          <img v-else-if="sn.type === 'image'" class="md-img" :src="sn.src" :alt="sn.alt" loading="lazy">
+                          <template v-else>{{ sn.text }}</template>
+                        </template>
+                      </strong>
+                      <img v-else-if="en.type === 'image'" class="md-img" :src="en.src" :alt="en.alt" loading="lazy">
+                      <template v-else>{{ en.text }}</template>
+                    </template>
+                  </em>
                   <a v-else-if="n.type === 'link'" class="md-link" :href="n.href" target="_blank" rel="noopener noreferrer">{{ n.text }}</a>
                   <img v-else-if="n.type === 'image'" class="md-img" :src="n.src" :alt="n.alt" loading="lazy">
                   <template v-else>{{ n.text }}</template>
@@ -151,10 +312,31 @@
             <strong v-else-if="n.type === 'strong'">
               <template v-for="(sn, sni) in n.nodes" :key="sni">
                 <code v-if="sn.type === 'code'" class="inline-code">{{ sn.text }}</code>
+                <em v-else-if="sn.type === 'em'">
+                  <template v-for="(en, eni) in sn.nodes" :key="eni">
+                    <code v-if="en.type === 'code'" class="inline-code">{{ en.text }}</code>
+                    <img v-else-if="en.type === 'image'" class="md-img" :src="en.src" :alt="en.alt" loading="lazy">
+                    <template v-else>{{ en.text }}</template>
+                  </template>
+                </em>
                 <img v-else-if="sn.type === 'image'" class="md-img" :src="sn.src" :alt="sn.alt" loading="lazy">
                 <template v-else>{{ sn.text }}</template>
               </template>
             </strong>
+            <em v-else-if="n.type === 'em'">
+              <template v-for="(en, eni) in n.nodes" :key="eni">
+                <code v-if="en.type === 'code'" class="inline-code">{{ en.text }}</code>
+                <strong v-else-if="en.type === 'strong'">
+                  <template v-for="(sn, sni) in en.nodes" :key="sni">
+                    <code v-if="sn.type === 'code'" class="inline-code">{{ sn.text }}</code>
+                    <img v-else-if="sn.type === 'image'" class="md-img" :src="sn.src" :alt="sn.alt" loading="lazy">
+                    <template v-else>{{ sn.text }}</template>
+                  </template>
+                </strong>
+                <img v-else-if="en.type === 'image'" class="md-img" :src="en.src" :alt="en.alt" loading="lazy">
+                <template v-else>{{ en.text }}</template>
+              </template>
+            </em>
             <a v-else-if="n.type === 'link'" class="md-link" :href="n.href" target="_blank" rel="noopener noreferrer">{{ n.text }}</a>
             <img v-else-if="n.type === 'image'" class="md-img" :src="n.src" :alt="n.alt" loading="lazy">
             <template v-else>{{ n.text }}</template>
@@ -179,23 +361,36 @@ import { parseMarkdownBlocks, parseMarkdownInline } from '../utils/markdownAst.j
 const props = defineProps({
   /** 原始 Markdown 文本内容。 */
   content: { type: String, default: '' },
-  /** 排版变体：chat / compact / inline。 */
+  /** 可选预解析块级 AST（供列表项内嵌套子块递归渲染使用，避免二次解析）。 */
+  blocks: { type: Array, default: null },
+  /** 排版变体：chat / compact / inline / nested。 */
   variant: { type: String, default: '' },
   /** 兼容旧布尔 prop：compact=true 等价于 variant="compact"。 */
   compact: { type: Boolean, default: false },
 });
 
 const resolvedVariant = computed(() => {
-  if (props.variant === 'chat' || props.variant === 'compact' || props.variant === 'inline') {
+  if (props.variant === 'chat' || props.variant === 'compact' || props.variant === 'inline' || props.variant === 'nested') {
     return props.variant;
   }
   return props.compact ? 'compact' : 'chat';
 });
 
-const blocks = computed(() => (
-  resolvedVariant.value === 'inline' ? [] : parseMarkdownBlocks(props.content)
-));
+const blocks = computed(() => {
+  if (resolvedVariant.value === 'inline') return [];
+  if (Array.isArray(props.blocks)) return props.blocks;
+  return parseMarkdownBlocks(props.content);
+});
 const inlineNodes = computed(() => (
   resolvedVariant.value === 'inline' ? parseMarkdownInline(props.content) : []
 ));
+
+function itemNodesOf(item) {
+  if (Array.isArray(item)) return item;
+  return (item && Array.isArray(item.nodes)) ? item.nodes : [];
+}
+
+function itemChildrenOf(item) {
+  return (item && !Array.isArray(item) && Array.isArray(item.children)) ? item.children : [];
+}
 </script>

@@ -93,6 +93,9 @@
   color: var(--fg);
   font-weight: 700;
 }
+.md-view em {
+  font-style: italic;
+}
 
 .md-img {
   display: block;
@@ -139,6 +142,20 @@
 .md-view.md-chat .md-h3 { font-size: 1.15em; }
 .md-view.md-chat .md-h4 { font-size: 1.05em; }
 
+/* 嵌套子块模式：列表项内递归渲染嵌套 ul/ol/blockquote，避免重复叠加外层字号与大边距。 */
+.md-view.md-nested {
+  font-size: inherit;
+  line-height: inherit;
+  margin-top: 4px;
+}
+.md-view.md-nested .md-list {
+  margin: 4px 0 4px;
+  padding-left: 1.4em;
+}
+.md-view.md-nested .md-quote {
+  margin: 5px 0 4px;
+}
+
 /* compact 紧凑模式：用于题干、参考答案与题目解析区 */
 .md-view.md-compact {
   display: inline;
@@ -172,10 +189,14 @@
 .md-view.md-compact .md-code-block {
   margin: 5px 0;
 }
-/* 题干与作答预览框内保持块级段落排布，避免多段内容首段被压成 inline。 */
+/* 题干与作答预览框内保持块级段落排布，避免多段内容首段被压成 inline；预览框严格继承编辑框字号与行高。 */
 .stem .md-view.md-compact,
 .stem .md-view.md-compact .md-p:first-child,
 .note-preview-box .md-view.md-compact,
 .note-preview-box .md-view.md-compact .md-p:first-child {
   display: block;
+}
+.note-preview-box .md-view.md-compact {
+  font-size: inherit;
+  line-height: inherit;
 }

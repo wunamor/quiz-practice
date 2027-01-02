@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildAnswerDiff } from '../utils/diff.js';
+import { buildAnswerDiff, shouldShowCompactAnswerDiff } from '../utils/diff.js';
 import { questionView } from '../utils/render.js';
 
 describe('Anki 风格逐词对照 diff', () => {
@@ -71,5 +71,17 @@ describe('Anki 风格逐词对照 diff', () => {
 
     const blankVm = questionView(blankQ, 'quiz', Object.assign({}, baseCtx, { draft: 'sad' }));
     expect(blankVm.answerDiff).toBeNull();
+  });
+
+  it('shouldShowCompactAnswerDiff 仅对英语/短句简答题开启，过滤长篇中文论述与非简答题', () => {
+    const shortQ = { id: 1, type: 'short', answer: 'I like apples.' };
+    const blankQ = { id: 2, type: 'blank', answer: 'apples' };
+    expect(shouldShowCompactAnswerDiff(shortQ, 'I apples.', 'I like apples.', 'english')).toBe(true);
+    expect(shouldShowCompactAnswerDiff(blankQ, 'apple', 'apples', 'english')).toBe(false);
+    expect(shouldShowCompactAnswerDiff(shortQ, 'Create table users', 'Create table users and orders', 'mysql')).toBe(true);
+    expect(shouldShowCompactAnswerDiff(shortQ, '以人民为中心的发展思想', '坚持以人民为中心的发展思想', 'xi-econ')).toBe(true);
+    const longCn = '社会主义市场经济体制是中国特色社会主义的重大理论和实践创新。'.repeat(5);
+    expect(shouldShowCompactAnswerDiff(shortQ, '市场经济体制', longCn, 'xi-econ')).toBe(false);
+    expect(shouldShowCompactAnswerDiff(shortQ, '第一段\n\n第二段', '第一段\n\n第二段参考', 'xi-econ')).toBe(false);
   });
 });

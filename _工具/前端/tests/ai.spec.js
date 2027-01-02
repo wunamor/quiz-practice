@@ -52,6 +52,8 @@ import { AI_SECRETS_KEY, AI_WINDOW_NAME, GLOBAL_SETTINGS_LS_KEY } from '../utils
 import { QuizCore } from '../utils/storage/core.js';
 import { canonicalToDisplay, displayOptions, setOptionShuffle } from '../utils/quiz.js';
 import { useAiStore, maskApiKey, resetAiForTest } from '../stores/ai.js';
+import { useCatalogStore } from '../stores/catalog.js';
+import { useProgressStore } from '../stores/progress.js';
 import { useQuizStore } from '../stores/quiz.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { useUiStore } from '../stores/ui.js';
@@ -1008,6 +1010,7 @@ describe('utils/aiChatCache 本地 LRU 对话缓存与隐私/同步隔离', () =
     expect(cachedAfterFail.messages[1].content).toContain(CACHE_MARKER);
 
     // 3) 模拟刷新页面（重置内存状态但保留 localStorage）再打开同一题：直接恢复且不重复请求
+    ai.askSessions = {};
     ai.askQuestion = null;
     ai.askQuestionKey = '';
     ai.askMessages = [];
@@ -1495,5 +1498,392 @@ describe('utils/aiChatCache 本地 LRU 对话缓存与隐私/同步隔离', () =
     expect(tabChat.getAttribute('aria-selected')).toBe('true');
     expect(mainEl.classList.contains('is-tab-question')).toBe(false);
     expect(document.getElementById('aiAskSendBtn')).toBeTruthy();
+  });
+
+  it('首字前停止生成保留占位卡片与「重新生成」按钮、隐藏「复制」、不污染缓存，部分停止保留正文与标签', async () => {
+    localStorage.setItem(GLOBAL_SETTINGS_LS_KEY, JSON.stringify({
+      version: 1,
+      shortcutHelpDismissed: true,
+      shortcutHelpAt: 1,
+    }));
+    const router = createTestRouter();
+    await router.push('/');
+    await router.isReady();
+    wrapper = mount(QuizView, { global: { plugins: [router] }, attachTo: document.body });
+    await settle();
+
+    const quiz = useQuizStore();
+    const ai = useAiStore();
+    ai.setMode('api');
+    ai.setApiPlatform('gemini');
+    ai.setApiModelChoice('gemini-3.5-flash-lite');
+    ai.setApiKey('gemini', 'sk-gem-stop-test');
+    ai.setApiKey('zhipu', 'sk-zhipu-stop-test');
+
+    // 1) 首轮成功生成并写入缓存
+    await ai.openAskDialog(quiz.poolList[0], {
+      fetchImpl: async () => makeSseResponse([
+        'data: {"choices":[{"delta":{"content":"已有历史回答"}}]}\n\n',
+        'data: [DONE]\n\n',
+      ]),
+    });
+    await settle();
+    expect(getAiChatCache('bigdata::1').messages).toHaveLength(2);
+
+    // 2) 第 2 轮尚未收到首字即点击「停止生成」
+    const sendPromise = ai.sendAskMessage('第二轮首字前停止', {
+      fetchImpl: async (_url, init) => new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => {
+          reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+        });
+      }),
+    });
+    await nextTick();
+    expect(ai.askStreaming).toBe(true);
+    document.getElementById('aiAskStopBtn').click();
+    const stopRes = await sendPromise;
+    await settle();
+    expect(stopRes).toEqual({ ok: false, aborted: true });
+
+    // 卡片仍保留并标记 stopped，正文展示占位文案，「重新生成」可见可点，「复制」隐藏
+    expect(ai.askMessages).toHaveLength(4);
+    expect(ai.askMessages[3]).toMatchObject({
+      role: 'assistant',
+      content: '',
+      status: 'stopped',
+      providerLabel: 'Gemini',
+      model: 'gemini-3.5-flash-lite',
+    });
+    const cards = document.querySelectorAll('#aiAskModal .ai-msg-assistant');
+    expect(cards).toHaveLength(2);
+    expect(cards[1].querySelector('.ai-msg-stopped-placeholder').textContent.trim()).toBe('已停止生成');
+    const regenBtn = cards[1].querySelector('[data-a="ai-regen-msg"]');
+    expect(regenBtn).toBeTruthy();
+    expect(regenBtn.disabled).toBe(false);
+    expect(cards[1].querySelector('[data-a="ai-copy-msg"]')).toBeNull();
+
+    // 空占位条不写入本地缓存，已有历史消息完整保留
+    const cachedAfterStop = getAiChatCache('bigdata::1');
+    expect(cachedAfterStop.messages).toHaveLength(2);
+    expect(cachedAfterStop.messages[1].content).toBe('已有历史回答');
+
+    // 切换模型后点击该占位卡片的「重新生成」，原地重试成功并固化新厂商与模型
+    ai.setApiPlatform('zhipu');
+    ai.setApiModelChoice('glm-4.7-flash');
+    await nextTick();
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async () => makeSseResponse([
+      'data: {"choices":[{"delta":{"content":"智谱接管重试"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ]);
+    regenBtn.click();
+    await settle();
+    expect(ai.askMessages).toHaveLength(4);
+    expect(ai.askMessages[1]).toMatchObject({ providerLabel: 'Gemini', model: 'gemini-3.5-flash-lite' });
+    expect(ai.askMessages[3]).toMatchObject({ content: '智谱接管重试', status: 'done', providerLabel: '智谱 GLM', model: 'glm-4.7-flash' });
+
+    // 3) 已生成部分正文后点停止：保留正文并展示轻量「已停止」标记，保留「重新生成」与「复制」
+    const partialPromise = ai.sendAskMessage('第三轮半途停止', {
+      fetchImpl: async (_url, init) => {
+        const enc = new TextEncoder();
+        const stream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"半途而废的内容"}}]}\n\n'));
+            init.signal.addEventListener('abort', () => {
+              controller.error(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+            });
+          },
+        });
+        return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+      },
+    });
+    await new Promise(r => setTimeout(r, 15));
+    ai.stopAskStream();
+    await partialPromise;
+    await settle();
+
+    const thirdCard = document.querySelectorAll('#aiAskModal .ai-msg-assistant')[2];
+    expect(thirdCard.textContent).toContain('半途而废的内容');
+    expect(thirdCard.querySelector('.ai-msg-status-tag').textContent.trim()).toBe('已停止');
+    expect(thirdCard.querySelector('[data-a="ai-regen-msg"]')).toBeTruthy();
+    expect(thirdCard.querySelector('[data-a="ai-copy-msg"]')).toBeTruthy();
+    expect(getAiChatCache('bigdata::1').messages[5]).toMatchObject({ content: '半途而废的内容', status: 'stopped' });
+    globalThis.fetch = origFetch;
+  });
+
+  it('每条 AI 回复固化厂商名与模型名：切换顶部下拉不篡改历史、缓存持久化且兼容旧缓存回退', async () => {
+    localStorage.setItem(GLOBAL_SETTINGS_LS_KEY, JSON.stringify({
+      version: 1,
+      shortcutHelpDismissed: true,
+      shortcutHelpAt: 1,
+    }));
+    const router = createTestRouter();
+    await router.push('/');
+    await router.isReady();
+    wrapper = mount(QuizView, { global: { plugins: [router] }, attachTo: document.body });
+    await settle();
+
+    const quiz = useQuizStore();
+    const ai = useAiStore();
+    ai.setMode('api');
+    ai.setApiPlatform('gemini');
+    ai.setApiModelChoice('gemini-3.5-flash-lite');
+    ai.setApiKey('gemini', 'sk-gem-meta');
+    ai.setApiKey('zhipu', 'sk-zhipu-meta');
+
+    await ai.openAskDialog(quiz.poolList[0], {
+      fetchImpl: async () => makeSseResponse([
+        'data: {"choices":[{"delta":{"content":"Gemini 回答"}}]}\n\n',
+        'data: [DONE]\n\n',
+      ]),
+    });
+    await settle();
+
+    // 切换顶部下拉到智谱 GLM，第 1 条历史消息标签必须纹丝不动
+    ai.setApiPlatform('zhipu');
+    ai.setApiModelChoice('glm-4.7-flash');
+    await nextTick();
+    const firstRoleBefore = document.querySelectorAll('#aiAskModal .ai-msg-assistant .ai-msg-role')[0];
+    expect(firstRoleBefore.querySelector('.ai-msg-provider').textContent.trim()).toBe('Gemini');
+    expect(firstRoleBefore.querySelector('.ai-msg-model').textContent.trim()).toBe('gemini-3.5-flash-lite');
+
+    // 新发消息使用新的厂商与模型
+    await ai.sendAskMessage('换模型追问', {
+      fetchImpl: async () => makeSseResponse([
+        'data: {"choices":[{"delta":{"content":"智谱回答"}}]}\n\n',
+        'data: [DONE]\n\n',
+      ]),
+    });
+    await settle();
+    const roleEls = document.querySelectorAll('#aiAskModal .ai-msg-assistant .ai-msg-role');
+    expect(roleEls[0].querySelector('.ai-msg-provider').textContent.trim()).toBe('Gemini');
+    expect(roleEls[0].querySelector('.ai-msg-model').textContent.trim()).toBe('gemini-3.5-flash-lite');
+    expect(roleEls[1].querySelector('.ai-msg-provider').textContent.trim()).toBe('智谱 GLM');
+    expect(roleEls[1].querySelector('.ai-msg-model').textContent.trim()).toBe('glm-4.7-flash');
+
+    // 模拟刷新恢复缓存：每条消息的固化标签保持原样，不随当前下拉改变
+    ai.setApiPlatform('deepseek');
+    ai.askSessions = {};
+    ai.askQuestion = null;
+    ai.askQuestionKey = '';
+    ai.askMessages = [];
+    resetAiForTest();
+    await ai.openAskDialog(quiz.poolList[0]);
+    await settle();
+    const restoredRoles = document.querySelectorAll('#aiAskModal .ai-msg-assistant .ai-msg-role');
+    expect(restoredRoles[0].querySelector('.ai-msg-provider').textContent.trim()).toBe('Gemini');
+    expect(restoredRoles[0].querySelector('.ai-msg-model').textContent.trim()).toBe('gemini-3.5-flash-lite');
+    expect(restoredRoles[1].querySelector('.ai-msg-provider').textContent.trim()).toBe('智谱 GLM');
+    expect(restoredRoles[1].querySelector('.ai-msg-model').textContent.trim()).toBe('glm-4.7-flash');
+
+    // 兼容旧缓存（消息缺少 providerLabel/model 字段，仅外层条目带 provider/model）
+    localStorage.setItem(AI_CHAT_CACHE_KEY, JSON.stringify({
+      version: 1,
+      items: {
+        'bigdata::2': {
+          provider: 'deepseek',
+          model: 'deepseek-flash',
+          updatedAt: Date.now(),
+          messages: [
+            { id: 'u-old', role: 'user', content: '旧缓存问' },
+            { id: 'a-old', role: 'assistant', content: '旧缓存答' },
+          ],
+        },
+      },
+    }));
+    ai.setApiPlatform('gemini');
+    ai.askSessions = {};
+    ai.askQuestion = null;
+    ai.askQuestionKey = '';
+    ai.askMessages = [];
+    await ai.openAskDialog(quiz.poolList[1]);
+    await settle();
+    const legacyRole = document.querySelector('#aiAskModal .ai-msg-assistant .ai-msg-role');
+    expect(legacyRole.querySelector('.ai-msg-provider').textContent.trim()).toBe('DeepSeek');
+    expect(legacyRole.querySelector('.ai-msg-model').textContent.trim()).toBe('deepseek-flash');
+  });
+
+  it('AiAskDialog 右侧题目参考面板：英语/短句简答题逐词 Diff 高亮，长篇中文论述回退纯文本', async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/', component: QuizView }],
+    });
+    await router.push('/');
+    await router.isReady();
+    wrapper = mount(QuizView, { global: { plugins: [router] }, attachTo: document.body });
+    await settle();
+
+    const ai = useAiStore();
+    const ui = useUiStore();
+    const progress = useProgressStore();
+    const catalog = useCatalogStore();
+    const prevKey = catalog.activeKey;
+    catalog.activeKey = 'english';
+
+    const engQ = makeQuestion(501, {
+      type: 'short',
+      stem: '翻译句子',
+      options: [],
+      answerLetters: '',
+      answer: 'I was taken aback by his rudeness and blushed with anger.',
+      explain: '',
+    });
+    progress.st.notes[501] = 'I was taken aback by his rudeness blushed with anger.';
+    ai.askQuestion = engQ;
+    ai.askQuestionKey = 'english::501';
+    ui.openAiAskModal();
+    await nextTick();
+
+    const diffBox = document.querySelector('#aiAskQuestionPane [data-ui="aiAnswerDiff"]');
+    expect(diffBox).toBeTruthy();
+    expect(diffBox.querySelectorAll('.diff-tok.diff-gap')).toHaveLength(1);
+    expect(Array.from(diffBox.querySelectorAll('.diff-tok.diff-ins')).map(el => el.textContent)).toEqual(['and']);
+    expect(diffBox.textContent).toContain('我的作答');
+    expect(diffBox.textContent).toContain('参考答案');
+
+    // 长篇中文大段论述题：不启用逐词高亮，回退纯文本展示
+    catalog.activeKey = prevKey;
+    const longCnAnswer = '高质量发展是全面建设社会主义现代化国家的首要任务。'.repeat(6);
+    const longCnQ = makeQuestion(502, {
+      type: 'short',
+      stem: '简述高质量发展的内涵',
+      options: [],
+      answerLetters: '',
+      answer: longCnAnswer,
+      explain: '',
+    });
+    progress.st.notes[502] = '高质量发展是首要任务。'.repeat(5);
+    ai.askQuestion = longCnQ;
+    ai.askQuestionKey = `${prevKey}::502`;
+    await nextTick();
+
+    expect(document.querySelector('#aiAskQuestionPane [data-ui="aiAnswerDiff"]')).toBeNull();
+    expect(document.querySelector('#aiAskQuestionPane .ai-q-preview-meta').textContent).toContain('参考答案：');
+    expect(document.querySelector('#aiAskQuestionPane .ai-q-preview-meta').textContent).toContain('我的作答：');
+  });
+
+  it('后台流式任务托管于 Store：关弹窗/切题不中断、多题并发不串题、重开无缝衔接、主按钮显示生成中、右侧面板渲染 Markdown', async () => {
+    localStorage.setItem(GLOBAL_SETTINGS_LS_KEY, JSON.stringify({
+      version: 1,
+      shortcutHelpDismissed: true,
+      shortcutHelpAt: 1,
+    }));
+    const router = createTestRouter();
+    await router.push('/');
+    await router.isReady();
+    wrapper = mount(QuizView, { global: { plugins: [router] }, attachTo: document.body });
+    await settle();
+
+    const quiz = useQuizStore();
+    const ai = useAiStore();
+    const ui = useUiStore();
+    ai.setMode('api');
+    ai.setApiPlatform('deepseek');
+    ai.setApiKey('deepseek', 'sk-bg-stream-key');
+
+    const enc = new TextEncoder();
+    const controllers = {};
+    const makeControlledStream = (key, firstChunk) => async (_url, init) => {
+      const stream = new ReadableStream({
+        start(controller) {
+          init.signal.addEventListener('abort', () => {
+            try { controller.error(Object.assign(new Error('aborted'), { name: 'AbortError' })); } catch (e) { /* 忽略 */ }
+          });
+          controllers[key] = {
+            push: txt => controller.enqueue(enc.encode(`data: {"choices":[{"delta":{"content":${JSON.stringify(txt)}}}]}\n\n`)),
+            close: () => {
+              controller.enqueue(enc.encode('data: [DONE]\n\n'));
+              controller.close();
+            },
+            signal: init.signal,
+          };
+          controller.enqueue(enc.encode(`data: {"choices":[{"delta":{"content":${JSON.stringify(firstChunk)}}}]}\n\n`));
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    };
+
+    // 1) 打开第 1 题开始流式生成
+    const p1 = ai.openAskDialog(quiz.poolList[0], { fetchImpl: makeControlledStream('q1', 'Q1首段-') });
+    await new Promise(r => setTimeout(r, 15));
+    await nextTick();
+    expect(ai.isAskStreamingFor('bigdata::1')).toBe(true);
+    expect(controllers.q1.signal.aborted).toBe(false);
+
+    // 2) 关闭弹窗：绝不 abort，主界面「问 AI」按钮显示呼吸小圆点与「生成中」
+    ai.closeAskDialog();
+    await nextTick();
+    expect(ui.modal).toBe('');
+    expect(controllers.q1.signal.aborted).toBe(false);
+    expect(ai.isAskStreamingFor('bigdata::1')).toBe(true);
+    const mainAskBtn = document.querySelector('#box [data-a="ask-ai"]');
+    expect(mainAskBtn.classList.contains('is-streaming')).toBe(true);
+    expect(mainAskBtn.querySelector('.ai-ask-dot')).toBeTruthy();
+    expect(mainAskBtn.textContent).toContain('生成中');
+
+    // 3) 切到第 2 题同时开启后台流：两题并发互不中断、互不串题
+    const p2 = ai.openAskDialog(quiz.poolList[1], { fetchImpl: makeControlledStream('q2', 'Q2首段-') });
+    await new Promise(r => setTimeout(r, 15));
+    await nextTick();
+    expect(controllers.q1.signal.aborted).toBe(false);
+    expect(controllers.q2.signal.aborted).toBe(false);
+    expect(ai.isAskStreamingFor('bigdata::1')).toBe(true);
+    expect(ai.isAskStreamingFor('bigdata::2')).toBe(true);
+
+    // 后台同时推送 chunk，校验各自只写自己的会话，当前弹窗（题 2）不混入题 1 内容
+    controllers.q1.push('Q1后台续写');
+    controllers.q2.push('Q2前台续写');
+    await new Promise(r => setTimeout(r, 15));
+    await nextTick();
+    expect(ai.askMessages[1].content).toBe('Q2首段-Q2前台续写');
+    expect(ai.askSessions['bigdata::1'].messages[1].content).toBe('Q1首段-Q1后台续写');
+
+    // 题 1 在后台完成：自动写入本地 LRU 缓存，题 2 仍在流式生成
+    controllers.q1.close();
+    await p1;
+    await settle();
+    expect(ai.isAskStreamingFor('bigdata::1')).toBe(false);
+    expect(ai.isAskStreamingFor('bigdata::2')).toBe(true);
+    expect(getAiChatCache('bigdata::1').messages[1].content).toBe('Q1首段-Q1后台续写');
+
+    // 4) 切回第 1 题重开弹窗：无缝看到后台已完成结果，不重发请求
+    const noFetchSpy = vi.fn();
+    await ai.openAskDialog(quiz.poolList[0], { fetchImpl: noFetchSpy });
+    await nextTick();
+    expect(noFetchSpy).not.toHaveBeenCalled();
+    expect(ai.askMessages[1].content).toBe('Q1首段-Q1后台续写');
+
+    // 5) 切回第 2 题重开弹窗：无缝接上实时流式输出，再主动点「停止」仅中止第 2 题
+    await ai.openAskDialog(quiz.poolList[1]);
+    await nextTick();
+    expect(ai.askStreaming).toBe(true);
+    expect(ai.askMessages[1].content).toBe('Q2首段-Q2前台续写');
+    document.getElementById('aiAskStopBtn').click();
+    await p2;
+    await settle();
+    expect(controllers.q2.signal.aborted).toBe(true);
+    expect(ai.askStreaming).toBe(false);
+    expect(ai.askMessages[1]).toMatchObject({ content: 'Q2首段-Q2前台续写', status: 'stopped' });
+    expect(document.querySelector('#aiAskModal [data-a="ai-regen-msg"]')).toBeTruthy();
+
+    // 6) 右侧参考面板 Markdown 渲染：题干、参考答案（非 Diff 场景）与解析均不裸露 **...**
+    const mdQ = makeQuestion(777, {
+      type: 'single',
+      stem: '请选择包含 **`SELECT`** 的选项',
+      options: [{ key: 'A', text: '选项一' }, { key: 'B', text: '选项二' }],
+      answerLetters: '',
+      answer: '**核心答案**：`MongoDB`',
+      explain: '**关键原理**：非关系型数据库适合灵活文档。',
+    });
+    ai.askQuestion = mdQ;
+    ai.askQuestionKey = 'bigdata::777';
+    await nextTick();
+    const qPane = document.getElementById('aiAskQuestionPane');
+    expect(qPane.querySelector('.ai-q-preview-stem code.inline-code').textContent).toBe('SELECT');
+    expect(qPane.querySelector('.ai-q-preview-meta .ai-q-preview-line strong + .md-view strong').textContent).toBe('核心答案');
+    expect(qPane.querySelector('.ai-q-preview-meta code.inline-code').textContent).toBe('MongoDB');
+    expect(qPane.querySelector('.ai-q-preview-meta').textContent).not.toContain('**核心答案**');
+    expect(qPane.querySelector('.ai-q-preview-explain .md-view strong').textContent).toBe('关键原理');
+    expect(qPane.querySelector('.ai-q-preview-explain').textContent).not.toContain('**关键原理**');
   });
 });

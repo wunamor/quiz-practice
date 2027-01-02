@@ -51,8 +51,92 @@ let reusedAiWindow = null;
 let reusedAiWindowUrl = '';
 /** 本机 API Key 是否已从 localStorage 装载。 */
 let secretsLoaded = false;
-/** 站内流式问答当前请求的 AbortController（非响应式）。 */
-let askAbortController = null;
+/** 站内流式问答各题目并发请求的 AbortController 映射（非响应式，按 cacheKey 隔离并带 runId 防竞态）。 */
+const askAbortControllers = new Map();
+/** 单调递增的流式任务运行 ID。 */
+let askRunSeq = 0;
+
+/**
+ * 创建空的单题会话对象。
+ * @param {object|null} question 题目对象。
+ */
+function createAskSession(question) {
+  return {
+    question: question || null,
+    messages: [],
+    streaming: false,
+    error: '',
+    errorCode: '',
+    draft: '',
+  };
+}
+
+/**
+ * 创建一条固化当前厂商名与模型名的 assistant 占位消息。
+ * 后续切换顶部下拉框绝不会影响该条消息的标签。
+ * @param {{ id?: string, name?: string } | null} preset 创建时的 API 平台预设。
+ * @param {string} model 创建时的模型名。
+ */
+function createAssistantMessage(preset, model) {
+  const providerId = preset && typeof preset.id === 'string' ? preset.id.trim() : '';
+  const providerLabel = preset && typeof preset.name === 'string' ? preset.name.trim() : '';
+  const modelName = typeof model === 'string' ? model.trim() : '';
+  return {
+    id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    role: 'assistant',
+    content: '',
+    status: 'streaming',
+    providerId,
+    providerLabel,
+    model: modelName,
+  };
+}
+
+/**
+ * 从本地缓存恢复消息列表，兼容旧缓存缺少 providerLabel / model 字段的回退显示：
+ * 仅回退到该条缓存条目自身的 provider/model 元信息，绝不读取当前顶栏下拉框状态。
+ * @param {{ messages?: Array<object>, provider?: string, model?: string } | null} cached
+ * @returns {Array<object>}
+ */
+function hydrateCachedMessages(cached) {
+  if (!cached || !Array.isArray(cached.messages)) return [];
+  const fallbackProviderId = (typeof cached.provider === 'string' && isValidApiPlatformId(cached.provider))
+    ? cached.provider
+    : '';
+  const fallbackProviderLabel = fallbackProviderId ? getApiAiPreset(fallbackProviderId).name : '';
+  const fallbackModel = typeof cached.model === 'string' ? cached.model.trim() : '';
+
+  return cached.messages.map(m => {
+    const copy = Object.assign({}, m);
+    if (copy.role === 'assistant') {
+      if (!copy.providerLabel) {
+        if (copy.providerId && isValidApiPlatformId(copy.providerId)) {
+          copy.providerLabel = getApiAiPreset(copy.providerId).name;
+        } else if (fallbackProviderLabel) {
+          copy.providerLabel = fallbackProviderLabel;
+        }
+      }
+      if (!copy.providerId && fallbackProviderId) {
+        copy.providerId = fallbackProviderId;
+      }
+      if (!copy.model && fallbackModel) {
+        copy.model = fallbackModel;
+      }
+    }
+    return copy;
+  });
+}
+
+/**
+ * 过滤构造发给 API 的对话消息，剔除空内容的占位/已停止助手消息。
+ * @param {Array<object>} messages
+ * @returns {Array<{ role: string, content: string }>}
+ */
+function toApiPayloadMessages(messages) {
+  return (Array.isArray(messages) ? messages : [])
+    .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
+    .map(m => ({ role: m.role, content: m.content }));
+}
 
 /**
  * 将明文 API Key 脱敏显示为掩码字符串。
@@ -122,7 +206,8 @@ export const useAiStore = defineStore('ai', {
     /** 剪贴板写入失败时的手动复制兜底提示词。 */
     fallbackPrompt: '',
     fallbackUrl: '',
-    /** 站内流式问答弹窗会话态（按 questionKey 隔离）。 */
+    /** 站内流式问答弹窗会话态（askSessions 按 cacheKey 托管全部并发会话；ask* 字段为当前选中题目的响应式投影）。 */
+    askSessions: {},
     askQuestion: null,
     askQuestionKey: '',
     askMessages: [],
@@ -788,151 +873,331 @@ export const useAiStore = defineStore('ai', {
       const catalog = useCatalogStore();
       return makeAiChatCacheKey(catalog.activeKey, q.id);
     },
-    /** 仅将当前题目的有效完成对话持久化到独立 localStorage LRU 缓存。 */
-    persistCurrentChatCache() {
-      if (!this.askQuestionKey) return false;
-      return setAiChatCache(this.askQuestionKey, this.askMessages, {
-        provider: this.config.apiPlatformId,
-        model: this.resolvedModel,
+    /** 查询指定题目（或 cacheKey）当前是否在后台/前台流式生成中。 */
+    isAskStreamingFor(qOrKey) {
+      const key = typeof qOrKey === 'string' ? qOrKey : this.questionKeyOf(qOrKey);
+      if (!key) return false;
+      const session = this.askSessions && this.askSessions[key];
+      return !!(session && session.streaming);
+    },
+    /** 获取或初始化指定 cacheKey 的内存会话对象。 */
+    _ensureAskSession(key, question) {
+      if (!key) return null;
+      const existing = this.askSessions[key];
+      if (existing) {
+        if (question) existing.question = question;
+        return existing;
+      }
+      const created = createAskSession(question);
+      this.askSessions = Object.assign({}, this.askSessions, { [key]: created });
+      return created;
+    },
+    /** 更新指定 cacheKey 的会话字段；若恰为当前选中题目则同步投影到 ask* 字段。 */
+    _patchAskSession(key, patch) {
+      if (!key) return null;
+      const base = this.askSessions[key] || createAskSession(key === this.askQuestionKey ? this.askQuestion : null);
+      const next = Object.assign({}, base, patch || {});
+      this.askSessions = Object.assign({}, this.askSessions, { [key]: next });
+      if (key === this.askQuestionKey) {
+        this.askQuestion = next.question;
+        this.askMessages = next.messages;
+        this.askStreaming = next.streaming;
+        this.askError = next.error;
+        this.askErrorCode = next.errorCode;
+        this.askDraft = next.draft;
+      }
+      return next;
+    },
+    /**
+     * 兼容调用方或测试直接赋值 `ai.askMessages = ...` / `ai.askDraft = ...`：
+     * 在当前未处于流式请求时，将顶层镜像同步回当前 `askQuestionKey` 会话。
+     */
+    _syncActiveMirrorIntoSession() {
+      const key = this.askQuestionKey;
+      if (!key) return;
+      const cur = this.askSessions[key];
+      if (!cur) {
+        this._patchAskSession(key, {
+          question: this.askQuestion,
+          messages: Array.isArray(this.askMessages) ? this.askMessages : [],
+          streaming: !!this.askStreaming,
+          error: this.askError || '',
+          errorCode: this.askErrorCode || '',
+          draft: this.askDraft || '',
+        });
+        return;
+      }
+      if (!askAbortControllers.has(key)) {
+        cur.question = this.askQuestion || cur.question;
+        cur.messages = Array.isArray(this.askMessages) ? this.askMessages : [];
+        cur.error = this.askError || '';
+        cur.errorCode = this.askErrorCode || '';
+        cur.draft = this.askDraft || '';
+      }
+    },
+    /** 将指定 cacheKey 的有效对话持久化到独立 localStorage LRU 缓存。 */
+    persistChatCache(targetKey, metaOverride) {
+      const key = targetKey || this.askQuestionKey;
+      if (!key) return false;
+      const session = this.askSessions[key];
+      const messages = session
+        ? session.messages
+        : (key === this.askQuestionKey ? this.askMessages : []);
+      const meta = metaOverride || {};
+      return setAiChatCache(key, messages, {
+        provider: typeof meta.provider === 'string' && meta.provider ? meta.provider : this.config.apiPlatformId,
+        model: typeof meta.model === 'string' && meta.model ? meta.model : this.resolvedModel,
       });
     },
-    /** 停止当前正在进行的流式生成。 */
-    stopAskStream() {
-      if (askAbortController) {
-        try { askAbortController.abort(); } catch (e) { /* 忽略 */ }
-        askAbortController = null;
+    /** 仅将当前题目的有效完成对话持久化到独立 localStorage LRU 缓存。 */
+    persistCurrentChatCache() {
+      return this.persistChatCache(this.askQuestionKey);
+    },
+    /** 更新当前题目草稿（按 cacheKey 隔离，切题后返回仍保留）。 */
+    setAskDraft(text) {
+      const val = typeof text === 'string' ? text : '';
+      this.askDraft = val;
+      if (this.askQuestionKey) {
+        this._patchAskSession(this.askQuestionKey, { draft: val });
       }
-      this.askStreaming = false;
     },
-    /** 清空当前题目的站内对话、同步移除本地缓存并中止在途请求。 */
-    clearAskChat() {
-      this.stopAskStream();
-      this.askMessages = [];
-      this.askError = '';
-      this.askErrorCode = '';
-      if (this.askQuestionKey) deleteAiChatCache(this.askQuestionKey);
+    /** 仅中止指定题目（缺省为当前打开题目）的流式生成，不影响其他题目后台任务。 */
+    stopAskStream(targetKey) {
+      const key = typeof targetKey === 'string' && targetKey ? targetKey : this.askQuestionKey;
+      if (!key) return;
+      const entry = askAbortControllers.get(key);
+      if (entry && entry.ctrl) {
+        try { entry.ctrl.abort(); } catch (e) { /* 忽略 */ }
+      }
+      if (this.askSessions[key]) {
+        this._patchAskSession(key, { streaming: false });
+      } else if (key === this.askQuestionKey) {
+        this.askStreaming = false;
+      }
     },
-    /** 打开站内流式问答弹窗；命中本地 LRU 缓存时直接恢复对话且不自动重发首次请求。 */
+    /** 清空指定题目（缺省为当前题）的站内对话、同步移除本地缓存并中止该题在途请求。 */
+    clearAskChat(targetKey) {
+      const key = typeof targetKey === 'string' && targetKey ? targetKey : this.askQuestionKey;
+      if (!key) return;
+      this.stopAskStream(key);
+      // 主动清理旧任务句柄，避免随后立即重问时竞态。
+      askAbortControllers.delete(key);
+      deleteAiChatCache(key);
+      this._patchAskSession(key, {
+        messages: [],
+        streaming: false,
+        error: '',
+        errorCode: '',
+      });
+    },
+    /** 打开站内流式问答弹窗；不中止其他题目后台流；优先接上内存会话（含实时流式输出），其次恢复本地 LRU 缓存。 */
     async openAskDialog(q, opts) {
       if (!q) return false;
       const options = opts || {};
       const ui = useUiStore();
       const qKey = this.questionKeyOf(q);
+
       if (this.askQuestionKey !== qKey) {
-        // 切题前若上一题已有有效部分输出且仍在流式生成，先落盘再中止。
-        if (this.askStreaming && this.askQuestionKey) this.persistCurrentChatCache();
-        this.stopAskStream();
-        this.askQuestion = q;
+        // 切题绝不中止上一题正在进行的后台流；只把上一题未在流式中的镜像同步保存。
+        this._syncActiveMirrorIntoSession();
         this.askQuestionKey = qKey;
-        this.askError = '';
-        this.askErrorCode = '';
-        this.askDraft = '';
-        const cached = getAiChatCache(qKey);
-        this.askMessages = cached ? cached.messages.map(m => Object.assign({}, m)) : [];
-      } else {
-        this.askQuestion = q;
-        if (!this.askMessages.length) {
+        const existing = this.askSessions[qKey];
+        if (existing) {
+          this._patchAskSession(qKey, { question: q });
+        } else {
           const cached = getAiChatCache(qKey);
-          if (cached) this.askMessages = cached.messages.map(m => Object.assign({}, m));
+          this._patchAskSession(qKey, {
+            question: q,
+            messages: cached ? hydrateCachedMessages(cached) : [],
+            streaming: false,
+            error: '',
+            errorCode: '',
+            draft: '',
+          });
+        }
+      } else {
+        const existing = this.askSessions[qKey];
+        if (existing) {
+          // 若同一题在后台仍生成中或已有消息，直接无缝接上实时状态，不覆盖、不重发。
+          if (!existing.messages.length && !existing.streaming) {
+            const cached = getAiChatCache(qKey);
+            this._patchAskSession(qKey, {
+              question: q,
+              messages: cached ? hydrateCachedMessages(cached) : [],
+            });
+          } else {
+            this._patchAskSession(qKey, { question: q });
+          }
+        } else {
+          const cached = getAiChatCache(qKey);
+          this._patchAskSession(qKey, {
+            question: q,
+            messages: cached ? hydrateCachedMessages(cached) : [],
+            streaming: false,
+            error: '',
+            errorCode: '',
+            draft: '',
+          });
         }
       }
+
       ui.openAiAskModal();
-      if (!this.askMessages.length && options.autoSend !== false) {
+      const activeSession = this.askSessions[qKey];
+      if ((!activeSession || !activeSession.messages.length) && !this.isAskStreamingFor(qKey) && options.autoSend !== false) {
         const initialPrompt = this.renderPromptForQuestion(q, { compact: false });
         return this.sendAskMessage(initialPrompt, { isInitial: true, fetchImpl: options.fetchImpl });
       }
-      return { openedAsk: true, reusedChat: this.askMessages.length > 0 };
+      return {
+        openedAsk: true,
+        reusedChat: !!(activeSession && activeSession.messages.length > 0),
+      };
     },
     /**
-     * 内部公共流式请求执行器：供发送新消息与按条重新生成复用。
-     * 仅在流式正常完成或中断/报错但已有非空正文时写入本地 LRU 缓存。
+     * 内部公共流式请求执行器：按 cacheKey 与 runId 独立托管，支持多题并发后台生成互不串写。
+     * - 仅在完成或带非空部分正文中断/报错时写入本地 LRU 缓存；
+     * - 结束后立即从 askAbortControllers 释放句柄避免内存泄漏；
+     * - 若该题已被新一轮请求取代（runId 不匹配），旧流静默退出不覆盖新状态。
      */
     async _runAskStream(opts) {
       const options = opts || {};
-      const activeKey = this.askQuestionKey;
+      const activeKey = options.sessionKey || this.askQuestionKey;
       const targetIdx = options.targetIdx;
       const payloadMessages = options.payloadMessages || [];
+      const reqBaseUrl = options.baseUrl || this.resolvedApiBaseUrl;
+      const reqApiKey = typeof options.apiKey === 'string' ? options.apiKey : this.currentApiKey;
+      const reqModel = options.model || this.resolvedModel;
+      const reqProviderId = options.providerId || this.config.apiPlatformId;
+
+      if (!activeKey) return { skipped: true };
+
+      // 同一题启动新请求前，先中止该题仍在进行的旧流。
+      const prevEntry = askAbortControllers.get(activeKey);
+      if (prevEntry && prevEntry.ctrl) {
+        try { prevEntry.ctrl.abort(); } catch (e) { /* 忽略 */ }
+      }
 
       const ctrl = new AbortController();
-      askAbortController = ctrl;
-      this.askStreaming = true;
+      const runId = (askRunSeq += 1);
+      askAbortControllers.set(activeKey, { ctrl, runId });
+      this._patchAskSession(activeKey, { streaming: true });
+
+      const isCurrentRun = () => {
+        const cur = askAbortControllers.get(activeKey);
+        return !!(cur && cur.runId === runId);
+      };
 
       try {
         const res = await streamChatCompletion({
-          baseUrl: this.resolvedApiBaseUrl,
-          apiKey: this.currentApiKey,
-          model: this.resolvedModel,
+          baseUrl: reqBaseUrl,
+          apiKey: reqApiKey,
+          model: reqModel,
           messages: payloadMessages,
           signal: ctrl.signal,
           fetchImpl: options.fetchImpl,
           onDelta: (_delta, fullText) => {
-            if (this.askQuestionKey !== activeKey) return;
-            const list = this.askMessages.slice();
-            if (list[targetIdx]) {
-              list[targetIdx] = Object.assign({}, list[targetIdx], { content: fullText });
-              this.askMessages = list;
-            }
+            if (!isCurrentRun()) return;
+            const session = this.askSessions[activeKey];
+            if (!session || !session.messages[targetIdx]) return;
+            const list = session.messages.slice();
+            list[targetIdx] = Object.assign({}, list[targetIdx], { content: fullText });
+            this._patchAskSession(activeKey, { messages: list });
           },
         });
-        if (this.askQuestionKey === activeKey) {
-          this.persistCurrentChatCache();
+        if (!isCurrentRun()) return { ok: false, stale: true };
+        const session = this.askSessions[activeKey];
+        if (session && session.messages[targetIdx]) {
+          const list = session.messages.slice();
+          list[targetIdx] = Object.assign({}, list[targetIdx], { status: 'done' });
+          this._patchAskSession(activeKey, { messages: list, streaming: false });
+        } else {
+          this._patchAskSession(activeKey, { streaming: false });
         }
+        this.persistChatCache(activeKey, { provider: reqProviderId, model: reqModel });
         return { ok: true, text: res.text, model: res.model };
       } catch (err) {
-        if (this.askQuestionKey !== activeKey) return { ok: false, stale: true };
-        const hasPartial = !!(this.askMessages[targetIdx] && String(this.askMessages[targetIdx].content || '').trim());
+        if (!isCurrentRun()) return { ok: false, stale: true };
+        const session = this.askSessions[activeKey];
+        const targetMsg = session && session.messages[targetIdx];
+        const hasPartial = !!(targetMsg && String(targetMsg.content || '').trim());
         if (err && err.code === 'aborted') {
+          if (session && targetMsg) {
+            const list = session.messages.slice();
+            list[targetIdx] = Object.assign({}, targetMsg, { status: 'stopped' });
+            this._patchAskSession(activeKey, { messages: list, streaming: false });
+          } else {
+            this._patchAskSession(activeKey, { streaming: false });
+          }
+          // 仅在已有非空部分正文时持久化；空「已停止生成」占位条不写入本地缓存，保留既有历史消息。
           if (hasPartial) {
-            this.persistCurrentChatCache();
-          } else if (this.askMessages[targetIdx]) {
-            this.askMessages = this.askMessages.slice(0, targetIdx);
+            this.persistChatCache(activeKey, { provider: reqProviderId, model: reqModel });
           }
           return { ok: false, aborted: true };
         }
-        this.askError = (err && err.message) ? err.message : '请求失败，请稍后重试。';
-        this.askErrorCode = (err && err.code) ? err.code : 'error';
-        // 若还未输出任何正文，移除空的 assistant 占位气泡，避免界面留白且不覆盖既有缓存。
-        if (!hasPartial && this.askMessages[targetIdx]) {
-          this.askMessages = this.askMessages.slice(0, targetIdx);
-        } else if (hasPartial) {
-          this.persistCurrentChatCache();
+        const errMsg = (err && err.message) ? err.message : '请求失败，请稍后重试。';
+        const errCode = (err && err.code) ? err.code : 'error';
+        if (session && !hasPartial && targetMsg) {
+          this._patchAskSession(activeKey, {
+            messages: session.messages.slice(0, targetIdx),
+            error: errMsg,
+            errorCode: errCode,
+            streaming: false,
+          });
+        } else {
+          this._patchAskSession(activeKey, {
+            error: errMsg,
+            errorCode: errCode,
+            streaming: false,
+          });
+          if (hasPartial) {
+            this.persistChatCache(activeKey, { provider: reqProviderId, model: reqModel });
+          }
         }
-        return { ok: false, code: this.askErrorCode, error: this.askError };
+        return { ok: false, code: errCode, error: errMsg };
       } finally {
-        if (askAbortController === ctrl) askAbortController = null;
-        if (this.askQuestionKey === activeKey) this.askStreaming = false;
+        const cur = askAbortControllers.get(activeKey);
+        if (cur && cur.runId === runId) {
+          askAbortControllers.delete(activeKey);
+          if (this.askSessions[activeKey] && this.askSessions[activeKey].streaming) {
+            this._patchAskSession(activeKey, { streaming: false });
+          }
+        }
       }
     },
     /** 发送一轮站内 API 流式消息（仅在完成或带有效内容中止时写入本地缓存）。 */
     async sendAskMessage(rawText, opts) {
       const options = opts || {};
       const text = String(rawText == null ? '' : rawText).trim();
-      if (!text || this.askStreaming) return { skipped: true };
+      const targetKey = options.sessionKey || this.askQuestionKey;
+      if (!text || !targetKey || this.isAskStreamingFor(targetKey) || (targetKey === this.askQuestionKey && this.askStreaming)) return { skipped: true };
 
-      this.stopAskStream();
-      this.askError = '';
-      this.askErrorCode = '';
-
+      this._syncActiveMirrorIntoSession();
+      const session = this._ensureAskSession(targetKey, targetKey === this.askQuestionKey ? this.askQuestion : null);
       const userMsg = {
         id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         role: 'user',
         content: text,
         isInitial: !!options.isInitial,
       };
-      const assistantMsg = {
-        id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        role: 'assistant',
-        content: '',
-      };
-      this.askMessages = [...this.askMessages, userMsg, assistantMsg];
+      const preset = this.currentApiPreset;
+      const model = this.resolvedModel;
+      const assistantMsg = createAssistantMessage(preset, model);
+      const nextMessages = [...session.messages, userMsg, assistantMsg];
 
-      const payloadMessages = this.askMessages
-        .slice(0, -1)
-        .map(m => ({ role: m.role, content: m.content }));
+      this._patchAskSession(targetKey, {
+        messages: nextMessages,
+        error: '',
+        errorCode: '',
+      });
 
+      const payloadMessages = toApiPayloadMessages(nextMessages.slice(0, -1));
       return this._runAskStream({
-        targetIdx: this.askMessages.length - 1,
+        sessionKey: targetKey,
+        targetIdx: nextMessages.length - 1,
         payloadMessages,
+        baseUrl: this.resolvedApiBaseUrl,
+        apiKey: this.currentApiKey,
+        model,
+        providerId: preset.id,
         fetchImpl: options.fetchImpl,
       });
     },
@@ -945,13 +1210,17 @@ export const useAiStore = defineStore('ai', {
      * @param {{ fetchImpl?: typeof fetch }} [opts]
      */
     async regenerateAssistantMessage(targetMsgId, opts) {
-      if (this.askStreaming) return { skipped: true };
-      const idx = this.askMessages.findIndex(m => m && m.id === targetMsgId && m.role === 'assistant');
+      const targetKey = (opts && opts.sessionKey) || this.askQuestionKey;
+      if (!targetKey || this.isAskStreamingFor(targetKey) || (targetKey === this.askQuestionKey && this.askStreaming)) return { skipped: true };
+      this._syncActiveMirrorIntoSession();
+      const session = this.askSessions[targetKey];
+      const sourceMessages = session ? session.messages : [];
+      const idx = sourceMessages.findIndex(m => m && m.id === targetMsgId && m.role === 'assistant');
       if (idx < 0) return { skipped: true };
 
       let userIdx = -1;
       for (let i = idx - 1; i >= 0; i -= 1) {
-        if (this.askMessages[i] && this.askMessages[i].role === 'user') {
+        if (sourceMessages[i] && sourceMessages[i].role === 'user') {
           userIdx = i;
           break;
         }
@@ -959,26 +1228,34 @@ export const useAiStore = defineStore('ai', {
       if (userIdx < 0) return { skipped: true };
 
       const options = opts || {};
-      let keptMessages = this.askMessages.slice(0, userIdx + 1).map(m => Object.assign({}, m));
+      const keptMessages = sourceMessages.slice(0, userIdx + 1).map(m => Object.assign({}, m));
       const targetUserMsg = keptMessages[userIdx];
+      const qRef = (session && session.question) || (targetKey === this.askQuestionKey ? this.askQuestion : null);
       // 防错：首轮 UI 只展示摘要，重发时始终确保请求体携带完整真实题目上下文。
-      if (targetUserMsg.isInitial && this.askQuestion) {
-        targetUserMsg.content = this.renderPromptForQuestion(this.askQuestion, { compact: false });
+      if (targetUserMsg.isInitial && qRef) {
+        targetUserMsg.content = this.renderPromptForQuestion(qRef, { compact: false });
       }
 
-      this.askError = '';
-      this.askErrorCode = '';
-      const assistantMsg = {
-        id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        role: 'assistant',
-        content: '',
-      };
-      this.askMessages = [...keptMessages, assistantMsg];
+      const preset = this.currentApiPreset;
+      const model = this.resolvedModel;
+      const assistantMsg = createAssistantMessage(preset, model);
+      const nextMessages = [...keptMessages, assistantMsg];
 
-      const payloadMessages = keptMessages.map(m => ({ role: m.role, content: m.content }));
+      this._patchAskSession(targetKey, {
+        messages: nextMessages,
+        error: '',
+        errorCode: '',
+      });
+
+      const payloadMessages = toApiPayloadMessages(keptMessages);
       return this._runAskStream({
+        sessionKey: targetKey,
         targetIdx: keptMessages.length,
         payloadMessages,
+        baseUrl: this.resolvedApiBaseUrl,
+        apiKey: this.currentApiKey,
+        model,
+        providerId: preset.id,
         fetchImpl: options.fetchImpl,
       });
     },
@@ -987,41 +1264,53 @@ export const useAiStore = defineStore('ai', {
      * @param {{ fetchImpl?: typeof fetch }} [opts]
      */
     async regenerateLastTurn(opts) {
-      if (this.askStreaming) return { skipped: true };
-      const len = this.askMessages.length;
+      const targetKey = (opts && opts.sessionKey) || this.askQuestionKey;
+      if (!targetKey || this.isAskStreamingFor(targetKey) || (targetKey === this.askQuestionKey && this.askStreaming)) return { skipped: true };
+      this._syncActiveMirrorIntoSession();
+      const session = this.askSessions[targetKey];
+      const sourceMessages = session ? session.messages : [];
+      const len = sourceMessages.length;
       if (!len) return { skipped: true };
-      const last = this.askMessages[len - 1];
+      const last = sourceMessages[len - 1];
       if (last && last.role === 'assistant') {
         return this.regenerateAssistantMessage(last.id, opts);
       }
       if (!last || last.role !== 'user') return { skipped: true };
 
       const options = opts || {};
-      const keptMessages = this.askMessages.map(m => Object.assign({}, m));
+      const keptMessages = sourceMessages.map(m => Object.assign({}, m));
       const targetUserMsg = keptMessages[keptMessages.length - 1];
-      if (targetUserMsg.isInitial && this.askQuestion) {
-        targetUserMsg.content = this.renderPromptForQuestion(this.askQuestion, { compact: false });
+      const qRef = (session && session.question) || (targetKey === this.askQuestionKey ? this.askQuestion : null);
+      if (targetUserMsg.isInitial && qRef) {
+        targetUserMsg.content = this.renderPromptForQuestion(qRef, { compact: false });
       }
 
-      this.askError = '';
-      this.askErrorCode = '';
-      const assistantMsg = {
-        id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        role: 'assistant',
-        content: '',
-      };
-      this.askMessages = [...keptMessages, assistantMsg];
+      const preset = this.currentApiPreset;
+      const model = this.resolvedModel;
+      const assistantMsg = createAssistantMessage(preset, model);
+      const nextMessages = [...keptMessages, assistantMsg];
 
-      const payloadMessages = keptMessages.map(m => ({ role: m.role, content: m.content }));
+      this._patchAskSession(targetKey, {
+        messages: nextMessages,
+        error: '',
+        errorCode: '',
+      });
+
+      const payloadMessages = toApiPayloadMessages(keptMessages);
       return this._runAskStream({
+        sessionKey: targetKey,
         targetIdx: keptMessages.length,
         payloadMessages,
+        baseUrl: this.resolvedApiBaseUrl,
+        apiKey: this.currentApiKey,
+        model,
+        providerId: preset.id,
         fetchImpl: options.fetchImpl,
       });
     },
-    /** 关闭站内流式问答弹窗并中止在途生成。 */
+    /** 关闭站内流式问答弹窗（不中止后台流式生成，完成后自动写入本地缓存）。 */
     closeAskDialog() {
-      this.stopAskStream();
+      this._syncActiveMirrorIntoSession();
       useUiStore().closeAiAskModal();
     },
     /** 站内 API 受限（如 CORS/网络）时，一键改用网页跳转兜底。 */
@@ -1101,12 +1390,14 @@ export const useAiStore = defineStore('ai', {
   },
 });
 
-/** 测试夹具：复位模块级窗口句柄、密钥缓存与站内流式对话状态。 */
+/** 测试夹具：复位模块级窗口句柄、密钥缓存与全部站内流式控制器。 */
 export function resetAiForTest() {
-  if (askAbortController) {
-    try { askAbortController.abort(); } catch (e) { /* 忽略 */ }
-    askAbortController = null;
-  }
+  askAbortControllers.forEach(entry => {
+    if (entry && entry.ctrl) {
+      try { entry.ctrl.abort(); } catch (e) { /* 忽略 */ }
+    }
+  });
+  askAbortControllers.clear();
   reusedAiWindow = null;
   reusedAiWindowUrl = '';
   secretsLoaded = false;

@@ -50,7 +50,7 @@ function isQuotaExceededError(err) {
  * - 去掉末尾尚未获得有效 assistant 回复的悬空 `user` 提问（如请求失败占位）；
  * - 若过滤后没有任何有效的 `assistant` 回复，返回空数组（不落盘）。
  * @param {Array<object>} rawMessages 原始消息列表。
- * @returns {Array<{ id: string, role: 'user'|'assistant', content: string, isInitial?: boolean }>}
+ * @returns {Array<{ id: string, role: 'user'|'assistant', content: string, isInitial?: boolean, status?: 'stopped', providerId?: string, providerLabel?: string, model?: string }>}
  */
 export function sanitizeCacheMessages(rawMessages) {
   if (!Array.isArray(rawMessages)) return [];
@@ -66,6 +66,12 @@ export function sanitizeCacheMessages(rawMessages) {
       content,
     };
     if (m.isInitial) item.isInitial = true;
+    if (role === 'assistant') {
+      if (typeof m.providerId === 'string' && m.providerId.trim()) item.providerId = m.providerId.trim();
+      if (typeof m.providerLabel === 'string' && m.providerLabel.trim()) item.providerLabel = m.providerLabel.trim();
+      if (typeof m.model === 'string' && m.model.trim()) item.model = m.model.trim();
+      if (m.status === 'stopped') item.status = 'stopped';
+    }
     cleaned.push(item);
   });
   // 移除末尾尚未得到有效回复的 user 消息，避免把中断/报错态残缺轮次写进缓存。
